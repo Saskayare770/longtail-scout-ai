@@ -10,10 +10,11 @@ import { Meter } from "@/components/ui/meter";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { useScoredTokens } from "@/components/providers/use-scored-tokens";
-import { formatAgo } from "@/lib/format";
+import { formatAgo, orDash, formatCompact } from "@/lib/format";
 import { RESEARCH_PROMPT_SUGGESTIONS } from "@/lib/mock/research";
 import { averageScore, scoreSortValue } from "@/lib/score";
 import type { ResearchRun, Token } from "@/lib/types";
+import { compareNullable } from "@/lib/utils";
 
 /** Builds a plausible structured thesis from the user's prompt + dataset. */
 function synthesizeRun(query: string, tokens: Token[], runId: string, agoMinutes = 0): ResearchRun {
@@ -27,8 +28,10 @@ function synthesizeRun(query: string, tokens: Token[], runId: string, agoMinutes
   const pool = (matched.length > 0 ? matched : tokens.filter((token) => token.tier === "longtail")).slice(0, 5);
   const top = [...pool].sort((a, b) => scoreSortValue(b.score) - scoreSortValue(a.score))[0] ?? tokens[0];
   const avgScore = averageScore(pool);
-  const deepest = [...pool].sort((a, b) => b.metrics.liquidity - a.metrics.liquidity)[0] ?? top;
-  const hottest = [...pool].sort((a, b) => b.metrics.change24h - a.metrics.change24h)[0] ?? top;
+  const deepest = [...pool].sort((a, b) => compareNullable(a.metrics.liquidity, b.metrics.liquidity))[0] ?? top;
+  const hottest = [...pool].sort((a, b) => compareNullable(a.metrics.change24h, b.metrics.change24h))[0] ?? top;
+  const usd = (value: number | null) => orDash(value, (known) => `${formatCompact(known)}`);
+  const holderCounts = pool.map((token) => token.metrics.holders).filter((count): count is number => count !== null);
   // Risk comes from open flags, not from the score.
   const riskiest =
     [...pool].sort(
@@ -46,11 +49,13 @@ function synthesizeRun(query: string, tokens: Token[], runId: string, agoMinutes
     // No scored tokens means no score support: stay at the base confidence.
     confidence: Math.min(0.95, 0.52 + (avgScore ?? 0) / 260),
     model: "scout-deep",
-    summary: `${pool.length} candidates share this thesis. ${top.symbol} ranks highest on the composite (${top.score.total ?? "not scored"}) and ${deepest.symbol} holds the deepest pool at $${(deepest.metrics.liquidity / 1000).toFixed(0)}k, so it is the realistic entry. ${hottest.symbol} carries the momentum but the weakest exit depth relative to volume.`,
+    summary: `${pool.length} candidates share this thesis. ${top.symbol} ranks highest on the composite (${top.score.total ?? "not scored"}) and ${deepest.symbol} holds the deepest pool at ${usd(deepest.metrics.liquidity)}, so it is the realistic entry. ${hottest.symbol} carries the momentum but the weakest exit depth relative to volume.`,
     thesis: [
-      `${deepest.symbol} has $${(deepest.metrics.liquidity / 1000).toFixed(0)}k of pool depth against ${(deepest.metrics.turnover * 100).toFixed(1)}% turnover — depth is not the constraint.`,
-      `${hottest.symbol} is moving ${hottest.metrics.change24h.toFixed(1)}% over 24h with ${hottest.metrics.safetyFlags} contract flag(s); momentum is real but fragile.`,
-      `Holder spread across the group ranges from ${Math.min(...pool.map((token) => token.metrics.holders)).toLocaleString()} to ${Math.max(...pool.map((token) => token.metrics.holders)).toLocaleString()}, so position sizing should differ by an order of magnitude.`,
+      `${deepest.symbol} has ${usd(deepest.metrics.liquidity)} of pool depth against ${orDash(deepest.metrics.turnover, (turnover) => `${(turnover * 100).toFixed(1)}%`)} turnover — depth is not the constraint.`,
+      `${hottest.symbol} is moving ${orDash(hottest.metrics.change24h, (change) => `${change.toFixed(1)}%`)} over 24h with ${hottest.metrics.safetyFlags} contract flag(s); momentum is real but fragile.`,
+      holderCounts.length > 1
+        ? `Holder spread across the group ranges from ${Math.min(...holderCounts).toLocaleString("en-US")} to ${Math.max(...holderCounts).toLocaleString("en-US")}, so position sizing should differ by an order of magnitude.`
+        : "Holder counts are not available for enough of this group to compare.",
       `${pool.filter((token) => token.score.grade === "A" || token.score.grade === "B").length} of ${pool.length} clear a B grade or better on the current score model.`,
     ],
     risks: [
@@ -229,6 +234,9 @@ function RunCard({
 
 export function ResearchClient({ runs, tokens: baseTokens }: { runs: ResearchRun[]; tokens: Token[] }) {
   const tokens = useScoredTokens(baseTokens);
+  // Simulated runs are a demo of the format. On live data they would invent analysis,
+  // so the composer is off until a real AI provider is connected (phase 5).
+  const isLive = tokens.some((token) => token.source !== "mock");
   const { preferences, updateSection } = usePreferences();
   const { push } = useToast();
   const [history, setHistory] = useState<ResearchRun[]>(runs);
@@ -245,7 +253,8 @@ export function ResearchClient({ runs, tokens: baseTokens }: { runs: ResearchRun
 
   const submit = (text: string) => {
     const query = text.trim();
-    if (!query || running) return;
+    // Never generate simulated "research" about live tokens.
+    if (!query || running || isLive) return;
 
     const placeholderId = `run-local-${Date.now()}`;
     const placeholder: ResearchRun = {
@@ -291,7 +300,11 @@ export function ResearchClient({ runs, tokens: baseTokens }: { runs: ResearchRun
       <PageIntro
         eyebrow="AI research"
         title="Ask a question, get a grounded thesis"
-        description="Every run is structured as summary, thesis, risks and sources — so you can audit the reasoning instead of trusting a paragraph. Runs here are simulated locally; no model API is called."
+        description={
+          isLive
+            ? "Every run will be structured as summary, thesis, risks and sources — so you can audit the reasoning. An AI provider is not connected yet, so no runs are generated on live data."
+            : "Every run is structured as summary, thesis, risks and sources — so you can audit the reasoning instead of trusting a paragraph. Runs here are simulated locally; no model API is called."
+        }
         actions={
           <>
             <Badge tone="violet" size="sm" mono>
@@ -312,9 +325,20 @@ export function ResearchClient({ runs, tokens: baseTokens }: { runs: ResearchRun
               <CardHeader
                 title="New research run"
                 hint="Describe what you want to understand — the composer maps it to tracked tokens."
-                action={<Badge tone="violet" size="xs" mono>simulated</Badge>}
+                action={<Badge tone="violet" size="xs" mono>{isLive ? "not connected" : "simulated"}</Badge>}
               />
+              {isLive ? (
+                <div className="mt-2.5 rounded-lg border border-violet/20 bg-violet/[0.06] px-3 py-2.5">
+                  <p className="text-[11.5px] font-medium text-ink">AI provider not connected</p>
+                  <p className="mt-1 text-[10.5px] leading-relaxed text-muted">
+                    Research on live data needs a real AI model, configured on the server. Until then no analysis is
+                    generated — Longtail Scout will not present templated text as AI research about real tokens. Market
+                    data, scores and risk indicators on the other screens are live.
+                  </p>
+                </div>
+              ) : null}
               <form
+                hidden={isLive}
                 onSubmit={(event) => {
                   event.preventDefault();
                   submit(prompt);
@@ -348,7 +372,7 @@ export function ResearchClient({ runs, tokens: baseTokens }: { runs: ResearchRun
                 </div>
               </form>
 
-              <div className="mt-2 flex flex-wrap gap-1.5">
+              <div className="mt-2 flex flex-wrap gap-1.5" hidden={isLive}>
                 {RESEARCH_PROMPT_SUGGESTIONS.map((suggestion) => (
                   <button
                     key={suggestion}
@@ -451,8 +475,9 @@ export function ResearchClient({ runs, tokens: baseTokens }: { runs: ResearchRun
                 </div>
               </div>
               <p className="mt-2.5 border-t border-line pt-2 text-[9.5px] leading-relaxed text-dim">
-                Runs are generated locally from the mock dataset. Wiring a real model only requires replacing the
-                composer in the provider layer.
+                {isLive
+                  ? "Connecting an AI provider is planned for phase 5; the server will send it verified CoinGecko data only."
+                  : "Runs are generated locally from the mock dataset. Wiring a real model only requires replacing the composer in the provider layer."}
               </p>
             </div>
           </Card>
@@ -480,9 +505,9 @@ export function ResearchClient({ runs, tokens: baseTokens }: { runs: ResearchRun
 
       <div className="rounded-lg border border-line bg-surface/50 px-3.5 py-2.5 text-[9.5px] leading-relaxed text-dim">
         <span className="font-semibold uppercase tracking-[0.12em] text-muted">Note · </span>
-        Longtail Scout AI research in this phase is a deterministic simulation over mock data. No prompt leaves the
-        browser and no external API is contacted. The final production build will route this through the CoinGecko
-        data adapter.
+        {isLive
+          ? "No AI provider is configured, so research is off for live data. When one is added, it will run on the server, receive only verified market data, and label its interpretation separately from the data."
+          : "Research here is a deterministic simulation over mock data. No prompt leaves the browser and no external API is contacted."}
       </div>
     </div>
   );

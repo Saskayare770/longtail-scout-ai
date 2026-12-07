@@ -174,3 +174,13 @@ void RELATIVE_UNITS;
 export function formatScanTime(iso: string): string {
   return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 }
+
+/** Formats a value, or returns "—" when it is missing. A missing value is never shown as 0. */
+export function orDash<T>(value: T | null | undefined, format: (value: T) => string): string {
+  return value === null || value === undefined ? "—" : format(value);
+}
+
+/** "AbCd…WxYz" for long addresses; short strings are returned unchanged. */
+export function shortAddress(address: string): string {
+  return address.length > 12 ? `${address.slice(0, 4)}…${address.slice(-4)}` : address;
+}

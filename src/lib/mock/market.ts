@@ -1,7 +1,8 @@
 import { MOCK_NOW, MOCK_NOW_ISO } from "@/lib/mock/clock";
 import { TOKENS } from "@/lib/mock/tokens";
 import { averageScore } from "@/lib/score";
-import type { MarketPoint, MarketSnapshot, Sector, SectorRotation } from "@/lib/types";
+import { rotationOf, sumKnown } from "@/lib/selectors";
+import type { MarketPoint, MarketSnapshot } from "@/lib/types";
 import { hashString, seededRandom } from "@/lib/utils";
 
 /** Builds 30 daily cap/volume points that end on today's totals. */
@@ -33,39 +34,12 @@ function buildCapSeries(totalCap: number, totalVolume: number): MarketPoint[] {
   return points;
 }
 
-function rotationFor(): SectorRotation[] {
-  const bySector = new Map<Sector, { cap: number; volume: number; count: number; change: number; up: number }>();
-
-  for (const token of TOKENS) {
-    const entry = bySector.get(token.sector) ?? { cap: 0, volume: 0, count: 0, change: 0, up: 0 };
-    entry.cap += token.metrics.marketCap;
-    entry.volume += token.metrics.volume24h;
-    entry.count += 1;
-    entry.change += token.metrics.change24h;
-    if (token.metrics.change24h > 0) entry.up += 1;
-    bySector.set(token.sector, entry);
-  }
-
-  const totalCap = TOKENS.reduce((acc, token) => acc + token.metrics.marketCap, 0);
-  const totalVolume = TOKENS.reduce((acc, token) => acc + token.metrics.volume24h, 0);
-
-  return Array.from(bySector.entries())
-    .map(([sector, entry]) => ({
-      sector,
-      change24h: Number((entry.change / entry.count).toFixed(2)),
-      marketShare: Number(((entry.cap / totalCap) * 100).toFixed(2)),
-      volumeShare: Number(((entry.volume / totalVolume) * 100).toFixed(2)),
-      breadth: Number(((entry.up / entry.count) * 100).toFixed(0)),
-      tokens: entry.count,
-    }))
-    .sort((a, b) => b.marketShare - a.marketShare);
-}
-
-const totalMarketCap = TOKENS.reduce((acc, token) => acc + token.metrics.marketCap, 0);
-const totalVolume = TOKENS.reduce((acc, token) => acc + token.metrics.volume24h, 0);
+const totalMarketCap = sumKnown(TOKENS.map((token) => token.metrics.marketCap)) ?? 0;
+const totalVolume = sumKnown(TOKENS.map((token) => token.metrics.volume24h)) ?? 0;
 const avgScore = averageScore(TOKENS);
 
 export const MOCK_MARKET: MarketSnapshot = {
+  source: "mock",
   totalMarketCap,
   volume24h: totalVolume,
   change24h: 4.18,
@@ -78,7 +52,8 @@ export const MOCK_MARKET: MarketSnapshot = {
   avgScore: avgScore === null ? null : Number(avgScore.toFixed(1)),
   newPools24h: 184,
   capSeries: buildCapSeries(totalMarketCap, totalVolume),
-  rotation: rotationFor(),
+  capSeriesLabel: "Simulated long-tail market cap",
+  rotation: rotationOf(TOKENS),
   asOf: MOCK_NOW_ISO,
 };
 

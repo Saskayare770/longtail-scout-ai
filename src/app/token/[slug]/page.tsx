@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { TokenDetailClient } from "@/app/token/[slug]/token-detail-client";
-import { resolveProvider } from "@/lib/data/mock-provider";
+import { getDataSource } from "@/lib/data/resolve";
 
 interface TokenPageProps {
   params: Promise<{ slug: string }>;
@@ -9,7 +9,7 @@ interface TokenPageProps {
 
 export async function generateMetadata({ params }: TokenPageProps): Promise<Metadata> {
   const { slug } = await params;
-  const token = await resolveProvider().getToken(slug);
+  const token = await (await getDataSource()).provider.getToken(slug);
   if (!token) return { title: "Token not found" };
   return {
     title: `${token.symbol} · ${token.name}`,
@@ -19,7 +19,7 @@ export async function generateMetadata({ params }: TokenPageProps): Promise<Meta
 
 export default async function TokenPage({ params }: TokenPageProps) {
   const { slug } = await params;
-  const provider = resolveProvider();
+  const { provider } = await getDataSource();
   const [token, tokens, runs, trades] = await Promise.all([
     provider.getToken(slug),
     provider.getTokens(),

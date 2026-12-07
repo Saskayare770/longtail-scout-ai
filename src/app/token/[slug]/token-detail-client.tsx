@@ -9,13 +9,13 @@ import { SegmentedControl } from "@/components/ui/segmented";
 import { ScoreRing, Meter } from "@/components/ui/meter";
 import { PriceChart } from "@/components/charts/price-chart";
 import { ScoreRadar } from "@/components/charts/score-radar";
-import { TokenMark, ScorePill, factorColor, gradeHint } from "@/components/market/token-mark";
+import { TokenMark, ScorePill, factorColor, gradeHint, changeTone } from "@/components/market/token-mark";
 import { WatchStar } from "@/components/market/watch-star";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { useScoredToken } from "@/components/providers/use-scored-tokens";
 import { isDefaultWeights } from "@/lib/score";
-import { formatAge, formatAgo, formatCompact, formatCompactInt, formatDate, formatPct, formatPrice, formatScanTime } from "@/lib/format";
+import { formatAge, formatAgo, formatCompact, formatCompactInt, formatDate, formatPct, formatPrice, formatScanTime, orDash, shortAddress } from "@/lib/format";
 import { priceSeries } from "@/lib/selectors";
 import { cn } from "@/lib/utils";
 import type { ChartGranularity, Currency, ResearchRun, Token, Trade } from "@/lib/types";
@@ -30,14 +30,14 @@ const TABS = [
 type Tab = (typeof TABS)[number]["value"];
 
 const METRIC_GRID = (token: Token, currency: Currency) => [
-  { label: "Market cap", value: `$${formatCompact(token.metrics.marketCap)}` },
-  { label: "24h volume", value: `$${formatCompact(token.metrics.volume24h)}` },
-  { label: "Pool liquidity", value: `$${formatCompact(token.metrics.liquidity)}` },
-  { label: "Holders", value: formatCompactInt(token.metrics.holders) },
-  { label: "Turnover", value: `${(token.metrics.turnover * 100).toFixed(1)}%` },
-  { label: "Token age", value: formatAge(token.metrics.ageDays) },
-  { label: "Price", value: formatPrice(token.metrics.price, currency) },
-  { label: "Safety flags", value: String(token.metrics.safetyFlags) },
+  { label: "Market cap", value: orDash(token.metrics.marketCap, (cap) => `${formatCompact(cap)}`) },
+  { label: "24h volume", value: orDash(token.metrics.volume24h, (volume) => `${formatCompact(volume)}`) },
+  { label: "Pool liquidity", value: orDash(token.metrics.liquidity, (liquidity) => `${formatCompact(liquidity)}`) },
+  { label: "Holders", value: orDash(token.metrics.holders, formatCompactInt) },
+  { label: "Turnover", value: orDash(token.metrics.turnover, (turnover) => `${(turnover * 100).toFixed(1)}%`) },
+  { label: "Token age", value: orDash(token.metrics.ageDays, formatAge) },
+  { label: "Price", value: orDash(token.metrics.price, (price) => formatPrice(price, currency)) },
+  { label: "FDV", value: orDash(token.metrics.fdv, (fdv) => `${formatCompact(fdv)}`) },
 ];
 
 export function TokenDetailClient({
@@ -58,7 +58,9 @@ export function TokenDetailClient({
   const [granularity, setGranularity] = useState<ChartGranularity>("30D");
   const [nowMs] = useState(() => Date.now());
 
+  // Live tokens carry real OHLCV history; the simulated dataset draws a synthetic path.
   const series = useMemo(() => {
+    if (token.source !== "mock") return token.chart?.[granularity] ?? [];
     const points =
       granularity === "24H" ? 24 : granularity === "7D" ? 28 : granularity === "30D" ? 40 : 60;
     return priceSeries(token, points);
@@ -80,7 +82,7 @@ export function TokenDetailClient({
               <h2 className="text-[20px] font-semibold tracking-[-0.02em] text-ink">{token.symbol}</h2>
               <span className="truncate text-[12.5px] text-muted">{token.name}</span>
               {token.verified ? (
-                <span title="Verified contract">
+                <span title={token.source === "mock" ? "Verified contract (simulated)" : "Listed on CoinGecko's coin index"}>
                   <svg viewBox="0 0 16 16" className="size-3.5 text-cyan" fill="currentColor" aria-hidden>
                     <path d="M8 0.6l2 1.5 2.5-.2.8 2.4 2.1 1.4-1 2.3.5 2.5-2.4.9L10.9 13l-2.5.7-1.6-2-2.5-.4L3.4 9 1.2 7.8l1.3-2.2L3 3.1l2.5.2z" opacity="0.9" />
                     <path d="M5.4 8.1l1.7 1.7 3.5-3.6" stroke="#06070a" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
@@ -100,25 +102,33 @@ export function TokenDetailClient({
             </div>
             <div className="mt-1 flex flex-wrap items-baseline gap-2">
               <span className="num font-mono text-[24px] font-semibold tracking-[-0.02em] text-ink">
-                {formatPrice(token.metrics.price, preferences.currency)}
+                {orDash(token.metrics.price, (price) => formatPrice(price, preferences.currency))}
               </span>
               <span
                 className={cn(
                   "num font-mono text-[12px]",
-                  token.metrics.change24h >= 0 ? "text-lime" : "text-rose",
+                  changeTone(token.metrics.change24h),
                 )}
               >
-                {formatPct(token.metrics.change24h)} 24h
+                {orDash(token.metrics.change24h, (change) => formatPct(change))} 24h
               </span>
               <span className="num font-mono text-[11px] text-dim">
-                1h {formatPct(token.metrics.change1h)} · 7d {formatPct(token.metrics.change7d)}
+                1h {orDash(token.metrics.change1h, (change) => formatPct(change))} · 7d{" "}
+                {orDash(token.metrics.change7d, (change) => formatPct(change))}
               </span>
             </div>
             <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[9.5px] text-dim">
-              <span>mint {token.mint}</span>
+              <span title={token.mint}>mint {shortAddress(token.mint)}</span>
               <span>{token.pool}</span>
               <span>listed {formatDate(token.listedAt)}</span>
-              <span>rank #{rank} of {peers.length}</span>
+              {rank > 0 ? (
+                <span>
+                  rank #{rank} of {peers.length}
+                </span>
+              ) : (
+                <span>not in the tracked list</span>
+              )}
+              <span>data {token.source === "mock" ? "simulated" : `CoinGecko · ${formatScanTime(token.dataAsOf)}`}</span>
             </p>
           </div>
         </div>
@@ -146,7 +156,13 @@ export function TokenDetailClient({
             <div className="flex flex-wrap items-center justify-between gap-2 p-3.5 pb-1">
               <CardHeader
                 title="Price history"
-                hint={`${granularity} window · normalised from simulated feed`}
+                hint={
+                  token.source === "mock"
+                    ? `${granularity} window · normalised from simulated feed`
+                    : series.length > 1
+                      ? `${granularity} window · CoinGecko OHLCV`
+                      : `${granularity} window · no price history available`
+                }
               />
               <SegmentedControl
                 options={[
@@ -196,7 +212,9 @@ export function TokenDetailClient({
                   </button>
                 ))}
               </div>
-              <span className="font-mono text-[9px] uppercase tracking-[0.12em] text-dim">simulated</span>
+              <span className="font-mono text-[9px] uppercase tracking-[0.12em] text-dim">
+                {token.source === "mock" ? "simulated" : "live"}
+              </span>
             </div>
 
             <div className="p-3.5">
@@ -309,10 +327,19 @@ export function TokenDetailClient({
 
               {tab === "research" && !research ? (
                 <div className="py-8 text-center">
-                  <p className="text-[12px] text-muted">No research run covers {token.symbol} yet.</p>
-                  <Link href="/research" className="mt-2 inline-block text-[10.5px] text-violet hover:underline">
-                    Run a thesis →
-                  </Link>
+                  {token.source === "mock" ? (
+                    <>
+                      <p className="text-[12px] text-muted">No research run covers {token.symbol} yet.</p>
+                      <Link href="/research" className="mt-2 inline-block text-[10.5px] text-violet hover:underline">
+                        Run a thesis →
+                      </Link>
+                    </>
+                  ) : (
+                    <p className="mx-auto max-w-sm text-[11.5px] leading-relaxed text-muted">
+                      AI research is not connected yet. It needs a real AI model on the server; until then no thesis is
+                      generated for live tokens. The score breakdown and risk indicators on this page are live.
+                    </p>
+                  )}
                 </div>
               ) : null}
 
@@ -329,6 +356,13 @@ export function TokenDetailClient({
                       </tr>
                     </thead>
                     <tbody>
+                      {trades.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="py-6 text-center text-[11px] text-muted">
+                            No trades reported for the main pool in the last 24 hours.
+                          </td>
+                        </tr>
+                      ) : null}
                       {trades.map((trade) => (
                         <tr key={trade.id} className="border-b border-line/50 last:border-0">
                           <td className="py-1.5">
@@ -342,7 +376,9 @@ export function TokenDetailClient({
                           <td className="num py-1.5 text-right font-mono text-[10.5px] text-muted">
                             {formatPrice(trade.price, preferences.currency)}
                           </td>
-                          <td className="py-1.5 text-right font-mono text-[10px] text-dim">{trade.wallet}</td>
+                          <td className="py-1.5 text-right font-mono text-[10px] text-dim" title={trade.wallet}>
+                            {shortAddress(trade.wallet)}
+                          </td>
                           <td className="num py-1.5 text-right font-mono text-[10px] text-dim">
                             {formatAgo(Math.max(0.1, (nowMs - new Date(trade.at).getTime()) / 60000))}
                           </td>
@@ -401,9 +437,22 @@ export function TokenDetailClient({
                   </span>
                 </div>
                 {[
-                  { label: "Open contract flags", value: String(token.metrics.safetyFlags) },
-                  { label: "Liquidity / cap", value: `${((token.metrics.liquidity / token.metrics.marketCap) * 100).toFixed(1)}%` },
-                  { label: "Holders per $1M cap", value: formatCompactInt(token.metrics.holders / (token.metrics.marketCap / 1_000_000)) },
+                  { label: "Confirmed flags", value: String(token.metrics.safetyFlags) },
+                  { label: "Unconfirmed checks", value: String(token.riskUnknown) },
+                  {
+                    label: "Liquidity / cap",
+                    value:
+                      token.metrics.liquidity !== null && token.metrics.marketCap !== null
+                        ? `${((token.metrics.liquidity / token.metrics.marketCap) * 100).toFixed(1)}%`
+                        : "—",
+                  },
+                  {
+                    label: "Holders per $1M cap",
+                    value:
+                      token.metrics.holders !== null && token.metrics.marketCap !== null
+                        ? formatCompactInt(token.metrics.holders / (token.metrics.marketCap / 1_000_000))
+                        : "—",
+                  },
                 ].map((row) => (
                   <div key={row.label} className="flex items-center justify-between px-0.5 text-[10.5px]">
                     <span className="text-muted">{row.label}</span>
@@ -411,9 +460,21 @@ export function TokenDetailClient({
                   </div>
                 ))}
               </div>
+              {token.riskNotes.length > 0 ? (
+                <ul className="mt-2 space-y-1">
+                  {token.riskNotes.map((note) => (
+                    <li key={note} className="flex items-start gap-1.5 text-[10px] leading-snug text-muted">
+                      <span aria-hidden className="mt-[5px] size-1 shrink-0 rounded-full bg-amber/80" />
+                      {note}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
               <div className="mt-2 rounded-lg border border-amber/20 bg-amber/[0.06] px-2.5 py-1.5">
                 <p className="text-[9.5px] leading-relaxed text-amber/85">
-                  Simulated risk data. Verify contract authority and holder concentration before taking size.
+                  {token.source === "mock"
+                    ? "Simulated risk data. Verify contract authority and holder concentration before taking size."
+                    : "From CoinGecko on-chain data. Unconfirmed checks are not treated as safe — verify before taking size."}
                 </p>
               </div>
             </div>
@@ -465,15 +526,15 @@ export function TokenDetailClient({
                         <TokenMark symbol={peer.symbol} accent={peer.accent} size={18} />
                         <span className="text-[10.5px] text-ink">{peer.symbol}</span>
                         <span className="num ml-auto font-mono text-[10px] text-dim">
-                          {formatPrice(peer.metrics.price, preferences.currency)}
+                          {orDash(peer.metrics.price, (price) => formatPrice(price, preferences.currency))}
                         </span>
                         <span
                           className={cn(
                             "num w-12 text-right font-mono text-[10px]",
-                            peer.metrics.change24h >= 0 ? "text-lime" : "text-rose",
+                            changeTone(peer.metrics.change24h),
                           )}
                         >
-                          {formatPct(peer.metrics.change24h)}
+                          {orDash(peer.metrics.change24h, (change) => formatPct(change))}
                         </span>
                       </Link>
                     </li>

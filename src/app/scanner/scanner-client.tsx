@@ -7,17 +7,16 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { Badge, ToneDot } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch, RangeInput, Select } from "@/components/ui/controls";
-import { TokenMark, ScorePill, factorColor, gradeHint } from "@/components/market/token-mark";
+import { TokenMark, ScorePill, factorColor, gradeHint, changeTone, trendColor } from "@/components/market/token-mark";
 import { WatchStar } from "@/components/market/watch-star";
 import { Sparkline } from "@/components/ui/sparkline";
 import { Meter } from "@/components/ui/meter";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
-import { formatAge, formatCompactInt, formatPct, formatPrice, formatScanTime } from "@/lib/format";
+import { formatAge, formatCompactInt, formatPct, formatPrice, formatScanTime, orDash, formatCompact } from "@/lib/format";
 import { useScoredTokens } from "@/components/providers/use-scored-tokens";
-import { scoreSortValue } from "@/lib/score";
 import { filterLongtail, sectorsIn } from "@/lib/selectors";
-import { cn } from "@/lib/utils";
+import { cn, compareNullable } from "@/lib/utils";
 import type { Sector, Token } from "@/lib/types";
 
 type SortMode = "score" | "change24h" | "liquidity" | "ageDays";
@@ -42,10 +41,11 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
   const results = useMemo(() => {
     const base = filterLongtail(tokens, filters);
     const sorted = [...base].sort((a, b) => {
-      if (sort === "score") return scoreSortValue(b.score) - scoreSortValue(a.score);
-      if (sort === "change24h") return b.metrics.change24h - a.metrics.change24h;
-      if (sort === "liquidity") return b.metrics.liquidity - a.metrics.liquidity;
-      return b.metrics.ageDays - a.metrics.ageDays;
+      // Missing values sort last.
+      if (sort === "score") return compareNullable(a.score.total, b.score.total);
+      if (sort === "change24h") return compareNullable(a.metrics.change24h, b.metrics.change24h);
+      if (sort === "liquidity") return compareNullable(a.metrics.liquidity, b.metrics.liquidity);
+      return compareNullable(a.metrics.ageDays, b.metrics.ageDays);
     });
     return sorted;
   }, [tokens, filters, sort]);
@@ -279,34 +279,34 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                           <span className="block truncate text-[9.5px] text-dim">{token.sector}</span>
                         </span>
                         <span className="num hidden w-16 shrink-0 font-mono text-[11px] text-muted sm:block">
-                          {formatPrice(token.metrics.price, preferences.currency)}
+                          {orDash(token.metrics.price, (price) => formatPrice(price, preferences.currency))}
                         </span>
                         <span className="hidden lg:block">
                           <Sparkline
                             data={token.sparkline}
                             width={56}
                             height={20}
-                            color={token.metrics.change7d >= 0 ? "#b6f24a" : "#ff5c7a"}
+                            color={trendColor(token.metrics.change7d ?? token.metrics.change24h)}
                             fill={false}
                           />
                         </span>
                         <span
                           className={cn(
                             "num w-14 shrink-0 text-right font-mono text-[11px]",
-                            token.metrics.change24h >= 0 ? "text-lime" : "text-rose",
+                            changeTone(token.metrics.change24h),
                           )}
                         >
-                          {formatPct(token.metrics.change24h)}
+                          {orDash(token.metrics.change24h, (change) => formatPct(change))}
                         </span>
                         <span className="hidden text-right md:block">
                           <span className="num block font-mono text-[10.5px] text-muted">
-                            ${(token.metrics.liquidity / 1000).toFixed(0)}k
+                            {orDash(token.metrics.liquidity, (liquidity) => `$${formatCompact(liquidity)}`)}
                           </span>
                           <span className="block text-[9.5px] text-dim">liquidity</span>
                         </span>
                         <span className="hidden text-right sm:block">
                           <span className="num block font-mono text-[10.5px] text-muted">
-                            {formatAge(token.metrics.ageDays)}
+                            {orDash(token.metrics.ageDays, formatAge)}
                           </span>
                           <span className="block text-[9.5px] text-dim">age</span>
                         </span>
@@ -362,9 +362,9 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                   </div>
                   <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted">{selected.score.headline}</p>
                   <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[9.5px] text-dim">
-                    <span>Liquidity ${(selected.metrics.liquidity / 1000).toFixed(0)}k</span>
-                    <span>Holders {formatCompactInt(selected.metrics.holders)}</span>
-                    <span>Turnover {(selected.metrics.turnover * 100).toFixed(1)}%</span>
+                    <span>Liquidity {orDash(selected.metrics.liquidity, (liquidity) => `$${formatCompact(liquidity)}`)}</span>
+                    <span>Holders {orDash(selected.metrics.holders, formatCompactInt)}</span>
+                    <span>Turnover {orDash(selected.metrics.turnover, (turnover) => `${(turnover * 100).toFixed(1)}%`)}</span>
                     <span>Flags {selected.metrics.safetyFlags}</span>
                   </div>
                   <p className="mt-2 font-mono text-[9px] text-dim">

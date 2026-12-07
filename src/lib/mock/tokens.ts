@@ -694,6 +694,8 @@ function toMetrics(seed: TokenSeed): TokenMetrics {
     socialVelocity: seed.socialVelocity,
     safetyFlags: seed.safetyFlags,
     turnover: seed.volume24h / seed.marketCap,
+    // The simulated dataset has no separate FDV figure; leave it unknown rather than invent one.
+    fdv: null,
   };
 }
 
@@ -723,6 +725,13 @@ export const TOKENS: Token[] = SEEDS.map((seed) => {
     sparkline: buildSeries(seed.symbol, seed.price, seed.change7d),
     score,
     risk: riskFor(seed.safetyFlags),
+    riskUnknown: 0,
+    riskNotes:
+      seed.safetyFlags > 0
+        ? [`${seed.safetyFlags} open contract / distribution warning${seed.safetyFlags === 1 ? "" : "s"} (simulated)`]
+        : [],
+    source: "mock",
+    dataAsOf: MOCK_NOW.toISOString(),
     tags: seed.tags,
     description: seed.description,
     mint: pseudoMint(seed.symbol),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterLongtail, priceSeries, resample } from "@/lib/selectors";
+import { filterLongtail, priceSeries, resample, rotationOf, sectorsIn, sumKnown } from "@/lib/selectors";
 import { MOCK_MARKET, marketWindow } from "@/lib/mock/market";
 import { TOKENS } from "@/lib/mock/tokens";
 import { computeScore } from "@/lib/score";
@@ -28,7 +28,7 @@ describe("filterLongtail", () => {
   it("applies a liquidity floor", () => {
     const result = filterLongtail(TOKENS, { ...permissive, minLiquidity: 1_000_000 });
     expect(result.length).toBeGreaterThan(0);
-    expect(result.every((token) => token.metrics.liquidity >= 1_000_000)).toBe(true);
+    expect(result.every((token) => token.metrics.liquidity !== null && token.metrics.liquidity >= 1_000_000)).toBe(true);
   });
 
   it("applies a score floor", () => {
@@ -119,7 +119,7 @@ describe("mock market snapshot", () => {
   });
 
   it("totals the token universe", () => {
-    const summed = TOKENS.reduce((acc, token) => acc + token.metrics.marketCap, 0);
+    const summed = TOKENS.reduce((acc, token) => acc + (token.metrics.marketCap as number), 0);
     expect(MOCK_MARKET.totalMarketCap).toBe(summed);
   });
 
@@ -180,14 +180,14 @@ describe("priceSeries", () => {
   it("ends exactly at the quoted price", () => {
     TOKENS.forEach((token) => {
       const series = priceSeries(token, 40);
-      expect(series.at(-1)?.marketCap).toBeCloseTo(token.metrics.price, 10);
+      expect(series.at(-1)?.marketCap).toBeCloseTo(token.metrics.price as number, 10);
     });
   });
 
   it("starts at the price implied by the 7-day change", () => {
     const token = withChange(50);
     const first = priceSeries(token, 40)[0].marketCap;
-    const implied = token.metrics.price / 1.5;
+    const implied = (token.metrics.price as number) / 1.5;
     expect(Math.abs(first - implied) / implied).toBeLessThan(0.03);
   });
 
@@ -209,6 +209,43 @@ describe("priceSeries", () => {
   it("returns a single finite point when asked for one", () => {
     const series = priceSeries(TOKENS[0], 1);
     expect(series).toHaveLength(1);
-    expect(series[0].marketCap).toBeCloseTo(TOKENS[0].metrics.price, 10);
+    expect(series[0].marketCap).toBeCloseTo(TOKENS[0].metrics.price as number, 10);
+  });
+
+  it("draws nothing when the price or 7-day change is missing", () => {
+    expect(priceSeries({ ...TOKENS[0], metrics: { ...TOKENS[0].metrics, change7d: null } })).toEqual([]);
+    expect(priceSeries({ ...TOKENS[0], metrics: { ...TOKENS[0].metrics, price: null } })).toEqual([]);
+  });
+});
+
+describe("missing data in filters and totals", () => {
+  const base = TOKENS[0];
+  const withMetrics = (patch: Partial<Token["metrics"]>): Token => ({ ...base, metrics: { ...base.metrics, ...patch } });
+
+  it("never lets an unverifiable value pass an active threshold", () => {
+    expect(filterLongtail([withMetrics({ liquidity: null })], { ...permissive, minLiquidity: 1 })).toHaveLength(0);
+    expect(filterLongtail([withMetrics({ liquidity: null })], { ...permissive, minLiquidity: 0 })).toHaveLength(1);
+    expect(filterLongtail([withMetrics({ holders: null })], { ...permissive, minHolders: 1 })).toHaveLength(0);
+    expect(filterLongtail([withMetrics({ ageDays: null })], permissive)).toHaveLength(0);
+  });
+
+  it("sumKnown skips missing values and reports none as null", () => {
+    expect(sumKnown([1, null, 2, undefined, Number.NaN])).toBe(3);
+    expect(sumKnown([null, undefined])).toBeNull();
+    expect(sumKnown([])).toBeNull();
+    expect(sumKnown([0])).toBe(0);
+  });
+
+  it("rotationOf uses known values only", () => {
+    const rows = rotationOf([
+      withMetrics({ marketCap: 100, volume24h: 10, change24h: 5 }),
+      withMetrics({ marketCap: null, volume24h: null, change24h: null }),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ marketShare: 100, volumeShare: 100, change24h: 5, breadth: 100, tokens: 2 });
+  });
+
+  it("sectorsIn lists each sector once, sorted", () => {
+    expect(sectorsIn([{ sector: "Meme" }, { sector: "DeFi" }, { sector: "Meme" }])).toEqual(["DeFi", "Meme"]);
   });
 });

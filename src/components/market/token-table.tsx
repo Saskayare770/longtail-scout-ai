@@ -7,10 +7,9 @@ import { ScorePill } from "@/components/market/token-mark";
 import { TokenMark } from "@/components/market/token-mark";
 import { WatchStar } from "@/components/market/watch-star";
 import { Badge } from "@/components/ui/badge";
-import { formatAge, formatCompactInt, formatPct, formatPrice } from "@/lib/format";
+import { formatAge, formatCompact, formatCompactInt, formatPct, formatPrice, orDash } from "@/lib/format";
 import { usePreferences } from "@/components/providers/preferences-provider";
-import { scoreSortValue } from "@/lib/score";
-import { cn } from "@/lib/utils";
+import { cn, compareNullable } from "@/lib/utils";
 import type { Token } from "@/lib/types";
 
 type SortKey = "score" | "price" | "change24h" | "volume24h" | "liquidity" | "holders" | "marketCap" | "ageDays";
@@ -29,10 +28,10 @@ const COLUMNS: Array<{ key: SortKey | "token" | "spark" | "watch"; label: string
   { key: "watch", label: "" },
 ];
 
-function sortValue(token: Token, key: SortKey): number {
+function sortValue(token: Token, key: SortKey): number | null {
   switch (key) {
     case "score":
-      return scoreSortValue(token.score);
+      return token.score.total;
     case "price":
       return token.metrics.price;
     case "change24h":
@@ -77,8 +76,8 @@ export function TokenTable({
   const sorted = useMemo(() => {
     const copy = [...tokens];
     copy.sort((a, b) => {
-      const diff = sortValue(a, sortKey) - sortValue(b, sortKey);
-      return sortDir === "asc" ? diff : -diff;
+      // Missing values sort last in both directions.
+      return compareNullable(sortValue(a, sortKey), sortValue(b, sortKey), sortDir);
     });
     return copy;
   }, [tokens, sortKey, sortDir]);
@@ -173,7 +172,12 @@ export function TokenTable({
                       <span className="flex items-center gap-1.5">
                         <span className="text-[12.5px] font-medium text-ink">{token.symbol}</span>
                         {!token.verified ? (
-                          <svg viewBox="0 0 16 16" className="size-3 text-amber" fill="currentColor" aria-label="Unverified">
+                          <svg
+                            viewBox="0 0 16 16"
+                            className="size-3 text-amber"
+                            fill="currentColor"
+                            aria-label={token.source === "mock" ? "Unverified" : "Not listed on CoinGecko's coin index"}
+                          >
                             <path d="M8 1.8 14.2 13H1.8z" opacity="0.85" />
                             <path d="M8 6v3.2" stroke="#0a0c11" strokeWidth="1.3" strokeLinecap="round" />
                             <circle cx="8" cy="11.2" r="0.7" fill="#0a0c11" />
@@ -185,40 +189,42 @@ export function TokenTable({
                   </Link>
                 </td>
                 <td className="num px-2.5 py-2 text-right font-mono text-[11.5px] text-ink">
-                  {formatPrice(token.metrics.price, preferences.currency)}
+                  {orDash(token.metrics.price, (price) => formatPrice(price, preferences.currency))}
                 </td>
                 <td
                   className={cn(
                     "num px-2.5 py-2 text-right font-mono text-[11.5px]",
-                    token.metrics.change24h >= 0 ? "text-lime" : "text-rose",
+                    token.metrics.change24h === null ? "text-dim" : token.metrics.change24h >= 0 ? "text-lime" : "text-rose",
                   )}
                 >
-                  {formatPct(token.metrics.change24h)}
+                  {orDash(token.metrics.change24h, (change) => formatPct(change))}
                 </td>
                 <td className={cn("px-2.5 py-2", HIDE_CLASS.sm)}>
-                  {preferences.showSparklines ? (
+                  {preferences.showSparklines && token.sparkline ? (
                     <Sparkline
                       data={token.sparkline}
                       width={72}
                       height={22}
-                      color={token.metrics.change7d >= 0 ? "#b6f24a" : "#ff5c7a"}
+                      color={(token.metrics.change7d ?? token.metrics.change24h ?? 0) >= 0 ? "#b6f24a" : "#ff5c7a"}
                       strokeWidth={1.2}
                     />
+                  ) : preferences.showSparklines ? (
+                    <span className="text-[10px] text-dim">—</span>
                   ) : (
                     <span className="text-[10px] text-dim">off</span>
                   )}
                 </td>
                 <td className={cn("num px-2.5 py-2 text-right font-mono text-[11px] text-muted", HIDE_CLASS.md)}>
-                  ${formatPct(token.metrics.turnover * 100, { signed: false, decimals: 0 })}
+                  {orDash(token.metrics.turnover, (turnover) => formatPct(turnover * 100, { signed: false, decimals: 0 }))}
                 </td>
                 <td className={cn("num px-2.5 py-2 text-right font-mono text-[11px] text-muted", HIDE_CLASS.lg)}>
-                  ${(token.metrics.liquidity / 1000).toFixed(0)}k
+                  {orDash(token.metrics.liquidity, (liquidity) => `${formatCompact(liquidity)}`)}
                 </td>
                 <td className={cn("num px-2.5 py-2 text-right font-mono text-[11px] text-muted", HIDE_CLASS.lg)}>
-                  {formatCompactInt(token.metrics.holders)}
+                  {orDash(token.metrics.holders, formatCompactInt)}
                 </td>
                 <td className={cn("num px-2.5 py-2 text-right font-mono text-[11px] text-dim", HIDE_CLASS.md)}>
-                  {formatAge(token.metrics.ageDays)}
+                  {orDash(token.metrics.ageDays, formatAge)}
                 </td>
                 <td className="px-2.5 py-2 text-right">
                   <ScorePill score={token.score.total} grade={token.score.grade} />

@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 import { ExplorerClient } from "@/app/explorer/explorer-client";
-import { resolveProvider } from "@/lib/data/mock-provider";
+import { getDataSource } from "@/lib/data/resolve";
 
 export const metadata: Metadata = {
   title: "Token Explorer",
 };
 
 export default async function ExplorerPage() {
-  const tokens = await resolveProvider().getTokens();
+  const tokens = await (await getDataSource()).provider.getTokens();
   return <ExplorerClient tokens={tokens} />;
 }

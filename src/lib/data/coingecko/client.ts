@@ -78,8 +78,13 @@ export interface CoinGeckoResult<T> {
 
 export type QueryValue = string | number | boolean | null | undefined;
 
+export interface RequestOptions {
+  /** Cache lifetime for this request, overriding the client default. */
+  revalidateSeconds?: number;
+}
+
 export interface CoinGeckoClient {
-  get<T>(path: string, query?: Record<string, QueryValue>): Promise<CoinGeckoResult<T>>;
+  get<T>(path: string, query?: Record<string, QueryValue>, options?: RequestOptions): Promise<CoinGeckoResult<T>>;
 }
 
 const MAX_BACKOFF_MS = 8_000;
@@ -156,13 +161,13 @@ export function createCoinGeckoClient(options: CoinGeckoClientOptions): CoinGeck
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = options.now ?? Date.now;
 
-  async function attempt<T>(url: string, path: string): Promise<CoinGeckoResult<T>> {
+  async function attempt<T>(url: string, path: string, revalidateSeconds: number): Promise<CoinGeckoResult<T>> {
     let response: Response;
     try {
       response = await fetchImpl(url, {
         headers: { accept: "application/json", "x-cg-pro-api-key": apiKey },
         signal: AbortSignal.timeout(timeoutMs),
-        next: { revalidate },
+        next: { revalidate: revalidateSeconds },
       } as RequestInit);
     } catch (error) {
       throw errorFromThrown(error, path);
@@ -182,11 +187,12 @@ export function createCoinGeckoClient(options: CoinGeckoClientOptions): CoinGeck
   }
 
   return {
-    async get<T>(path: string, query?: Record<string, QueryValue>) {
+    async get<T>(path: string, query?: Record<string, QueryValue>, requestOptions?: RequestOptions) {
       const url = buildUrl(baseUrl, path, query);
+      const revalidateSeconds = requestOptions?.revalidateSeconds ?? revalidate;
       for (let retry = 0; ; retry += 1) {
         try {
-          return await attempt<T>(url, path);
+          return await attempt<T>(url, path, revalidateSeconds);
         } catch (thrown) {
           const error = errorFromThrown(thrown, path);
           if (!error.retryable || retry >= maxRetries) throw error;

@@ -1,5 +1,6 @@
 "use client";
 
+import { trendColor } from "@/components/market/token-mark";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { PageIntro } from "@/components/ui/page-intro";
@@ -11,18 +12,19 @@ import { SectorHeatmap } from "@/components/market/sector-heatmap";
 import { SignalFeed } from "@/components/market/signal-feed";
 import { ResearchBrief } from "@/components/market/research-brief";
 import { TokenTable } from "@/components/market/token-table";
+import { changeTone } from "@/components/market/token-mark";
 import { Badge, ToneDot } from "@/components/ui/badge";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { ScoreRing } from "@/components/ui/meter";
 import { Sparkline } from "@/components/ui/sparkline";
-import { formatCompact, formatCompactInt, formatPct, formatPrice } from "@/lib/format";
+import { formatCompact, formatCompactInt, formatPct, formatPrice, orDash, formatScanTime } from "@/lib/format";
 import { marketWindow } from "@/lib/mock/market";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { useScoredTokens } from "@/components/providers/use-scored-tokens";
 import { averageScore, scoreSortValue } from "@/lib/score";
 import { filterLongtail, sectorsIn } from "@/lib/selectors";
-import { cn } from "@/lib/utils";
+import { cn, compareNullable } from "@/lib/utils";
 import type { ChartGranularity, MarketSnapshot, ResearchRun, Signal, Token } from "@/lib/types";
 
 interface OverviewProps {
@@ -45,14 +47,19 @@ export function OverviewClient({ market, tokens: baseTokens, signals, research }
   const [granularity, setGranularity] = useState<ChartGranularity>("30D");
   const [metric, setMetric] = useState<"cap" | "volume">("cap");
 
-  const chartData = useMemo(() => marketWindow(granularity), [granularity]);
+  const isMock = market.source === "mock";
+  // Simulated data builds its windows locally; live data arrives pre-sampled from the provider.
+  const chartData = useMemo(
+    () => (isMock ? marketWindow(granularity) : (market.capWindows?.[granularity] ?? [])),
+    [isMock, market.capWindows, granularity],
+  );
 
   const movers = useMemo(
-    () => [...tokens].sort((a, b) => b.metrics.change24h - a.metrics.change24h).slice(0, 4),
+    () => tokens.filter((token) => token.metrics.change24h !== null).sort((a, b) => compareNullable(a.metrics.change24h, b.metrics.change24h)).slice(0, 4),
     [tokens],
   );
   const laggards = useMemo(
-    () => [...tokens].sort((a, b) => a.metrics.change24h - b.metrics.change24h).slice(0, 3),
+    () => tokens.filter((token) => token.metrics.change24h !== null).sort((a, b) => compareNullable(a.metrics.change24h, b.metrics.change24h, "asc")).slice(0, 3),
     [tokens],
   );
 
@@ -84,15 +91,16 @@ export function OverviewClient({ market, tokens: baseTokens, signals, research }
         title="The long tail is where the asymmetry lives"
         description={
           <>
-            {formatCompact(market.tokensTracked)} tokens tracked across Solana. {market.newPools24h} new pools in the last
-            24 hours, {market.rotation.length} sectors in rotation.
+            {formatCompact(market.tokensTracked)} tokens tracked across Solana.
+            {market.newPools24h !== null ? ` ${market.newPools24h} new pools in the last 24 hours,` : ""}{" "}
+            {market.rotation.length} sectors in rotation.
           </>
         }
         actions={
           <>
             <Badge tone="outline" size="sm" mono>
-              <ToneDot tone="amber" pulse />
-              simulation
+              <ToneDot tone={isMock ? "amber" : "lime"} pulse />
+              {isMock ? "simulation" : "live · CoinGecko"}
             </Badge>
             <Link
               href="/scanner"
@@ -107,39 +115,44 @@ export function OverviewClient({ market, tokens: baseTokens, signals, research }
 
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
         <KpiTile
-          label="Total market cap"
-          value={`$${formatCompact(market.totalMarketCap)}`}
-          change={market.change24h}
+          label={isMock ? "Total market cap" : "Tracked tokens cap"}
+          value={orDash(market.totalMarketCap, (cap) => `${formatCompact(cap)}`)}
+          change={market.change24h ?? undefined}
           changeLabel="vs 24h"
           accent="#b6f24a"
         />
         <KpiTile
           label="24h volume"
-          value={`$${formatCompact(market.volume24h)}`}
-          change={market.change7d}
+          value={orDash(market.volume24h, (volume) => `${formatCompact(volume)}`)}
+          change={market.change7d ?? undefined}
           changeLabel="7d change"
           accent="#4cc9f0"
         />
         <KpiTile
           label="Avg longtail score"
           value={avgScore === null ? "—" : `${avgScore}`}
-          change={3.4}
-          changeLabel="week over week"
+          change={isMock ? 3.4 : undefined}
+          changeLabel={isMock ? "week over week" : "no history yet"}
           accent="#a78bfa"
         />
         <KpiTile
           label="Longtail heat"
-          value={`${market.longtailHeat}`}
-          change={2.1}
-          changeLabel="greed · rising"
+          value={orDash(market.longtailHeat, (heat) => `${heat}`)}
+          change={isMock ? 2.1 : undefined}
+          changeLabel={isMock ? "greed · rising" : "needs a social source"}
           accent="#ffb545"
           footer={
-            <div className="mt-2 flex items-center gap-1.5">
-              <div className="flex h-1 flex-1 overflow-hidden rounded-full bg-white/[0.07]">
-                <span className="h-full w-[78%] rounded-full bg-[linear-gradient(90deg,#b6f24a,#ffb545)]" />
+            market.longtailHeat === null ? undefined : (
+              <div className="mt-2 flex items-center gap-1.5">
+                <div className="flex h-1 flex-1 overflow-hidden rounded-full bg-white/[0.07]">
+                  <span
+                    className="h-full rounded-full bg-[linear-gradient(90deg,#b6f24a,#ffb545)]"
+                    style={{ width: `${market.longtailHeat}%` }}
+                  />
+                </div>
+                <span className="text-[9px] text-dim">{market.longtailHeat}/100</span>
               </div>
-              <span className="text-[9px] text-dim">78/100</span>
-            </div>
+            )
           }
         />
       </div>
@@ -148,8 +161,8 @@ export function OverviewClient({ market, tokens: baseTokens, signals, research }
         <Card className="min-w-0">
           <div className="flex flex-wrap items-start justify-between gap-2 p-3.5 pb-0">
             <CardHeader
-              title={metric === "cap" ? "Market capitalisation" : "Traded volume"}
-              hint={`Solana long tail · ${granularity} window · simulated`}
+              title={metric === "cap" ? (isMock ? "Market capitalisation" : "SOL price") : "Traded volume"}
+              hint={`${market.capSeriesLabel} · ${granularity} window · ${isMock ? "simulated" : "CoinGecko"}`}
             />
             <div className="flex items-center gap-1.5">
               <SegmentedControl
@@ -186,12 +199,12 @@ export function OverviewClient({ market, tokens: baseTokens, signals, research }
           </div>
           <div className="flex items-center justify-between border-t border-line px-3.5 py-2">
             <span className="num font-mono text-[10px] text-dim">
-              SOL {formatPrice(market.solPrice, preferences.currency)}{" "}
-              <span className={market.solChange24h >= 0 ? "text-lime" : "text-rose"}>
-                {formatPct(market.solChange24h)}
-              </span>
+              SOL {orDash(market.solPrice, (price) => formatPrice(price, preferences.currency))}{" "}
+              <span className={changeTone(market.solChange24h)}>{orDash(market.solChange24h, (change) => formatPct(change))}</span>
             </span>
-            <span className="num font-mono text-[10px] text-dim">dominance {market.solDominance}%</span>
+            <span className="num font-mono text-[10px] text-dim">
+              {market.solDominance === null ? `as of ${formatScanTime(market.asOf)}` : `dominance ${market.solDominance}%`}
+            </span>
           </div>
         </Card>
 
@@ -218,7 +231,10 @@ export function OverviewClient({ market, tokens: baseTokens, signals, research }
       <div className="grid gap-2.5 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
         <Card className="min-w-0">
           <div className="flex items-center justify-between p-3.5 pb-2">
-            <CardHeader title="Live scanner signals" hint="Ranked by strength · simulated feed" />
+            <CardHeader
+              title={isMock ? "Live scanner signals" : "Scanner signals"}
+              hint={isMock ? "Ranked by strength · simulated feed" : "Derived from live CoinGecko metrics"}
+            />
             <div className="flex items-center gap-1.5">
               <ToneDot tone="lime" pulse />
               <span className="text-[9.5px] font-medium uppercase tracking-[0.12em] text-lime">live</span>
@@ -289,11 +305,11 @@ export function OverviewClient({ market, tokens: baseTokens, signals, research }
                         data={token.sparkline}
                         width={52}
                         height={20}
-                        color={token.metrics.change7d >= 0 ? "#b6f24a" : "#ff5c7a"}
+                        color={trendColor(token.metrics.change7d ?? token.metrics.change24h)}
                         fill={false}
                       />
                       <span className="num w-14 text-right font-mono text-[11px] text-lime">
-                        {formatPct(token.metrics.change24h)}
+                        {orDash(token.metrics.change24h, (change) => formatPct(change))}
                       </span>
                     </Link>
                   </li>
@@ -322,7 +338,7 @@ export function OverviewClient({ market, tokens: baseTokens, signals, research }
                         <span className="block text-[9.5px] text-dim">{token.risk} risk</span>
                       </span>
                       <span className="num w-14 text-right font-mono text-[11px] text-rose">
-                        {formatPct(token.metrics.change24h)}
+                        {orDash(token.metrics.change24h, (change) => formatPct(change))}
                       </span>
                     </Link>
                   </li>
@@ -353,8 +369,8 @@ export function OverviewClient({ market, tokens: baseTokens, signals, research }
             <div className="min-w-0">
               <p className="text-[12px] font-medium text-ink">Average longtail quality</p>
               <p className="mt-0.5 text-[10.5px] leading-relaxed text-muted">
-                Composite score across {tokens.length} tracked assets. Above 55 historically marks a risk-on
-                regime.
+                Composite score across {tokens.length} tracked assets.
+                {isMock ? " Above 55 historically marks a risk-on regime (simulated)." : " A research indicator, not a forecast."}
               </p>
               <div className="mt-1.5 flex gap-2">
                 <Badge tone="lime" size="xs" mono>
@@ -389,11 +405,13 @@ export function OverviewClient({ market, tokens: baseTokens, signals, research }
         <Card>
           <div className="p-3.5">
             <p className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-dim">New pools</p>
-            <p className="num mt-1 text-[20px] font-semibold text-ink">{formatCompactInt(market.newPools24h)}</p>
-            <p className="mt-0.5 text-[10px] text-dim">last 24h · simulated</p>
-            <div className={cn("mt-2 flex items-center gap-1.5 text-[10px] text-lime")}>
-              <span aria-hidden>▲</span> 12.4% vs 7d average
-            </div>
+            <p className="num mt-1 text-[20px] font-semibold text-ink">{orDash(market.newPools24h, formatCompactInt)}</p>
+            <p className="mt-0.5 text-[10px] text-dim">last 24h · {isMock ? "simulated" : "CoinGecko"}</p>
+            {isMock ? (
+              <div className={cn("mt-2 flex items-center gap-1.5 text-[10px] text-lime")}>
+                <span aria-hidden>▲</span> 12.4% vs 7d average
+              </div>
+            ) : null}
           </div>
         </Card>
       </div>

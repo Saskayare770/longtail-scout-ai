@@ -7,14 +7,15 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { TextInput } from "@/components/ui/controls";
-import { TokenMark, ScorePill } from "@/components/market/token-mark";
+import { TokenMark, ScorePill, changeTone, trendColor } from "@/components/market/token-mark";
 import { Sparkline } from "@/components/ui/sparkline";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { useScoredTokens } from "@/components/providers/use-scored-tokens";
 import { averageScore } from "@/lib/score";
-import { formatCompact, formatDate, formatPct, formatPrice } from "@/lib/format";
+import { sumKnown } from "@/lib/selectors";
+import { formatCompact, formatDate, formatPct, formatPrice, orDash } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Token } from "@/lib/types";
 
@@ -38,8 +39,9 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
   }, [items, tokens, query]);
 
   const totals = useMemo(() => {
-    const cap = rows.reduce((acc, row) => acc + row.token.metrics.marketCap, 0);
-    const liquidity = rows.reduce((acc, row) => acc + row.token.metrics.liquidity, 0);
+    // Known values only; a missing figure is skipped, not counted as 0.
+    const cap = sumKnown(rows.map((row) => row.token.metrics.marketCap));
+    const liquidity = sumKnown(rows.map((row) => row.token.metrics.liquidity));
     const avg = averageScore(rows.map((row) => row.token));
     return { cap, liquidity, avg };
   }, [rows]);
@@ -49,7 +51,7 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
       <PageIntro
         eyebrow="Watchlist"
         title="The shortlist you actually track"
-        description="Stars and notes persist in this browser. Set price thresholds here; they act as placeholders until live alerts are wired in phase two."
+        description="Stars and notes persist in this browser. Set price thresholds here; they are saved here but not delivered until alerts get a backend (phase 6)."
         actions={
           <>
             <Badge tone="outline" size="sm" mono>
@@ -68,8 +70,8 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
         {[
           { label: "Tracked tokens", value: String(rows.length) },
-          { label: "Combined market cap", value: `$${formatCompact(totals.cap)}` },
-          { label: "Combined liquidity", value: `$${formatCompact(totals.liquidity)}` },
+          { label: "Combined market cap", value: orDash(totals.cap, (cap) => `${formatCompact(cap)}`) },
+          { label: "Combined liquidity", value: orDash(totals.liquidity, (liquidity) => `${formatCompact(liquidity)}`) },
           { label: "Average score", value: totals.avg !== null ? totals.avg.toFixed(1) : "—" },
         ].map((item) => (
           <Card key={item.label} className="p-3.5">
@@ -114,8 +116,10 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
         ) : (
           <ul className="divide-y divide-line/60">
             {rows.map(({ item, token }) => {
-              const aboveHit = item.alertAbove !== null && token.metrics.price >= item.alertAbove;
-              const belowHit = item.alertBelow !== null && token.metrics.price <= item.alertBelow;
+              // Without a price there is nothing to compare, so no threshold counts as hit.
+              const price = token.metrics.price;
+              const aboveHit = item.alertAbove !== null && price !== null && price >= item.alertAbove;
+              const belowHit = item.alertBelow !== null && price !== null && price <= item.alertBelow;
               return (
                 <li key={token.id} className="p-3.5">
                   <div className="flex flex-wrap items-center gap-2.5">
@@ -128,22 +132,22 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
                     </Link>
 
                     <span className="num shrink-0 font-mono text-[12px] text-ink">
-                      {formatPrice(token.metrics.price, preferences.currency)}
+                      {orDash(token.metrics.price, (price) => formatPrice(price, preferences.currency))}
                     </span>
                     <span
                       className={cn(
                         "num shrink-0 font-mono text-[11px]",
-                        token.metrics.change24h >= 0 ? "text-lime" : "text-rose",
+                        changeTone(token.metrics.change24h),
                       )}
                     >
-                      {formatPct(token.metrics.change24h)}
+                      {orDash(token.metrics.change24h, (change) => formatPct(change))}
                     </span>
                     <span className="hidden sm:block">
                       <Sparkline
                         data={token.sparkline}
                         width={64}
                         height={22}
-                        color={token.metrics.change7d >= 0 ? "#b6f24a" : "#ff5c7a"}
+                        color={trendColor(token.metrics.change7d ?? token.metrics.change24h)}
                         fill={false}
                       />
                     </span>

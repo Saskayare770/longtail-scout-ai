@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { SettingsClient } from "@/app/settings/settings-client";
-import { resolveProvider } from "@/lib/data/mock-provider";
+import { getDataSource } from "@/lib/data/resolve";
 import { sectorsIn } from "@/lib/selectors";
 
 export const metadata: Metadata = {
@@ -8,6 +8,7 @@ export const metadata: Metadata = {
 };
 
 export default async function SettingsPage() {
-  const sectors = sectorsIn(await resolveProvider().getTokens());
-  return <SettingsClient sectors={sectors} />;
+  const { provider, info } = await getDataSource();
+  const sectors = sectorsIn(await provider.getTokens());
+  return <SettingsClient sectors={sectors} source={info} />;
 }

@@ -6,11 +6,11 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Current scope
 
-The project is in **phase one**: a complete UI on deterministic, simulated data.
+The app shows live Solana data from the CoinGecko Pro API when a key is configured, and a labelled simulated dataset otherwise.
 
-- No network calls from the app — no CoinGecko, no model APIs, no analytics.
-- No auth, accounts or database.
-- Phase two adds a real `DataProvider` (CoinGecko). If you want to work on that, please open an issue first so we can agree on the shape.
+- CoinGecko is called from the server only (`src/lib/data/coingecko/`). No model APIs and no analytics yet.
+- No auth, accounts or database yet (phase 6). AI research needs a provider (phase 5) — open an issue first if you want to work on either.
+- Unit tests never call the real API; use the invented fixtures in the `*.test.ts` files.
 
 ## Getting set up
 
@@ -54,7 +54,8 @@ These keep the app consistent and deterministic. Pull requests that break them w
 
 **Data and architecture**
 
-- Screens never import `@/lib/mock/*` directly. They go through `resolveProvider()` in `src/lib/data/mock-provider.ts`, which implements `DataProvider` from `src/lib/data/provider.ts`.
+- Screens never import `@/lib/mock/*` directly. Server pages call `getDataSource()` in `src/lib/data/resolve.ts`, which returns a `DataProvider` (live CoinGecko or simulated).
+- Any metric may be `null`. Display it with `orDash`, sort with `compareNullable`, sum with `sumKnown` — never replace missing data with 0, and never show simulated content as live.
 - The Longtail Score is the pure function `computeScore` in `src/lib/score.ts`. Default weights are volume 30, momentum 20, liquidity quality 20, data quality 15, market-cap suitability 15; users can change them, and any set must add up to 100. Missing data must stay `null` — never substitute 0. Risk flags stay separate from the score. Don't move scoring logic into components.
 - All mock timestamps derive from `MOCK_NOW` in `src/lib/mock/clock.ts`.
 - Mock series use the seeded PRNG (`hashString` + `seededRandom` in `src/lib/utils.ts`). Never use `Math.random()` in data modules — it breaks hydration.

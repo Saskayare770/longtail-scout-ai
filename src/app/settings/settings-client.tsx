@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { writeSourceCookie, type SourceInfo } from "@/lib/data/source";
 import { PageIntro } from "@/components/ui/page-intro";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -11,7 +13,7 @@ import { ScoreWeightsEditor } from "@/app/settings/score-weights-editor";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { cn } from "@/lib/utils";
-import type { Currency, Density, Sector } from "@/lib/types";
+import type { Currency, Density, Sector, DataSourceId } from "@/lib/types";
 
 const SECTIONS = [
   { id: "data", label: "Data source" },
@@ -23,7 +25,19 @@ const SECTIONS = [
   { id: "ai", label: "AI research" },
 ] as const;
 
-export function SettingsClient({ sectors }: { sectors: Sector[] }) {
+export function SettingsClient({ sectors, source }: { sectors: Sector[]; source: SourceInfo }) {
+  const router = useRouter();
+  const switchSource = (next: DataSourceId) => {
+    if (next === source.active) return;
+    writeSourceCookie(next);
+    update({ dataSource: next });
+    push({
+      title: next === "coingecko" ? "Switched to live CoinGecko data" : "Switched to the simulated dataset",
+      description: next === "coingecko" ? "Pages reload with live Solana data." : "All figures are now simulated and labelled as such.",
+      tone: "info",
+    });
+    router.refresh();
+  };
   const { preferences, update, updateSection, reset } = usePreferences();
   const { push } = useToast();
   const [active, setActive] = useState<(typeof SECTIONS)[number]["id"]>("data");
@@ -40,7 +54,11 @@ export function SettingsClient({ sectors }: { sectors: Sector[] }) {
       <PageIntro
         eyebrow="Settings"
         title="Configure the terminal"
-        description="Preferences persist to this browser only. The data source selector is wired ahead of phase two — selecting CoinGecko will not make network calls yet."
+        description={
+          source.liveAvailable
+            ? "Preferences persist to this browser only. Live data comes from CoinGecko through the server; your API key never reaches the browser."
+            : "Preferences persist to this browser only. No CoinGecko API key is configured on the server, so the simulated dataset is used."
+        }
         actions={
           <>
             <Badge tone="amber" size="sm" mono>
@@ -93,31 +111,34 @@ export function SettingsClient({ sectors }: { sectors: Sector[] }) {
           <div className="divide-y divide-line/70 px-3.5">
             {active === "data" ? (
               <div>
-                <Field label="Data provider" hint="phase one">
-                  <SegmentedControl
-                    options={[
-                      { value: "mock", label: "Simulated dataset" },
-                      { value: "coingecko", label: "CoinGecko (not connected)" },
-                    ]}
-                    value={preferences.dataSource}
-                    onChange={(value) => {
-                      update({ dataSource: value as "mock" | "coingecko" });
-                      if (value === "coingecko") {
-                        push({
-                          title: "CoinGecko not connected yet",
-                          description: "Screens keep serving the simulated dataset until the adapter is implemented.",
-                          tone: "warning",
-                        });
-                      }
-                    }}
-                    ariaLabel="Data provider"
-                  />
+                <Field label="Data provider" hint={source.active === "coingecko" ? "live" : "simulated"}>
+                  {source.liveAvailable ? (
+                    <SegmentedControl
+                      options={[
+                        { value: "coingecko", label: "CoinGecko (live)" },
+                        { value: "mock", label: "Simulated dataset" },
+                      ]}
+                      value={source.active}
+                      onChange={(value) => switchSource(value as DataSourceId)}
+                      ariaLabel="Data provider"
+                    />
+                  ) : (
+                    <p className="text-[11px] leading-relaxed text-muted">
+                      Simulated dataset. To use live data, set <code className="font-mono text-ink">COINGECKO_API_KEY</code> in
+                      the server environment (for local development: <code className="font-mono text-ink">.env.local</code>) and
+                      restart the server.
+                    </p>
+                  )}
                 </Field>
                 <Switch
                   checked
                   onChange={() => undefined}
-                  label="Read-only simulation"
-                  description="No outbound network requests are made in this build."
+                  label="Read-only"
+                  description={
+                    source.active === "coingecko"
+                      ? "Market data is read from CoinGecko on the server and cached for a few minutes. Nothing is traded or signed."
+                      : "Every figure is simulated. No outbound network requests are made for market data."
+                  }
                   disabled
                 />
               </div>
@@ -249,6 +270,10 @@ export function SettingsClient({ sectors }: { sectors: Sector[] }) {
 
             {active === "alerts" ? (
               <div>
+                <p className="mt-3 rounded-lg border border-amber/20 bg-amber/[0.06] px-2.5 py-1.5 text-[10px] leading-relaxed text-amber/85">
+                  Alert rules are saved in this browser but not delivered yet: sending alerts needs a background job and
+                  an account backend (phase 6). Nothing is monitored while you are away.
+                </p>
                 <Switch
                   checked={preferences.alerts.enabled}
                   onChange={(value) => updateSection("alerts", { enabled: value })}
@@ -320,7 +345,11 @@ export function SettingsClient({ sectors }: { sectors: Sector[] }) {
                 />
                 <div className="py-2">
                   <TextInput
-                    value="Deterministic simulation — no API key required"
+                    value={
+                      source.active === "coingecko"
+                        ? "Not connected — AI research is off for live data (phase 5)"
+                        : "Deterministic simulation — no API key required"
+                    }
                     readOnly
                     aria-label="AI provider"
                     className="text-dim"

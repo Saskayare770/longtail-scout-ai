@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 
 interface SparklineProps {
-  data: number[];
+  data: number[] | null;
   width?: number;
   height?: number;
   color?: string;
@@ -22,7 +22,7 @@ export function Sparkline({
   className,
   showDot,
 }: SparklineProps) {
-  if (data.length < 2) return null;
+  if (!data || data.length < 2) return null;
   const min = Math.min(...data);
   const max = Math.max(...data);
   const span = max - min || 1;

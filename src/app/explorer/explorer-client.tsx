@@ -10,9 +10,9 @@ import { TextInput, Select, RangeInput } from "@/components/ui/controls";
 import { TokenTable } from "@/components/market/token-table";
 import { GradeLegend } from "@/components/market/token-mark";
 import { useScoredTokens } from "@/components/providers/use-scored-tokens";
-import { formatCompact } from "@/lib/format";
+import { formatCompact, orDash } from "@/lib/format";
 import { averageScore } from "@/lib/score";
-import { sectorsIn } from "@/lib/selectors";
+import { sectorsIn, sumKnown } from "@/lib/selectors";
 import { cn } from "@/lib/utils";
 import type { Sector, Token, TokenTier } from "@/lib/types";
 
@@ -61,9 +61,10 @@ export function ExplorerClient({ tokens: baseTokens }: { tokens: Token[] }) {
   }, [tokens, query, tier, risk, sector, minScore, verifiedOnly]);
 
   const stats = useMemo(() => {
-    const cap = filtered.reduce((acc, token) => acc + token.metrics.marketCap, 0);
-    const volume = filtered.reduce((acc, token) => acc + token.metrics.volume24h, 0);
-    const liquidity = filtered.reduce((acc, token) => acc + token.metrics.liquidity, 0);
+    // Totals of the values that are known; tokens missing a figure are skipped, not counted as 0.
+    const cap = sumKnown(filtered.map((token) => token.metrics.marketCap));
+    const volume = sumKnown(filtered.map((token) => token.metrics.volume24h));
+    const liquidity = sumKnown(filtered.map((token) => token.metrics.liquidity));
     const avgScore = averageScore(filtered);
     return { cap, volume, liquidity, avgScore };
   }, [filtered]);
@@ -107,9 +108,9 @@ export function ExplorerClient({ tokens: baseTokens }: { tokens: Token[] }) {
 
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
         {[
-          { label: "Filtered market cap", value: `$${formatCompact(stats.cap)}` },
-          { label: "24h volume", value: `$${formatCompact(stats.volume)}` },
-          { label: "Pool liquidity", value: `$${formatCompact(stats.liquidity)}` },
+          { label: "Filtered market cap", value: orDash(stats.cap, (cap) => `${formatCompact(cap)}`) },
+          { label: "24h volume", value: orDash(stats.volume, (volume) => `${formatCompact(volume)}`) },
+          { label: "Pool liquidity", value: orDash(stats.liquidity, (liquidity) => `${formatCompact(liquidity)}`) },
           { label: "Average score", value: stats.avgScore !== null ? stats.avgScore.toFixed(1) : "—" },
         ].map((item) => (
           <Card key={item.label} className="p-3.5">
@@ -162,6 +163,11 @@ export function ExplorerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                 type="button"
                 onClick={() => setVerifiedOnly((value) => !value)}
                 aria-pressed={verifiedOnly}
+                title={
+                  tokens.some((token) => token.source !== "mock")
+                    ? "Only tokens also listed on CoinGecko's coin index"
+                    : "Only verified tokens (simulated)"
+                }
                 className={cn(
                   "h-8 rounded-lg px-2.5 text-[11.5px] font-medium ring-1 ring-inset transition-colors",
                   verifiedOnly

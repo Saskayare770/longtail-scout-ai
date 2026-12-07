@@ -99,3 +99,15 @@ export function factorColor(value: number | null): string {
   if (value === null) return "rgba(255,255,255,0.12)";
   return value >= 70 ? "#b6f24a" : value >= 45 ? "#ffb545" : "#ff5c7a";
 }
+
+/** Text colour for a price change: lime up, rose down, dim when unknown. */
+export function changeTone(change: number | null): string {
+  if (change === null) return "text-dim";
+  return change >= 0 ? "text-lime" : "text-rose";
+}
+
+/** Line colour for a trend: lime up, rose down, grey when unknown. */
+export function trendColor(change: number | null): string {
+  if (change === null) return "#8b93a7";
+  return change >= 0 ? "#b6f24a" : "#ff5c7a";
+}

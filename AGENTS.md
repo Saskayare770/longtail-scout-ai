@@ -7,11 +7,14 @@ AI coding agents read this file before every change. Add anything they should al
 Independent project for an AI-powered Solana token discovery dashboard. Nothing here is shared with other projects. Never connect this repository to, merge it with, or push it to another project's repository.
 
 - **Stack:** Next.js 16.5 (App Router, Turbopack) · React 19 · TypeScript strict · Tailwind CSS 4 · Recharts 3 · custom SVG icons (no icon library) · Bun 1.4.5 as package manager (`bun.lock`).
-- **Phase:** one. Mock data only. No CoinGecko calls, no auth, no database.
+- **Phase:** 1–4 done; phase 3 (live CoinGecko data) complete. No AI provider (phase 5), no auth or database (phase 6).
 
 ## Architecture rules
 
-- Screens never import `@/lib/mock/*` directly. They go through `resolveProvider()` in `src/lib/data/mock-provider.ts`, which implements `DataProvider` from `src/lib/data/provider.ts`. Phase two adds a `coingecko` implementation and nothing else.
+- Screens never import `@/lib/mock/*` directly. Server pages call `getDataSource()` in `src/lib/data/resolve.ts` (server-only), which returns the CoinGecko provider (`src/lib/data/coingecko/provider.ts`) when `COINGECKO_API_KEY` is set and the `ltsai.source` cookie isn't `mock`, otherwise `mockProvider`. Both implement `DataProvider` (`src/lib/data/provider.ts`).
+- Every `TokenMetrics` field except `safetyFlags` may be `null`. Show `orDash(...)` ("—"), sort with `compareNullable`, total with `sumKnown`; never substitute 0. Filters exclude values that cannot be verified when a threshold is active.
+- Never present simulated or templated content as live: live failures show `src/app/error.tsx`, never mock data; research is off on live data until an AI provider exists; labels follow `source` / `token.source`.
+- Route params reach CoinGecko only after `isSolanaAddress` validation.
 - The Longtail Score is a pure function in `src/lib/score.ts` (`computeScore`). Default weights: volume 30, momentum 20, liquidity quality 20, data quality 15, market-cap suitability 15 (owner-approved model, 2026-12-07). Users can change weights in Settings; `validateWeights` requires 0–100 each and a sum of exactly 100. Missing inputs are `null`, never 0: the factor is left out, the total is rescaled, and below `MIN_COVERAGE` (60%) the total is `null`. Risk (`riskFor`) comes only from safety flags and never feeds the score. Do not move scoring logic into components; screens apply custom weights through `useScoredTokens` / `useScoredToken`.
 - All mock timestamps derive from `MOCK_NOW` in `src/lib/mock/clock.ts` so SSR and client render identically.
 - Mock series use seeded PRNGs (`hashString` + `seededRandom` in `src/lib/utils.ts`). Never introduce `Math.random()` in data modules — it breaks hydration.
@@ -65,8 +68,8 @@ unconditionally.
 
 - TypeScript: clean (`tsc --noEmit`)
 - ESLint: clean at repo root (`npx eslint .`)
-- Tests: 106 passing across score, format, selectors
-- Build: 8 routes, 7 static (incl. `/_not-found`) + `/token/[slug]` dynamic
+- Tests: 153 passing across score, format, selectors, CoinGecko client, normaliser and derivations
+- Build: 8 routes, all dynamic (they read the data-source cookie)
 - CI: `.github/workflows/ci.yml` runs typecheck, lint, test and build on every push/PR to `main`
 - Scope: no CoinGecko calls, no other project touched
 - Licence: MIT (`LICENSE`). Repo is open source; keep it that way. Don't change

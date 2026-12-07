@@ -4,19 +4,18 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Sidebar } from "@/components/layout/sidebar";
 import { CommandPalette } from "@/components/layout/command-palette";
-import { usePreferences } from "@/components/providers/preferences-provider";
-import { resolveProvider } from "@/lib/data/mock-provider";
+import type { SourceInfo } from "@/lib/data/source";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { formatPct, formatPrice } from "@/lib/format";
 import type { Token } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 const TITLES: Record<string, { title: string; sub: string }> = {
   "/": { title: "Market Overview", sub: "Long-tail intelligence across the Solana ecosystem" },
   "/explorer": { title: "Token Explorer", sub: "Every tracked asset, sortable and filterable" },
   "/scanner": { title: "Longtail Scanner", sub: "Find asymmetric setups before they trend" },
-  "/research": { title: "AI Research", sub: "Structured theses grounded in simulated on-chain data" },
+  "/research": { title: "AI Research", sub: "Structured research runs with thesis, risks and sources" },
   "/watchlist": { title: "Watchlist", sub: "Your saved tokens, alerts and notes" },
   "/settings": { title: "Settings", sub: "Data source, display and scanner preferences" },
 };
@@ -31,17 +30,22 @@ export function AppShell({
   children,
   tokens,
   ticker,
+  source,
 }: {
   children: React.ReactNode;
   tokens: Token[];
   ticker: ShellTicker;
+  /** Resolved on the server: the source actually serving this request. */
+  source: SourceInfo;
 }) {
   const pathname = usePathname();
-  const { preferences } = usePreferences();
-  // The badge reflects the provider actually serving data, not the chosen
-  // setting: selecting CoinGecko before it exists must still read "Mock".
-  const dataProvider = resolveProvider(preferences);
-  const { count } = useWatchlist();
+  const { items } = useWatchlist();
+  // Count only saved tokens the active source knows about (simulated ids don't exist in live data).
+  const count = useMemo(() => {
+    const known = new Set(tokens.map((token) => token.id));
+    return items.filter((item) => known.has(item.tokenId)).length;
+  }, [items, tokens]);
+  const live = source.active === "coingecko";
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -65,14 +69,14 @@ export function AppShell({
   return (
     <div className="app-bg flex min-h-screen">
       <div className="sticky top-0 hidden h-screen lg:block">
-        <Sidebar />
+        <Sidebar source={source} watchCount={count} />
       </div>
 
       {mobileOpen ? (
         <div className="fixed inset-0 z-[70] lg:hidden">
           <div className="absolute inset-0 bg-void/75 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
           <div className="relative h-full w-[248px] animate-[fade-in_0.15s_ease] shadow-2xl">
-            <Sidebar mobile onNavigate={() => setMobileOpen(false)} />
+            <Sidebar mobile source={source} watchCount={count} onNavigate={() => setMobileOpen(false)} />
           </div>
         </div>
       ) : null}
@@ -143,12 +147,19 @@ export function AppShell({
                 ) : null}
               </Link>
 
-              <div className="flex items-center gap-1.5 rounded-lg border border-line bg-panel/70 px-2 py-1">
-                <span className="size-1.5 animate-[pulse-dot_2s_ease-in-out_infinite] rounded-full bg-amber" />
-                <span className="text-[10px] font-medium text-muted">
-                  {dataProvider.live ? dataProvider.label : "Mock"}
-                </span>
-              </div>
+              <Link
+                href="/settings"
+                title={live ? (source.error ? `Live data error: ${source.error}` : "Live data from CoinGecko") : "Simulated dataset"}
+                className="flex items-center gap-1.5 rounded-lg border border-line bg-panel/70 px-2 py-1 pointer-coarse:min-h-9"
+              >
+                <span
+                  className={cn(
+                    "size-1.5 animate-[pulse-dot_2s_ease-in-out_infinite] rounded-full",
+                    live ? (source.error ? "bg-rose" : "bg-lime") : "bg-amber",
+                  )}
+                />
+                <span className="text-[10px] font-medium text-muted">{live ? (source.error ? "Live · error" : "Live") : "Mock"}</span>
+              </Link>
             </div>
           </div>
         </header>
@@ -157,9 +168,11 @@ export function AppShell({
 
         <footer className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 text-[9.5px] text-dim sm:px-5 lg:px-6">
           <span className="font-mono uppercase tracking-[0.14em]">
-            Longtail Scout AI · v0.1 · Phase one
+            Longtail Scout AI · v0.1
           </span>
-          <span className="font-mono uppercase tracking-[0.14em]">All values simulated · CoinGecko-ready data layer</span>
+          <span className="font-mono uppercase tracking-[0.14em]">
+            {live ? "Live data · CoinGecko · not financial advice" : "All values simulated · not financial advice"}
+          </span>
         </footer>
       </div>
 

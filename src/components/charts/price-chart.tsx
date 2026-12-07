@@ -19,7 +19,11 @@ export function PriceChart({
   const series = useMemo(
     () =>
       data.map((point, index) => ({
-        label: point.date.startsWith("T-") ? `${data.length - index}d` : point.date.slice(5),
+        label: point.date.startsWith("T-")
+          ? `${data.length - index}d`
+          : point.date.includes("T")
+            ? point.date.slice(11, 16)
+            : point.date.slice(5),
         value: point.marketCap,
       })),
     [data],

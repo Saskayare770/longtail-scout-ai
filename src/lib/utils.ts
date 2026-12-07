@@ -38,3 +38,11 @@ export function sum(values: number[]): number {
 export function unique<T>(values: T[]): T[] {
   return Array.from(new Set(values));
 }
+
+/** Comparator for optional numbers: missing values always sort last, in either direction. */
+export function compareNullable(a: number | null | undefined, b: number | null | undefined, direction: "asc" | "desc" = "desc"): number {
+  const aMissing = a === null || a === undefined;
+  const bMissing = b === null || b === undefined;
+  if (aMissing || bMissing) return aMissing === bMissing ? 0 : aMissing ? 1 : -1;
+  return direction === "asc" ? a - b : b - a;
+}

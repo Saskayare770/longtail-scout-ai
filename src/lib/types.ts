@@ -7,6 +7,7 @@
 export type Chain = "solana";
 
 export type Sector =
+  | "Other"
   | "DeFi"
   | "Meme"
   | "AI"
@@ -25,28 +26,36 @@ export type RiskLevel = "low" | "medium" | "high";
 
 export type ScoreGrade = "A" | "B" | "C" | "D";
 
+/**
+ * Market metrics. Every field except safetyFlags may be null: null means the
+ * source did not report it. It is never a stand-in for zero.
+ */
 export interface TokenMetrics {
   /** USD reference price. */
-  price: number;
-  change1h: number;
-  change24h: number;
-  change7d: number;
-  /** Fully diluted market cap in USD. */
-  marketCap: number;
+  price: number | null;
+  change1h: number | null;
+  change24h: number | null;
+  change7d: number | null;
+  /** Circulating market cap in USD. Never filled from FDV. */
+  marketCap: number | null;
+  /** Fully diluted valuation in USD. */
+  fdv: number | null;
   /** Rolling 24h traded volume in USD. */
-  volume24h: number;
+  volume24h: number | null;
   /** On-chain pool depth in USD. */
-  liquidity: number;
-  holders: number;
+  liquidity: number | null;
+  holders: number | null;
   /** Days since first pool creation. */
-  ageDays: number;
-  /** 0–100 composite of social mentions, growth and sentiment. */
-  socialVelocity: number;
-  /** Number of open contract / distribution warnings. */
+  ageDays: number | null;
+  /** 0–100 social activity index (simulated dataset only; no live source). */
+  socialVelocity: number | null;
+  /** Number of confirmed contract / distribution warnings. */
   safetyFlags: number;
-  /** Multiple of market cap traded in 24h. */
-  turnover: number;
+  /** 24h volume as a multiple of market cap, when both are known. */
+  turnover: number | null;
 }
+
+export type DataSourceId = "mock" | "coingecko";
 
 export type ScoreFactorKey = "volume" | "momentum" | "liquidity" | "dataQuality" | "marketCap";
 
@@ -105,13 +114,22 @@ export interface Token {
   /** Hex accent used for the token mark. */
   accent: string;
   metrics: TokenMetrics;
-  /** 32-point normalised price series, oldest → newest. */
-  sparkline: number[];
+  /** Normalised price series, oldest → newest, or null when no history was fetched. */
+  sparkline: number[] | null;
+  /** Real price history by chart window (live detail pages only). Prices are in the marketCap field. */
+  chart?: Partial<Record<ChartGranularity, MarketPoint[]>>;
   score: ScoreBreakdown;
   risk: RiskLevel;
+  /** Security facts the source could not confirm either way (never treated as safe). */
+  riskUnknown: number;
+  /** Plain-language risk indicators behind the risk level. */
+  riskNotes: string[];
+  /** Where the data came from and when it was fetched. */
+  source: DataSourceId;
+  dataAsOf: string;
   tags: string[];
   description: string;
-  /** Simulated mint address, abbreviated in the UI. */
+  /** Mint address: full for live data, an abbreviated placeholder in the simulated dataset. */
   mint: string;
   /** Primary DEX pool label. */
   pool: string;
@@ -134,21 +152,27 @@ export interface MarketPoint {
   volume: number;
 }
 
+/** Market overview. Null fields were not available from the active source. */
 export interface MarketSnapshot {
-  totalMarketCap: number;
-  volume24h: number;
-  change24h: number;
-  change7d: number;
-  solPrice: number;
-  solChange24h: number;
-  solDominance: number;
-  longtailHeat: number;
+  source: DataSourceId;
+  totalMarketCap: number | null;
+  volume24h: number | null;
+  change24h: number | null;
+  change7d: number | null;
+  solPrice: number | null;
+  solChange24h: number | null;
+  solDominance: number | null;
+  longtailHeat: number | null;
   tokensTracked: number;
   /** Mean Longtail Score of the scored tokens, or null if none could be scored. */
   avgScore: number | null;
-  newPools24h: number;
-  /** 30 daily points, oldest → newest. */
+  newPools24h: number | null;
+  /** Daily points, oldest → newest (empty when no history is available). */
   capSeries: MarketPoint[];
+  /** What capSeries measures, e.g. "Simulated long-tail market cap" or "SOL price". */
+  capSeriesLabel: string;
+  /** Pre-sampled chart windows from the live source; the simulated dataset builds its own. */
+  capWindows?: Partial<Record<ChartGranularity, MarketPoint[]>>;
   rotation: SectorRotation[];
   /** ISO timestamp the snapshot was produced. */
   asOf: string;

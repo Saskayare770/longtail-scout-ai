@@ -1,10 +1,10 @@
 "use client";
 
+import type { SourceInfo } from "@/lib/data/source";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { NAV_GROUPS, NAV_SECONDARY } from "@/components/layout/nav-config";
 import { NavIcon } from "@/components/layout/nav-icon";
-import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { cn } from "@/lib/utils";
 
 export function Logo({ compact }: { compact?: boolean }) {
@@ -80,9 +80,20 @@ function NavLink({
   );
 }
 
-export function Sidebar({ mobile, onNavigate }: { mobile?: boolean; onNavigate?: () => void }) {
+export function Sidebar({
+  mobile,
+  onNavigate,
+  source,
+  watchCount,
+}: {
+  mobile?: boolean;
+  onNavigate?: () => void;
+  source: SourceInfo;
+  /** Saved tokens the active source knows about. */
+  watchCount: number;
+}) {
+  const live = source.active === "coingecko";
   const pathname = usePathname();
-  const { count } = useWatchlist();
 
   const isActive = (href: string) =>
     href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
@@ -113,7 +124,7 @@ export function Sidebar({ mobile, onNavigate }: { mobile?: boolean; onNavigate?:
                   icon={item.icon}
                   active={isActive(item.href)}
                   shortcut={item.shortcut}
-                  badge={item.href === "/watchlist" ? count : undefined}
+                  badge={item.href === "/watchlist" ? watchCount : undefined}
                 />
               ))}
             </div>
@@ -134,11 +145,24 @@ export function Sidebar({ mobile, onNavigate }: { mobile?: boolean; onNavigate?:
         ))}
         <div className="mt-2 rounded-lg border border-line bg-panel/60 px-2.5 py-2">
           <div className="flex items-center gap-1.5">
-            <span className="size-1.5 animate-[pulse-dot_2s_ease-in-out_infinite] rounded-full bg-amber" />
-            <span className="text-[10px] font-medium text-ink">Simulation mode</span>
+            <span
+              className={cn(
+                "size-1.5 animate-[pulse-dot_2s_ease-in-out_infinite] rounded-full",
+                live ? (source.error ? "bg-rose" : "bg-lime") : "bg-amber",
+              )}
+            />
+            <span className="text-[10px] font-medium text-ink">
+              {live ? (source.error ? "Live data unavailable" : "Live data") : "Simulation mode"}
+            </span>
           </div>
           <p className="mt-0.5 text-[9.5px] leading-relaxed text-dim">
-            Mock dataset · no external API calls
+            {live
+              ? source.error
+                ? "CoinGecko could not be reached · retrying on next load"
+                : "CoinGecko Pro API · Solana on-chain"
+              : source.liveAvailable
+                ? "Mock dataset · switch to live in Settings"
+                : "Mock dataset · no API key configured"}
           </p>
         </div>
       </div>

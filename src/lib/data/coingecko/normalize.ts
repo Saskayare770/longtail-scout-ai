@@ -36,11 +36,20 @@ export interface LiveRiskIndicators {
   gtScore: number | null;
 }
 
+export interface LiveTokenProfile {
+  /** CoinGecko / GeckoTerminal category labels, e.g. "Meme", "AI Agents". */
+  categories: string[];
+  description: string | null;
+  /** Set when the token is also listed on CoinGecko's main coin index. */
+  coingeckoId: string | null;
+}
+
 export interface LiveTokenSnapshot {
   address: string;
   symbol: string;
   name: string;
   imageUrl: string | null;
+  profile: LiveTokenProfile;
   /** The most liquid pool seen for this token. */
   topPool: { address: string; name: string; dex: string | null; createdAt: string | null } | null;
   metrics: LiveTokenMetrics;
@@ -164,6 +173,7 @@ export function normalizePoolList(body: unknown, asOf: string): LiveTokenSnapsho
       symbol: asString(token?.symbol) ?? fallbackSymbol,
       name: asString(token?.name) ?? fallbackSymbol,
       imageUrl: asString(token?.image_url),
+      profile: { categories: [], description: null, coingeckoId: asString(token?.coingecko_coin_id) },
       topPool: {
         address: asString(attributes.address) ?? addressFromId(pool.id) ?? "",
         name: poolName,
@@ -196,6 +206,60 @@ export function normalizePoolList(body: unknown, asOf: string): LiveTokenSnapsho
   return [...byAddress.values()];
 }
 
+/**
+ * Builds a snapshot from /tokens/{address}?include=top_pools — used for token
+ * pages, including tokens outside the tracked list. Price changes and pool age
+ * come from the most liquid included pool.
+ */
+export function snapshotFromTokenData(body: unknown, asOf: string): LiveTokenSnapshot | null {
+  const root = asRecord(body);
+  const resource = asRecord(root?.data);
+  const attributes = asRecord(resource?.attributes);
+  const address = asString(attributes?.address) ?? addressFromId(resource?.id);
+  if (!attributes || !address) return null;
+  const pools = (Array.isArray(root?.included) ? root.included : [])
+    .map(asRecord)
+    .filter((item): item is Json => item !== null && item.type === "pool");
+  const best = pools
+    .map((pool) => ({ pool, attributes: asRecord(pool.attributes) ?? {} }))
+    .sort((a, b) => (nonNegative(b.attributes.reserve_in_usd) ?? -1) - (nonNegative(a.attributes.reserve_in_usd) ?? -1))[0];
+  const poolAttributes = best?.attributes ?? {};
+  const changes = asRecord(poolAttributes.price_change_percentage);
+  const createdAt = asString(poolAttributes.pool_created_at);
+  const symbol = asString(attributes.symbol) ?? address.slice(0, 4);
+  const base: LiveTokenSnapshot = {
+    address,
+    symbol,
+    name: asString(attributes.name) ?? symbol,
+    imageUrl: asString(attributes.image_url),
+    profile: { categories: [], description: null, coingeckoId: asString(attributes.coingecko_coin_id) },
+    topPool: best
+      ? {
+          address: asString(poolAttributes.address) ?? addressFromId(best.pool.id) ?? "",
+          name: asString(poolAttributes.name) ?? "",
+          dex: relationshipId(best.pool, "dex"),
+          createdAt,
+        }
+      : null,
+    metrics: {
+      price: null,
+      change1h: toNumber(changes?.h1),
+      change24h: toNumber(changes?.h24),
+      change7d: null,
+      marketCap: null,
+      fdv: null,
+      volume24h: null,
+      liquidity: null,
+      holders: null,
+      ageDays: ageDaysBetween(createdAt, asOf),
+    },
+    risk: emptyRisk(),
+    source: "coingecko",
+    asOf,
+  };
+  return applyTokenData(base, resource);
+}
+
 // ---------------------------------------------------------------- enrichment
 
 /** Applies token-level totals from /tokens/{address} or /tokens/multi/{addresses}. */
@@ -210,6 +274,7 @@ export function applyTokenData(snapshot: LiveTokenSnapshot, resource: unknown): 
     symbol: asString(attributes.symbol) ?? snapshot.symbol,
     name: asString(attributes.name) ?? snapshot.name,
     imageUrl: asString(attributes.image_url) ?? snapshot.imageUrl,
+    profile: { ...snapshot.profile, coingeckoId: asString(attributes.coingecko_coin_id) ?? snapshot.profile.coingeckoId },
     metrics: {
       ...snapshot.metrics,
       price: positive(attributes.price_usd) ?? snapshot.metrics.price,
@@ -229,8 +294,17 @@ export function applyTokenInfo(snapshot: LiveTokenSnapshot, resource: unknown): 
   const distribution = asRecord(holders?.distribution_percentage);
   const top10 = toNumber(distribution?.top_10);
   const gtScore = toNumber(attributes.gt_score);
+  const categories = Array.isArray(attributes.categories)
+    ? attributes.categories.filter((item): item is string => typeof item === "string" && item.trim() !== "")
+    : [];
+  const description = asString(attributes.description);
   return {
     ...snapshot,
+    profile: {
+      ...snapshot.profile,
+      categories,
+      description: description ? description.trim().slice(0, 600) : null,
+    },
     metrics: { ...snapshot.metrics, holders: nonNegative(holders?.count) },
     risk: {
       mintAuthority: toTriState(attributes.mint_authority),

@@ -78,8 +78,8 @@ export function CommandPalette({ onClose, tokens }: CommandPaletteProps) {
         group: "Tokens" as const,
         href: `/token/${token.slug}`,
         accent: token.accent,
-        meta: token.metrics.change24h >= 0 ? "▲" : "▼",
-        metaTone: token.metrics.change24h >= 0 ? "up" : "down",
+        meta: token.metrics.change24h === null ? "" : token.metrics.change24h >= 0 ? "▲" : "▼",
+        metaTone: token.metrics.change24h === null ? undefined : token.metrics.change24h >= 0 ? "up" : "down",
       }));
 
     return [...matchedNav, ...matchedTokens];

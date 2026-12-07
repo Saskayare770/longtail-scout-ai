@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import { OverviewClient } from "@/app/overview-client";
-import { resolveProvider } from "@/lib/data/mock-provider";
+import { getDataSource } from "@/lib/data/resolve";
 
 export const metadata: Metadata = {
   title: "Market Overview",
 };
 
 export default async function OverviewPage() {
-  const provider = resolveProvider();
+  const { provider } = await getDataSource();
   const [market, tokens, signals, research] = await Promise.all([
     provider.getMarket(),
     provider.getTokens(),

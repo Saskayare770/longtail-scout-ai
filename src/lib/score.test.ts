@@ -328,6 +328,12 @@ describe("riskFor · separate from the score", () => {
     expect(riskFor(3)).toBe("high");
   });
 
+  it("never reports low risk while checks are unconfirmed", () => {
+    expect(riskFor(0, 1)).toBe("medium");
+    expect(riskFor(0, 4)).toBe("medium");
+    expect(riskFor(3, 2)).toBe("high");
+  });
+
   it("labels every level", () => {
     expect(riskLabel("low")).toBe("Low risk");
     expect(riskLabel("medium")).toBe("Medium risk");

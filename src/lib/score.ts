@@ -290,11 +290,12 @@ export function gradeFor(total: number): ScoreGrade {
 
 /**
  * Risk is reported separately from the score: it comes only from risk
- * indicators (open contract / distribution warnings), never from the total.
+ * indicators, never from the total. Confirmed flags raise it; checks the source
+ * could not confirm keep it at "medium" at best — unknown is never "low".
  */
-export function riskFor(safetyFlags: number): RiskLevel {
+export function riskFor(safetyFlags: number, unconfirmed = 0): RiskLevel {
   if (safetyFlags >= 3) return "high";
-  if (safetyFlags >= 1) return "medium";
+  if (safetyFlags >= 1 || unconfirmed >= 1) return "medium";
   return "low";
 }
 
@@ -417,6 +418,7 @@ export function averageScore(tokens: ReadonlyArray<Pick<Token, "score">>): numbe
 }
 
 export const SECTOR_ACCENT: Record<Sector, string> = {
+  Other: "#8b93a7",
   DeFi: "#b6f24a",
   Meme: "#ffb545",
   AI: "#a78bfa",

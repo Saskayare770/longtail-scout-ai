@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 import { WatchlistClient } from "@/app/watchlist/watchlist-client";
-import { resolveProvider } from "@/lib/data/mock-provider";
+import { getDataSource } from "@/lib/data/resolve";
 
 export const metadata: Metadata = {
   title: "Watchlist",
 };
 
 export default async function WatchlistPage() {
-  const tokens = await resolveProvider().getTokens();
+  const tokens = await (await getDataSource()).provider.getTokens();
   return <WatchlistClient tokens={tokens} />;
 }

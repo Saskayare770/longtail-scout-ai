@@ -1,11 +1,14 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
-import { AppShell } from "@/components/layout/app-shell";
+import { AppShell, type ShellTicker } from "@/components/layout/app-shell";
 import { PreferencesProvider } from "@/components/providers/preferences-provider";
 import { ToastProvider } from "@/components/providers/toast-provider";
 import { WatchlistProvider } from "@/components/providers/watchlist-provider";
-import { resolveProvider } from "@/lib/data/mock-provider";
+import { CoinGeckoError } from "@/lib/data/coingecko/client";
+import { getDataSource } from "@/lib/data/resolve";
+import type { SourceInfo } from "@/lib/data/source";
+import type { Token } from "@/lib/types";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -47,16 +50,27 @@ export const viewport: Viewport = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const provider = resolveProvider();
-  const [tokens, market] = await Promise.all([provider.getTokens(), provider.getMarket()]);
-  const ticker = { solPrice: market.solPrice, solChange24h: market.solChange24h };
+  const { provider, info } = await getDataSource();
+  // The shell (top bar, command palette) must render even if the live source is down;
+  // the page itself then shows the error. Nothing is substituted with simulated data.
+  let tokens: Token[] = [];
+  let ticker: ShellTicker = { solPrice: null, solChange24h: null };
+  let source: SourceInfo = info;
+  try {
+    const [loadedTokens, market] = await Promise.all([provider.getTokens(), provider.getMarket()]);
+    tokens = loadedTokens;
+    ticker = { solPrice: market.solPrice, solChange24h: market.solChange24h };
+  } catch (error) {
+    if (!(error instanceof CoinGeckoError)) throw error;
+    source = { ...info, error: error.kind };
+  }
   return (
     <html lang="en" className={`${inter.variable} ${jetbrains.variable}`} suppressHydrationWarning>
       <body className="min-h-screen antialiased">
         <PreferencesProvider>
           <WatchlistProvider>
             <ToastProvider>
-              <AppShell tokens={tokens} ticker={ticker}>
+              <AppShell tokens={tokens} ticker={ticker} source={source}>
                 {children}
               </AppShell>
             </ToastProvider>

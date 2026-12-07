@@ -1,4 +1,43 @@
-import type { MarketPoint, Sector, Token } from "@/lib/types";
+import type { MarketPoint, Sector, SectorRotation, Token } from "@/lib/types";
+
+/** Sum of the known values, or null when none is known. Missing values are skipped, not counted as 0. */
+export function sumKnown(values: ReadonlyArray<number | null | undefined>): number | null {
+  let total = 0;
+  let any = false;
+  for (const value of values) {
+    if (typeof value === "number" && Number.isFinite(value)) {
+      total += value;
+      any = true;
+    }
+  }
+  return any ? total : null;
+}
+
+/**
+ * Sector rotation from whatever data is known. Shares are of the known totals;
+ * averages and breadth use only tokens that reported a 24h change.
+ */
+export function rotationOf(tokens: ReadonlyArray<Token>): SectorRotation[] {
+  const totalCap = sumKnown(tokens.map((token) => token.metrics.marketCap)) ?? 0;
+  const totalVolume = sumKnown(tokens.map((token) => token.metrics.volume24h)) ?? 0;
+  const bySector = new Map<Sector, Token[]>();
+  for (const token of tokens) bySector.set(token.sector, [...(bySector.get(token.sector) ?? []), token]);
+  return Array.from(bySector.entries())
+    .map(([sector, group]) => {
+      const changes = group.map((token) => token.metrics.change24h).filter((value): value is number => value !== null);
+      const cap = sumKnown(group.map((token) => token.metrics.marketCap)) ?? 0;
+      const volume = sumKnown(group.map((token) => token.metrics.volume24h)) ?? 0;
+      return {
+        sector,
+        change24h: changes.length ? Number((changes.reduce((a, b) => a + b, 0) / changes.length).toFixed(2)) : 0,
+        marketShare: totalCap > 0 ? Number(((cap / totalCap) * 100).toFixed(2)) : 0,
+        volumeShare: totalVolume > 0 ? Number(((volume / totalVolume) * 100).toFixed(2)) : 0,
+        breadth: changes.length ? Number(((changes.filter((value) => value > 0).length / changes.length) * 100).toFixed(0)) : 0,
+        tokens: group.length,
+      };
+    })
+    .sort((a, b) => b.marketShare - a.marketShare || b.volumeShare - a.volumeShare);
+}
 
 /** Sectors present in a token list, sorted. Works for any provider's data. */
 export function sectorsIn(tokens: ReadonlyArray<Pick<Token, "sector">>): Sector[] {
@@ -18,9 +57,11 @@ export function filterLongtail(
   },
 ): Token[] {
   return tokens.filter((token) => {
-    if (token.metrics.liquidity < filters.minLiquidity) return false;
-    if (token.metrics.ageDays > filters.maxAgeDays) return false;
-    if (token.metrics.holders < filters.minHolders) return false;
+    const { liquidity, ageDays, holders } = token.metrics;
+    // A value that cannot be verified never passes an active threshold.
+    if (filters.minLiquidity > 0 && (liquidity === null || liquidity < filters.minLiquidity)) return false;
+    if (ageDays === null || ageDays > filters.maxAgeDays) return false;
+    if (filters.minHolders > 0 && (holders === null || holders < filters.minHolders)) return false;
     // An unscored token (not enough data) never passes a score floor above 0.
     if (filters.minScore > 0 && (token.score.total === null || token.score.total < filters.minScore)) return false;
     if (filters.sectors.length > 0 && !filters.sectors.includes(token.sector)) return false;
@@ -50,7 +91,10 @@ export function resample(series: number[], points = 24): number[] {
  */
 export function priceSeries(token: Token, points = 40): MarketPoint[] {
   const anchor = token.metrics.price;
-  const growth = Math.max(1 + token.metrics.change7d / 100, 0.01);
+  const change7d = token.metrics.change7d;
+  // Without both inputs there is nothing honest to draw.
+  if (anchor === null || change7d === null) return [];
+  const growth = Math.max(1 + change7d / 100, 0.01);
   const start = anchor / growth;
   return Array.from({ length: points }, (_, index) => {
     const progress = points > 1 ? index / (points - 1) : 1;

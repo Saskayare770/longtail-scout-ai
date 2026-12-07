@@ -2,7 +2,7 @@
 
 An AI-powered Solana token discovery and market intelligence dashboard. Built for the long tail — the thousands of small-cap tokens where liquidity depth, holder spread and volume momentum actually tell a story.
 
-> **Phase one: complete UI on simulated data.** No external APIs, no accounts, no database. Every price, score and signal on screen is generated locally. Nothing here is financial advice — see [Disclaimer](#disclaimer).
+> **Live Solana market data from CoinGecko** when a CoinGecko Pro API key is configured on the server; otherwise a clearly labelled simulated dataset. No accounts, no database, no trading. Nothing here is financial advice — see [Disclaimer](#disclaimer).
 
 ![Market Overview](artifacts/01-overview-desktop.png)
 
@@ -50,7 +50,11 @@ The first `dev` or `build` needs network access once so `next/font` can download
 
 ## Setup and environment variables
 
-**No environment variables are required.** The app runs on its built-in simulated dataset out of the box.
+**No environment variables are required to run the app.** Without a key it uses the built-in simulated dataset. Add `COINGECKO_API_KEY` to get live data:
+
+1. Get a CoinGecko API key from the [developer dashboard](https://www.coingecko.com/en/developers/dashboard). A paid (Pro) key is required; several endpoints used here need the Analyst plan or above.
+2. Put it in `.env.local` (gitignored) as `COINGECKO_API_KEY=...` — never in chat, code or a `NEXT_PUBLIC_` variable.
+3. Restart the server. Live data becomes the default; Settings → Data source switches back to the simulated dataset.
 
 To override something locally, copy the template and edit the copy:
 
@@ -103,7 +107,7 @@ Every push and pull request to `main` runs typecheck, lint, tests and a producti
 | `/` | Market Overview — KPIs, 30-day cap chart, sector rotation, signal feed, AI brief |
 | `/explorer` | Token Explorer — search, tier/sector/risk filters, score floor, sortable table |
 | `/scanner` | Longtail Scanner — persistent filters, ranked candidates, live score breakdown |
-| `/research` | AI Research — simulated research runs with thesis, risks and sources |
+| `/research` | AI Research — structured runs (simulated dataset only until an AI provider is connected) |
 | `/token/[slug]` | Token Details — price chart, score radar, trade flow, risk profile, peers |
 | `/watchlist` | Watchlist — saved tokens, price thresholds, notes |
 | `/settings` | Settings — data source, currency, display, scanner defaults, score model, alerts, AI |
@@ -116,14 +120,29 @@ Desktop and mobile captures of every screen live in [`artifacts/`](artifacts/).
 
 | Provider | Status | Notes |
 | --- | --- | --- |
-| Simulated dataset (`mock`) | Active | Deterministic demo data. Every figure is labelled "simulated" in the UI. |
-| CoinGecko (Pro API) | In progress | Stage 1 done: a server-only client (timeouts, retries with backoff, normalised errors, 5-minute cache) and a tested normaliser for Solana pools, token data, holders and security facts. Not yet connected to the screens. |
+| CoinGecko Pro API (`coingecko`) | Default when `COINGECKO_API_KEY` is set | Live Solana on-chain data, read on the server only. |
+| Simulated dataset (`mock`) | Fallback without a key, or chosen in Settings | Deterministic demo data, labelled "simulated" everywhere. |
 
-The UI never mixes the two: the data-source badge in the top bar always shows which provider is serving the screen.
+The UI never mixes the two: the badge in the top bar, the sidebar and the footer always show which source served the page, and every live figure carries its fetch time. If CoinGecko fails, pages show an error — they never fall back to simulated numbers silently.
+
+**What the live source provides** (all server-side, cached by Next's fetch cache):
+
+| Data | CoinGecko endpoint | Cache |
+| --- | --- | --- |
+| Tracked universe (~40 tokens) | `/onchain/networks/solana/trending_pools` (2 pages) | 5 min |
+| Token totals: price, market cap, FDV, 24h volume, liquidity | `/onchain/networks/solana/tokens/multi/{addresses}` | 5 min |
+| Holders, mint/freeze authority, honeypot, GeckoTerminal score, categories | `/onchain/networks/solana/tokens/{address}/info` | 1 h |
+| Token page: price chart and 7-day change | `/onchain/.../tokens/{address}/ohlcv/{day,hour}` | 5–15 min |
+| Token page: recent trades | `/onchain/networks/solana/pools/{pool}/trades` | 1 min |
+| SOL price and chart | `/simple/price`, `/coins/solana/market_chart` | 5–60 min |
+
+Expected use is a few thousand credits a day — far inside a 500k/month plan. The key is sent only in the `x-cg-pro-api-key` header to the fixed Pro API host.
+
+**Not available from CoinGecko**, so shown as "—" or left out on live data: social activity (the "Longtail heat" index), Solana-ecosystem total market cap, new-pool counts, and week-over-week history. Signals on live data are rule-based (e.g. 24h volume above market cap, a 10%+ hourly move, a pool younger than two days) and state the measured value — no narrative is invented.
 
 ## Architecture
 
-Screens never import mock data directly. They call `resolveProvider()` in `src/lib/data/mock-provider.ts`, which implements `DataProvider` from `src/lib/data/provider.ts`. Adding the CoinGecko provider in phase two means one new implementation — no component changes.
+Screens never import mock data directly. Server pages call `getDataSource()` in `src/lib/data/resolve.ts`, which returns a `DataProvider` (`src/lib/data/provider.ts`): the CoinGecko provider (`src/lib/data/coingecko/`) or the simulated one (`src/lib/data/mock-provider.ts`). Every metric may be `null` (not reported); the UI shows "—" and never treats it as zero.
 
 ### Longtail Score
 
@@ -163,14 +182,14 @@ The Longtail Score (`src/lib/score.ts`) is a pure, deterministic, unit-tested fu
 └── test-results/       # Generated JUnit output (gitignored, not source)
 ```
 
-- All figures are simulated. `MOCK_NOW` in `src/lib/mock/clock.ts` anchors every timestamp so server and client render identically.
+- In the simulated dataset, `MOCK_NOW` in `src/lib/mock/clock.ts` anchors every timestamp so server and client render identically.
 - Mock series use seeded PRNGs, never `Math.random()`, so pages hydrate without mismatches.
 - Preferences and watchlist persist to `localStorage` only.
 - Currency conversion uses a fixed FX table so numbers stay reproducible.
 
 ## Deployment
 
-Phase one is a standard Next.js app with no required environment variables, so any Node.js host works:
+A standard Next.js app, so any Node.js host works. Set `COINGECKO_API_KEY` as a **server** environment variable on the host for live data (never commit it):
 
 ```bash
 bun install --frozen-lockfile
@@ -180,23 +199,26 @@ bun run start        # serves on port 3000; use `bun run start -- -p <port>` to 
 
 It also deploys to Vercel or any platform with Next.js support without extra configuration. Responses carry baseline security headers (`nosniff`, a strict referrer policy, a locked-down permissions policy, and clickjacking protection in production), set in `next.config.ts`.
 
-If you deploy it publicly, keep the simulated-data notices visible: the app shows demo figures, not live market data.
+Pages render on demand (they read the data-source cookie), and CoinGecko responses are cached by Next's fetch cache, so traffic does not multiply API usage.
 
 ## Limitations
 
-Phase one is a complete interface, not a live trading tool:
+A research and discovery tool — it never trades, connects a wallet or signs anything:
 
-- **No live market data.** Every price, volume, holder count, score, signal and chart is simulated and frozen at a fixed point in time. The "CoinGecko" option in Settings is a placeholder until phase two.
-- **AI Research calls no model.** Research runs are generated locally from the mock dataset; no prompt leaves the browser.
-- **Alerts never fire.** Alert thresholds and watchlist price levels are stored, but nothing is monitored and no email or webhook is sent.
+- **Solana only, trending universe.** Live tracking covers about 40 tokens from CoinGecko's trending Solana pools. Bridged majors (e.g. wrapped ETH) can appear there. Token pages work for any Solana mint address.
+- **Coverage gaps are real gaps.** About a quarter of pools report no market cap; holder data is a CoinGecko beta; mint/freeze authority and honeypot checks are often "unknown". Missing values are shown as "—", and unknown security checks keep risk at "medium" at best.
+- **AI Research is not connected.** With live data the research composer is off until an AI provider is added (phase 5); it will not present templated text as research. The simulated dataset still demonstrates the format.
+- **Alerts are not delivered.** Alert thresholds and watchlist price levels are saved, but nothing is monitored and no email or webhook is sent until a backend exists (phase 6).
 - **Browser-only storage.** Preferences and the watchlist live in `localStorage` — no accounts, no sync across devices, and clearing site data resets them.
-- **Fixed exchange rates.** Currency conversion uses a static table, not live FX.
+- **Fixed exchange rates.** Prices are fetched in USD; EUR/GBP/SOL conversion uses a static table, not live FX.
 - **Keyboard hints.** Only `⌘K` / `Ctrl+K` is wired; the `G O`-style hints next to sidebar items are labels for now.
-- **No backend hardening.** There is no server-side data, auth or rate limiting because there is nothing to protect yet. Review this before connecting real data sources.
+- **No accounts yet.** There is no auth, database or per-user rate limiting. The only secret is the CoinGecko key, which stays on the server.
 
 ## Roadmap
 
-- **Phase two:** a real `DataProvider` backed by CoinGecko, replacing the simulated dataset without component changes.
+- **Done:** live CoinGecko data across every screen, configurable Longtail Score, honest missing-data handling.
+- **Phase 5:** an AI research provider fed only with verified CoinGecko data.
+- **Phase 6:** accounts, database, server-side watchlists and delivered alerts.
 
 ## Contributing
 
@@ -212,4 +234,4 @@ Please don't report security issues in public issues. See [SECURITY.md](SECURITY
 
 ## Disclaimer
 
-Longtail Scout AI is a software demonstration, **not financial, investment or trading advice**. In phase one all market data is simulated. Token names and tickers refer to real Solana projects for realism only; the prices, scores, risk flags, research text and contract addresses shown next to them are fabricated and say nothing about those projects. This project is not affiliated with, endorsed by, or sponsored by any of them. Do your own research before making any financial decision.
+Longtail Scout AI is a research tool, **not financial, investment or trading advice**. Live data comes from CoinGecko as-is and may be incomplete, delayed or wrong; the Longtail Score is a research indicator, not a probability of profit. In the simulated dataset, token names and tickers refer to real Solana projects for realism only; the prices, scores, risk flags, research text and contract addresses shown next to them are fabricated and say nothing about those projects. This project is not affiliated with, endorsed by, or sponsored by any of them. Do your own research before making any financial decision.
