@@ -11,6 +11,15 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # typescript-eslint does not support TypeScript 7 yet, so lint fails on it
+      # (checked 2026-12-08, PR #3). Remove this rule once typescript-eslint does.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      # Keep Node types at or below the Node major the app runs on (Node 24).
+      # Raise this when the runtime moves to a newer Node.
+      - dependency-name: "@types/node"
+        versions: [">=25"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
