@@ -167,7 +167,7 @@ export function TokenTable({
               >
                 <td className="py-2 pl-3.5 pr-2.5">
                   <Link href={`/token/${token.slug}`} className="flex items-center gap-2.5">
-                    <TokenMark symbol={token.symbol} accent={token.accent} name={token.name} />
+                    <TokenMark symbol={token.symbol} accent={token.accent} image={token.image} name={token.name} />
                     <span className="min-w-0">
                       <span className="flex items-center gap-1.5">
                         <span className="text-[12.5px] font-medium text-ink">{token.symbol}</span>
@@ -218,7 +218,7 @@ export function TokenTable({
                   {orDash(token.metrics.turnover, (turnover) => formatPct(turnover * 100, { signed: false, decimals: 0 }))}
                 </td>
                 <td className={cn("num px-2.5 py-2 text-right font-mono text-[11px] text-muted", HIDE_CLASS.lg)}>
-                  {orDash(token.metrics.liquidity, (liquidity) => `${formatCompact(liquidity)}`)}
+                  {orDash(token.metrics.liquidity, (liquidity) => `$${formatCompact(liquidity)}`)}
                 </td>
                 <td className={cn("num px-2.5 py-2 text-right font-mono text-[11px] text-muted", HIDE_CLASS.lg)}>
                   {orDash(token.metrics.holders, formatCompactInt)}

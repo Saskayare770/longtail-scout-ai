@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { ScannerClient } from "@/app/scanner/scanner-client";
 import { getDataSource } from "@/lib/data/resolve";
+import { forList } from "@/lib/data/slim";
 
 export const metadata: Metadata = {
   title: "Longtail Scanner",
@@ -8,5 +9,5 @@ export const metadata: Metadata = {
 
 export default async function ScannerPage() {
   const tokens = await (await getDataSource()).provider.getTokens();
-  return <ScannerClient tokens={tokens} />;
+  return <ScannerClient tokens={forList(tokens)} />;
 }

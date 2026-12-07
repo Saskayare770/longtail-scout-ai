@@ -79,8 +79,10 @@ export interface CoinGeckoResult<T> {
 export type QueryValue = string | number | boolean | null | undefined;
 
 export interface RequestOptions {
-  /** Cache lifetime for this request, overriding the client default. */
+  /** Cache lifetime for this request, overriding the client default. 0 = do not cache. */
   revalidateSeconds?: number;
+  /** Per-attempt timeout for slow endpoints (e.g. 250-coin market pages). */
+  timeoutMs?: number;
 }
 
 export interface CoinGeckoClient {
@@ -161,13 +163,18 @@ export function createCoinGeckoClient(options: CoinGeckoClientOptions): CoinGeck
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = options.now ?? Date.now;
 
-  async function attempt<T>(url: string, path: string, revalidateSeconds: number): Promise<CoinGeckoResult<T>> {
+  async function attempt<T>(
+    url: string,
+    path: string,
+    revalidateSeconds: number,
+    attemptTimeoutMs: number,
+  ): Promise<CoinGeckoResult<T>> {
     let response: Response;
     try {
       response = await fetchImpl(url, {
         headers: { accept: "application/json", "x-cg-pro-api-key": apiKey },
-        signal: AbortSignal.timeout(timeoutMs),
-        next: { revalidate: revalidateSeconds },
+        signal: AbortSignal.timeout(attemptTimeoutMs),
+        ...(revalidateSeconds > 0 ? { next: { revalidate: revalidateSeconds } } : { cache: "no-store" }),
       } as RequestInit);
     } catch (error) {
       throw errorFromThrown(error, path);
@@ -190,9 +197,10 @@ export function createCoinGeckoClient(options: CoinGeckoClientOptions): CoinGeck
     async get<T>(path: string, query?: Record<string, QueryValue>, requestOptions?: RequestOptions) {
       const url = buildUrl(baseUrl, path, query);
       const revalidateSeconds = requestOptions?.revalidateSeconds ?? revalidate;
+      const attemptTimeoutMs = requestOptions?.timeoutMs ?? timeoutMs;
       for (let retry = 0; ; retry += 1) {
         try {
-          return await attempt<T>(url, path, revalidateSeconds);
+          return await attempt<T>(url, path, revalidateSeconds, attemptTimeoutMs);
         } catch (thrown) {
           const error = errorFromThrown(thrown, path);
           if (!error.retryable || retry >= maxRetries) throw error;

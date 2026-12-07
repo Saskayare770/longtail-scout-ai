@@ -7,7 +7,7 @@ import { CommandPalette } from "@/components/layout/command-palette";
 import type { SourceInfo } from "@/lib/data/source";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { formatPct, formatPrice } from "@/lib/format";
-import type { Token } from "@/lib/types";
+import type { PaletteToken } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useEffect, useMemo, useState } from "react";
 
@@ -33,7 +33,7 @@ export function AppShell({
   source,
 }: {
   children: React.ReactNode;
-  tokens: Token[];
+  tokens: PaletteToken[];
   ticker: ShellTicker;
   /** Resolved on the server: the source actually serving this request. */
   source: SourceInfo;

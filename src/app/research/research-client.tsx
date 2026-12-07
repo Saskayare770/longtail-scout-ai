@@ -30,7 +30,7 @@ function synthesizeRun(query: string, tokens: Token[], runId: string, agoMinutes
   const avgScore = averageScore(pool);
   const deepest = [...pool].sort((a, b) => compareNullable(a.metrics.liquidity, b.metrics.liquidity))[0] ?? top;
   const hottest = [...pool].sort((a, b) => compareNullable(a.metrics.change24h, b.metrics.change24h))[0] ?? top;
-  const usd = (value: number | null) => orDash(value, (known) => `${formatCompact(known)}`);
+  const usd = (value: number | null) => orDash(value, (known) => `$${formatCompact(known)}`);
   const holderCounts = pool.map((token) => token.metrics.holders).filter((count): count is number => count !== null);
   // Risk comes from open flags, not from the score.
   const riskiest =
@@ -232,11 +232,17 @@ function RunCard({
   );
 }
 
-export function ResearchClient({ runs, tokens: baseTokens }: { runs: ResearchRun[]; tokens: Token[] }) {
+export function ResearchClient({
+  runs,
+  tokens: baseTokens,
+  isLive,
+}: {
+  runs: ResearchRun[];
+  tokens: Token[];
+  /** Live data: the simulated composer stays off and no token list is sent. */
+  isLive: boolean;
+}) {
   const tokens = useScoredTokens(baseTokens);
-  // Simulated runs are a demo of the format. On live data they would invent analysis,
-  // so the composer is off until a real AI provider is connected (phase 5).
-  const isLive = tokens.some((token) => token.source !== "mock");
   const { preferences, updateSection } = usePreferences();
   const { push } = useToast();
   const [history, setHistory] = useState<ResearchRun[]>(runs);

@@ -250,6 +250,12 @@ export function SettingsClient({ sectors, source }: { sectors: Sector[]; source:
                   label="Include high-risk tokens"
                   description="Applies anywhere scanner defaults are used, including Overview highlights."
                 />
+                <Switch
+                  checked={preferences.scanner.requireVerified}
+                  onChange={(value) => updateSection("scanner", { requireVerified: value })}
+                  label="Require verified data"
+                  description="Hide tokens whose liquidity, age or holder count is missing instead of listing them as unverified."
+                />
               </div>
             ) : null}
 

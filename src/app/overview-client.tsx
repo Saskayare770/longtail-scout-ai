@@ -23,7 +23,7 @@ import { usePreferences } from "@/components/providers/preferences-provider";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { useScoredTokens } from "@/components/providers/use-scored-tokens";
 import { averageScore, scoreSortValue } from "@/lib/score";
-import { filterLongtail, sectorsIn } from "@/lib/selectors";
+import { filterLongtail, sectorsIn, unverifiedChecks } from "@/lib/selectors";
 import { cn, compareNullable } from "@/lib/utils";
 import type { ChartGranularity, MarketSnapshot, ResearchRun, Signal, Token } from "@/lib/types";
 
@@ -65,15 +65,13 @@ export function OverviewClient({ market, tokens: baseTokens, signals, research }
 
   const scannerHighlights = useMemo(
     () =>
-      filterLongtail(tokens, {
-        minLiquidity: preferences.scanner.minLiquidity,
-        maxAgeDays: preferences.scanner.maxAgeDays,
-        minHolders: preferences.scanner.minHolders,
-        minScore: preferences.scanner.minScore,
-        sectors: preferences.scanner.sectors,
-        includeHighRisk: preferences.scanner.includeHighRisk,
-      }).slice(0, 6),
+      filterLongtail(tokens, preferences.scanner).slice(0, 6),
     [tokens, preferences.scanner],
+  );
+  // Highlights that passed only because a threshold value was missing (see "Require verified data").
+  const highlightsUnverified = useMemo(
+    () => scannerHighlights.filter((token) => unverifiedChecks(token, preferences.scanner).length > 0).length,
+    [scannerHighlights, preferences.scanner],
   );
 
   const watchedTokens = useMemo(
@@ -116,14 +114,14 @@ export function OverviewClient({ market, tokens: baseTokens, signals, research }
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
         <KpiTile
           label={isMock ? "Total market cap" : "Tracked tokens cap"}
-          value={orDash(market.totalMarketCap, (cap) => `${formatCompact(cap)}`)}
+          value={orDash(market.totalMarketCap, (cap) => `$${formatCompact(cap)}`)}
           change={market.change24h ?? undefined}
           changeLabel="vs 24h"
           accent="#b6f24a"
         />
         <KpiTile
           label="24h volume"
-          value={orDash(market.volume24h, (volume) => `${formatCompact(volume)}`)}
+          value={orDash(market.volume24h, (volume) => `$${formatCompact(volume)}`)}
           change={market.change7d ?? undefined}
           changeLabel="7d change"
           accent="#4cc9f0"
@@ -350,7 +348,14 @@ export function OverviewClient({ market, tokens: baseTokens, signals, research }
 
         <Card className="min-w-0">
           <div className="flex items-center justify-between p-3.5 pb-2">
-            <CardHeader title="Scanner highlights" hint="Passing your saved scanner defaults" />
+            <CardHeader
+              title="Scanner highlights"
+              hint={
+                highlightsUnverified > 0
+                  ? `Passing your saved scanner defaults · ${highlightsUnverified} not checked for liquidity, age or holders`
+                  : "Passing your saved scanner defaults"
+              }
+            />
             <Link
               href="/scanner"
               className="text-[10.5px] text-muted hover:text-lime pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"

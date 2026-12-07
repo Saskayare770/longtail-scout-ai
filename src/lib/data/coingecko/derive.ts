@@ -1,3 +1,4 @@
+import { safeImageUrl } from "@/lib/data/coingecko/images";
 import { computeScore, riskFor, SECTOR_ACCENT } from "@/lib/score";
 import { riskSummary, scoreInputOf, toNumber, type LiveTokenSnapshot } from "@/lib/data/coingecko/normalize";
 import type { ChartGranularity, MarketPoint, Sector, Signal, Token, TokenTier, Trade } from "@/lib/types";
@@ -66,6 +67,9 @@ export function toToken(snapshot: LiveTokenSnapshot): Token {
     sector,
     tier: tierFor(metrics.marketCap, metrics.fdv),
     accent: SECTOR_ACCENT[sector],
+    image: safeImageUrl(snapshot.imageUrl),
+    coingeckoId: profile.coingeckoId,
+    marketCapRank: null,
     metrics: {
       ...metrics,
       // No live social source exists yet; never fill it in.
@@ -240,7 +244,10 @@ export function signalsFrom(tokens: ReadonlyArray<Token>): Signal[] {
         tokenId: token.id,
         kind: m.change1h > 0 ? "breakout" : "warning",
         title: `${token.symbol} moved ${m.change1h > 0 ? "+" : ""}${m.change1h.toFixed(1)}% in the last hour`,
-        detail: "Hourly move of 10% or more on the most liquid pool.",
+        detail:
+          token.coingeckoId !== null && token.id === token.coingeckoId
+            ? "Hourly move of 10% or more in CoinGecko's aggregate price."
+            : "Hourly move of 10% or more on its most liquid trending pool.",
         strength: Math.min(100, Math.round(40 + Math.abs(m.change1h))),
         agoMinutes: 0,
       });

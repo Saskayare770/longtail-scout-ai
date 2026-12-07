@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterLongtail, priceSeries, resample, rotationOf, sectorsIn, sumKnown } from "@/lib/selectors";
+import { filterLongtail, priceSeries, resample, rotationOf, sectorsIn, sumKnown, unverifiedChecks } from "@/lib/selectors";
 import { MOCK_MARKET, marketWindow } from "@/lib/mock/market";
 import { TOKENS } from "@/lib/mock/tokens";
 import { computeScore } from "@/lib/score";
@@ -222,11 +222,22 @@ describe("missing data in filters and totals", () => {
   const base = TOKENS[0];
   const withMetrics = (patch: Partial<Token["metrics"]>): Token => ({ ...base, metrics: { ...base.metrics, ...patch } });
 
-  it("never lets an unverifiable value pass an active threshold", () => {
-    expect(filterLongtail([withMetrics({ liquidity: null })], { ...permissive, minLiquidity: 1 })).toHaveLength(0);
-    expect(filterLongtail([withMetrics({ liquidity: null })], { ...permissive, minLiquidity: 0 })).toHaveLength(1);
-    expect(filterLongtail([withMetrics({ holders: null })], { ...permissive, minHolders: 1 })).toHaveLength(0);
-    expect(filterLongtail([withMetrics({ ageDays: null })], permissive)).toHaveLength(0);
+  it("in strict mode, never lets an unverifiable value pass an active threshold", () => {
+    const strict = { ...permissive, requireVerified: true };
+    expect(filterLongtail([withMetrics({ liquidity: null })], { ...strict, minLiquidity: 1 })).toHaveLength(0);
+    expect(filterLongtail([withMetrics({ liquidity: null })], { ...strict, minLiquidity: 0 })).toHaveLength(1);
+    expect(filterLongtail([withMetrics({ holders: null })], { ...strict, minHolders: 1 })).toHaveLength(0);
+    expect(filterLongtail([withMetrics({ ageDays: null })], strict)).toHaveLength(0);
+  });
+
+  it("by default keeps tokens with missing values and reports them as unverified", () => {
+    const lenient = { ...permissive, minLiquidity: 1, minHolders: 1 };
+    const token = withMetrics({ liquidity: null, holders: null, ageDays: null });
+    expect(filterLongtail([token], lenient)).toHaveLength(1);
+    expect(unverifiedChecks(token, lenient)).toEqual(["liquidity", "age", "holders"]);
+    expect(unverifiedChecks(base, lenient)).toEqual([]);
+    // A known value still has to pass on its merits.
+    expect(filterLongtail([withMetrics({ liquidity: 0 })], lenient)).toHaveLength(0);
   });
 
   it("sumKnown skips missing values and reports none as null", () => {

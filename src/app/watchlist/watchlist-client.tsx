@@ -70,8 +70,8 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
         {[
           { label: "Tracked tokens", value: String(rows.length) },
-          { label: "Combined market cap", value: orDash(totals.cap, (cap) => `${formatCompact(cap)}`) },
-          { label: "Combined liquidity", value: orDash(totals.liquidity, (liquidity) => `${formatCompact(liquidity)}`) },
+          { label: "Combined market cap", value: orDash(totals.cap, (cap) => `$${formatCompact(cap)}`) },
+          { label: "Combined liquidity", value: orDash(totals.liquidity, (liquidity) => `$${formatCompact(liquidity)}`) },
           { label: "Average score", value: totals.avg !== null ? totals.avg.toFixed(1) : "—" },
         ].map((item) => (
           <Card key={item.label} className="p-3.5">
@@ -124,7 +124,7 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
                 <li key={token.id} className="p-3.5">
                   <div className="flex flex-wrap items-center gap-2.5">
                     <Link href={`/token/${token.slug}`} className="flex min-w-0 items-center gap-2.5">
-                      <TokenMark symbol={token.symbol} accent={token.accent} size={30} />
+                      <TokenMark symbol={token.symbol} accent={token.accent} image={token.image} size={30} />
                       <span className="min-w-0">
                         <span className="block truncate text-[12.5px] font-medium text-ink">{token.symbol}</span>
                         <span className="block truncate text-[10px] text-dim">{token.name}</span>

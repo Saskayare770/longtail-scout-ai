@@ -54,20 +54,36 @@ export function filterLongtail(
     minScore: number;
     sectors: string[];
     includeHighRisk: boolean;
+    /** Exclude tokens whose value for an active threshold is missing. Default false. */
+    requireVerified?: boolean;
   },
 ): Token[] {
+  const strict = filters.requireVerified ?? false;
   return tokens.filter((token) => {
     const { liquidity, ageDays, holders } = token.metrics;
-    // A value that cannot be verified never passes an active threshold.
-    if (filters.minLiquidity > 0 && (liquidity === null || liquidity < filters.minLiquidity)) return false;
-    if (ageDays === null || ageDays > filters.maxAgeDays) return false;
-    if (filters.minHolders > 0 && (holders === null || holders < filters.minHolders)) return false;
+    // A missing value is never treated as passing *on its merits*: in strict mode it
+    // excludes the token; otherwise the token stays and is reported as unverified.
+    if (filters.minLiquidity > 0 && (liquidity === null ? strict : liquidity < filters.minLiquidity)) return false;
+    if (ageDays === null ? strict : ageDays > filters.maxAgeDays) return false;
+    if (filters.minHolders > 0 && (holders === null ? strict : holders < filters.minHolders)) return false;
     // An unscored token (not enough data) never passes a score floor above 0.
     if (filters.minScore > 0 && (token.score.total === null || token.score.total < filters.minScore)) return false;
     if (filters.sectors.length > 0 && !filters.sectors.includes(token.sector)) return false;
     if (!filters.includeHighRisk && token.risk === "high") return false;
     return true;
   });
+}
+
+/** Threshold checks a token could not be verified against (its value is missing). */
+export function unverifiedChecks(
+  token: Token,
+  filters: { minLiquidity: number; minHolders: number },
+): Array<"liquidity" | "age" | "holders"> {
+  const missing: Array<"liquidity" | "age" | "holders"> = [];
+  if (filters.minLiquidity > 0 && token.metrics.liquidity === null) missing.push("liquidity");
+  if (token.metrics.ageDays === null) missing.push("age");
+  if (filters.minHolders > 0 && token.metrics.holders === null) missing.push("holders");
+  return missing;
 }
 
 /** Resamples a price series onto a fixed point count for sparklines. */

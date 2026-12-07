@@ -370,7 +370,6 @@ export function computeScore(input: ScoreInput, options: ScoreOptions): ScoreBre
     return {
       key,
       label: FACTOR_META[key].label,
-      hint: FACTOR_META[key].hint,
       reason: results[key].reason,
       weight,
       value,

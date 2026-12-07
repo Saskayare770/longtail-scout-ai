@@ -14,7 +14,10 @@ Independent project for an AI-powered Solana token discovery dashboard. Nothing 
 - Screens never import `@/lib/mock/*` directly. Server pages call `getDataSource()` in `src/lib/data/resolve.ts` (server-only), which returns the CoinGecko provider (`src/lib/data/coingecko/provider.ts`) when `COINGECKO_API_KEY` is set and the `ltsai.source` cookie isn't `mock`, otherwise `mockProvider`. Both implement `DataProvider` (`src/lib/data/provider.ts`).
 - Every `TokenMetrics` field except `safetyFlags` may be `null`. Show `orDash(...)` ("—"), sort with `compareNullable`, total with `sumKnown`; never substitute 0. Filters exclude values that cannot be verified when a threshold is active.
 - Never present simulated or templated content as live: live failures show `src/app/error.tsx`, never mock data; research is off on live data until an AI provider exists; labels follow `source` / `token.source`.
-- Route params reach CoinGecko only after `isSolanaAddress` validation.
+- Route params reach CoinGecko only after validation: `isSolanaAddress` for mints, `isCoinId` plus a known-id check (tracked list or daily mint map) for coin ids; misses are remembered for 5 minutes. Never add a code path that sends an unvalidated slug upstream.
+- The live universe is ~1,500 coins (6 × 250 `/coins/markets`, category solana-ecosystem) + trending on-chain tokens, built by `buildUniverse` at most once a minute (process memo + `once`). List pages get `forList(tokens)` (no score factors/profile/chart); `useScoredTokens` recomputes scores client-side — any component that shows factors must get its tokens through that hook.
+- Logos come only from CoinGecko image hosts (`safeImageUrl`), rendered with `next/image` `unoptimized`; `images.unoptimized` keeps the optimizer proxy off. About-card links are https only, built from validated handles.
+- Don't copy pool age into a coin's `ageDays` (pool ≠ token age); unknown security checks stay unchecked (`riskUnknown`).
 - The Longtail Score is a pure function in `src/lib/score.ts` (`computeScore`). Default weights: volume 30, momentum 20, liquidity quality 20, data quality 15, market-cap suitability 15 (owner-approved model, 2026-12-07). Users can change weights in Settings; `validateWeights` requires 0–100 each and a sum of exactly 100. Missing inputs are `null`, never 0: the factor is left out, the total is rescaled, and below `MIN_COVERAGE` (60%) the total is `null`. Risk (`riskFor`) comes only from safety flags and never feeds the score. Do not move scoring logic into components; screens apply custom weights through `useScoredTokens` / `useScoredToken`.
 - All mock timestamps derive from `MOCK_NOW` in `src/lib/mock/clock.ts` so SSR and client render identically.
 - Mock series use seeded PRNGs (`hashString` + `seededRandom` in `src/lib/utils.ts`). Never introduce `Math.random()` in data modules — it breaks hydration.
@@ -68,7 +71,7 @@ unconditionally.
 
 - TypeScript: clean (`tsc --noEmit`)
 - ESLint: clean at repo root (`npx eslint .`)
-- Tests: 153 passing across score, format, selectors, CoinGecko client, normaliser and derivations
+- Tests: 167 passing across score, format, selectors, CoinGecko client, normaliser, derivations and coin-list helpers
 - Build: 8 routes, all dynamic (they read the data-source cookie)
 - CI: `.github/workflows/ci.yml` runs typecheck, lint, test and build on every push/PR to `main`
 - Scope: no CoinGecko calls, no other project touched

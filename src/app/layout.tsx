@@ -8,7 +8,7 @@ import { WatchlistProvider } from "@/components/providers/watchlist-provider";
 import { CoinGeckoError } from "@/lib/data/coingecko/client";
 import { getDataSource } from "@/lib/data/resolve";
 import type { SourceInfo } from "@/lib/data/source";
-import type { Token } from "@/lib/types";
+import type { PaletteToken } from "@/lib/types";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -53,12 +53,22 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const { provider, info } = await getDataSource();
   // The shell (top bar, command palette) must render even if the live source is down;
   // the page itself then shows the error. Nothing is substituted with simulated data.
-  let tokens: Token[] = [];
+  let tokens: PaletteToken[] = [];
   let ticker: ShellTicker = { solPrice: null, solChange24h: null };
   let source: SourceInfo = info;
   try {
     const [loadedTokens, market] = await Promise.all([provider.getTokens(), provider.getMarket()]);
-    tokens = loadedTokens;
+    // Only what the shell needs: the full list (1,500+ tokens) stays on the pages that use it.
+    tokens = loadedTokens.map((token) => ({
+      id: token.id,
+      slug: token.slug,
+      symbol: token.symbol,
+      name: token.name,
+      sector: token.sector,
+      accent: token.accent,
+      mint: token.mint,
+      change24h: token.metrics.change24h,
+    }));
     ticker = { solPrice: market.solPrice, solChange24h: market.solChange24h };
   } catch (error) {
     if (!(error instanceof CoinGeckoError)) throw error;

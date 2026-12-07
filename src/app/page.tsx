@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { OverviewClient } from "@/app/overview-client";
 import { getDataSource } from "@/lib/data/resolve";
+import { forList } from "@/lib/data/slim";
 
 export const metadata: Metadata = {
   title: "Market Overview",
@@ -15,5 +16,5 @@ export default async function OverviewPage() {
     provider.getResearchRuns(),
   ]);
 
-  return <OverviewClient market={market} tokens={tokens} signals={signals} research={research} />;
+  return <OverviewClient market={market} tokens={forList(tokens)} signals={signals} research={research} />;
 }

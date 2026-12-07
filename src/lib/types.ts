@@ -78,9 +78,7 @@ export interface ScoreFactor {
   value: number | null;
   /** Points contributed to the total (0 when the factor has no data). */
   contribution: number;
-  /** What the factor measures. */
-  hint: string;
-  /** Why this token got this value, quoting the inputs used. */
+  /** Why this token got this value, quoting the inputs used. (What it measures: FACTOR_META[key].hint.) */
   reason: string;
 }
 
@@ -113,6 +111,14 @@ export interface Token {
   tier: TokenTier;
   /** Hex accent used for the token mark. */
   accent: string;
+  /** Logo URL from an allow-listed CoinGecko image host, or null. */
+  image: string | null;
+  /** CoinGecko coin id when the token is on CoinGecko's coin index. */
+  coingeckoId: string | null;
+  /** Rank by market cap on CoinGecko, when listed. */
+  marketCapRank: number | null;
+  /** Extra detail, only loaded on token pages. */
+  profile?: TokenProfile;
   metrics: TokenMetrics;
   /** Normalised price series, oldest → newest, or null when no history was fetched. */
   sparkline: number[] | null;
@@ -135,6 +141,36 @@ export interface Token {
   pool: string;
   verified: boolean;
   listedAt: string;
+}
+
+/** The few fields the shell needs (command palette, watchlist count) — keeps every page light. */
+export type PaletteToken = Pick<Token, "id" | "slug" | "symbol" | "name" | "sector" | "accent" | "mint"> & {
+  change24h: number | null;
+};
+
+export interface TokenLink {
+  label: string;
+  /** Always an https URL. */
+  url: string;
+}
+
+/** About-section detail for a token page. Every field may be missing. */
+export interface TokenProfile {
+  /** Plain text (HTML stripped). */
+  description: string | null;
+  links: TokenLink[];
+  categories: string[];
+  ath: number | null;
+  athDate: string | null;
+  athChangePct: number | null;
+  atl: number | null;
+  atlDate: string | null;
+  circulatingSupply: number | null;
+  totalSupply: number | null;
+  maxSupply: number | null;
+  change30d: number | null;
+  change1y: number | null;
+  genesisDate: string | null;
 }
 
 export interface SectorRotation {
@@ -247,6 +283,12 @@ export interface ScannerDefaults {
   minScore: number;
   sectors: Sector[];
   includeHighRisk: boolean;
+  /**
+   * When true, a token whose value is missing for an active threshold
+   * (liquidity, age, holders) is excluded. When false it is kept and counted
+   * as "unverified" in the scanner.
+   */
+  requireVerified: boolean;
 }
 
 export interface AlertPreferences {

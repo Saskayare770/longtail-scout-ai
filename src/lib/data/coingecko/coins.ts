@@ -1,0 +1,299 @@
+import { computeScore, riskFor, SECTOR_ACCENT } from "@/lib/score";
+import { isSolanaAddress, marketChartPoints, tierFor } from "@/lib/data/coingecko/derive";
+import { safeImageUrl } from "@/lib/data/coingecko/images";
+import { toNumber } from "@/lib/data/coingecko/normalize";
+
+export { safeImageUrl };
+import { resample } from "@/lib/selectors";
+import type { ChartGranularity, MarketPoint, Sector, Token, TokenLink, TokenProfile } from "@/lib/types";
+
+/**
+ * Pure helpers for CoinGecko's coin index (/coins/markets, /coins/list,
+ * /coins/{id}). Like the on-chain helpers, nothing is invented: missing
+ * values stay null and untrusted strings (URLs, HTML) are sanitised.
+ */
+
+type Json = Record<string, unknown>;
+
+function asRecord(value: unknown): Json | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : null;
+}
+
+function asString(value: unknown): string | null {
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+}
+
+function positive(value: unknown): number | null {
+  const parsed = toNumber(value);
+  return parsed !== null && parsed > 0 ? parsed : null;
+}
+
+function nonNegative(value: unknown): number | null {
+  const parsed = toNumber(value);
+  return parsed !== null && parsed >= 0 ? parsed : null;
+}
+
+/** CoinGecko coin ids: lowercase letters, digits and dashes. Checked before any API call. */
+const COIN_ID = /^[a-z0-9][a-z0-9-]{0,99}$/;
+
+export function isCoinId(value: string): boolean {
+  return COIN_ID.test(value) && !isSolanaAddress(value);
+}
+
+function safeHttpsUrl(value: unknown): string | null {
+  const text = asString(value);
+  if (!text) return null;
+  try {
+    const url = new URL(text);
+    return url.protocol === "https:" ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------- mint map
+
+/** /coins/list?include_platform=true → { coinId: solanaMint } for valid Solana mints only. */
+export function solanaMintMap(body: unknown): Record<string, string> {
+  const map: Record<string, string> = {};
+  if (!Array.isArray(body)) return map;
+  for (const item of body) {
+    const coin = asRecord(item);
+    const id = asString(coin?.id);
+    const mint = asString(asRecord(coin?.platforms)?.solana);
+    if (id && mint && COIN_ID.test(id) && isSolanaAddress(mint)) map[id] = mint;
+  }
+  return map;
+}
+
+// ---------------------------------------------------------------- sectors
+
+/** CoinGecko category ids used to tag sectors, in priority order (first match wins). */
+export const SECTOR_CATEGORIES: ReadonlyArray<[string, Sector]> = [
+  ["meme-token", "Meme"],
+  ["artificial-intelligence", "AI"],
+  ["real-world-assets-rwa", "RWA"],
+  ["depin", "DePIN"],
+  ["liquid-staking-tokens", "LST"],
+  ["oracle", "Oracle"],
+  ["stablecoins", "Payments"],
+  ["gaming", "Gaming"],
+  ["non-fungible-tokens-nft", "NFT"],
+  ["decentralized-finance-defi", "DeFi"],
+  ["infrastructure", "Infra"],
+];
+
+/** Membership lists (one /coins/markets result per category) → { coinId: Sector }. */
+export function sectorMembership(results: ReadonlyArray<{ sector: Sector; body: unknown }>): Record<string, Sector> {
+  const map: Record<string, Sector> = {};
+  for (const { sector, body } of results) {
+    if (!Array.isArray(body)) continue;
+    for (const item of body) {
+      const id = asString(asRecord(item)?.id);
+      if (id && !(id in map)) map[id] = sector;
+    }
+  }
+  return map;
+}
+
+// ---------------------------------------------------------------- tokens
+
+export interface MarketCoinContext {
+  /** When this list was fetched (scan time). */
+  fetchedAt: string;
+  mint: string | null;
+  sector: Sector | null;
+  /** Pool liquidity from the on-chain endpoints, when available. */
+  liquidity: number | null;
+}
+
+const LIST_RISK_NOTE = "Security checks not loaded in the list — open the token page to run them";
+
+/** One /coins/markets row → Token. Returns null for rows without a usable id. */
+export function tokenFromMarketCoin(row: unknown, context: MarketCoinContext): Token | null {
+  const coin = asRecord(row);
+  const id = asString(coin?.id);
+  if (!coin || !id || !COIN_ID.test(id)) return null;
+  const symbol = (asString(coin.symbol) ?? id).toUpperCase().slice(0, 12);
+  const sector = context.sector ?? "Other";
+  const marketCap = positive(coin.market_cap);
+  const fdv = positive(coin.fully_diluted_valuation);
+  const volume24h = nonNegative(coin.total_volume);
+  const price = positive(coin.current_price);
+  const change1h = toNumber(coin.price_change_percentage_1h_in_currency);
+  const change24h = toNumber(coin.price_change_percentage_24h_in_currency ?? coin.price_change_percentage_24h);
+  const change7d = toNumber(coin.price_change_percentage_7d_in_currency);
+  const lastUpdated = asString(coin.last_updated);
+  const dataAsOf = lastUpdated && Number.isFinite(Date.parse(lastUpdated)) ? new Date(lastUpdated).toISOString() : context.fetchedAt;
+  const sparkRaw = asRecord(coin.sparkline_in_7d)?.price;
+  const spark = Array.isArray(sparkRaw) ? sparkRaw.map(positive).filter((value): value is number => value !== null) : [];
+  const rank = toNumber(coin.market_cap_rank);
+
+  const metrics = {
+    price,
+    change1h,
+    change24h,
+    change7d,
+    marketCap,
+    fdv,
+    volume24h,
+    liquidity: context.liquidity,
+    holders: null,
+    ageDays: null,
+    socialVelocity: null,
+    safetyFlags: 0,
+    turnover: volume24h !== null && marketCap !== null ? volume24h / marketCap : null,
+  };
+  const unchecked = 4; // mint authority, freeze authority, honeypot, holder concentration
+  return {
+    id,
+    slug: id,
+    symbol,
+    name: asString(coin.name) ?? symbol,
+    chain: "solana",
+    sector,
+    tier: tierFor(marketCap, fdv),
+    accent: SECTOR_ACCENT[sector],
+    image: safeImageUrl(coin.image),
+    coingeckoId: id,
+    marketCapRank: rank !== null && rank > 0 ? Math.round(rank) : null,
+    metrics,
+    sparkline: spark.length >= 2 ? resample(spark, 28).map((value) => Number(value.toPrecision(4))) : null,
+    score: computeScore(
+      { price, change1h, change24h, change7d, marketCap, volume24h, liquidity: context.liquidity },
+      { now: context.fetchedAt, asOf: dataAsOf },
+    ),
+    risk: riskFor(0, unchecked),
+    riskUnknown: unchecked,
+    riskNotes: [LIST_RISK_NOTE],
+    source: "coingecko",
+    dataAsOf,
+    tags: [],
+    description: "",
+    mint: context.mint ?? "",
+    pool: "—",
+    verified: true,
+    listedAt: "",
+  };
+}
+
+// ---------------------------------------------------------------- coin detail
+
+/** Plain text from CoinGecko's HTML descriptions. */
+export function plainText(html: string): string {
+  return html
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function usd(record: unknown): number | null {
+  return toNumber(asRecord(record)?.usd);
+}
+
+function usdDate(record: unknown): string | null {
+  const text = asString(asRecord(record)?.usd);
+  return text && Number.isFinite(Date.parse(text)) ? new Date(text).toISOString() : null;
+}
+
+export interface CoinDetail {
+  /** A /coins/markets-shaped row built from the detail's market data, for tokenFromMarketCoin. */
+  marketRow: Json;
+  mint: string | null;
+  profile: TokenProfile;
+}
+
+/** /coins/{id} → market row, Solana mint and the About profile. */
+export function coinDetailFrom(body: unknown): CoinDetail | null {
+  const coin = asRecord(body);
+  const id = asString(coin?.id);
+  if (!coin || !id || !COIN_ID.test(id)) return null;
+  const md = asRecord(coin.market_data) ?? {};
+  const links = asRecord(coin.links) ?? {};
+  const mintRaw = asString(asRecord(coin.platforms)?.solana);
+  const mint = mintRaw && isSolanaAddress(mintRaw) ? mintRaw : null;
+
+  const out: TokenLink[] = [];
+  const homepage = Array.isArray(links.homepage) ? links.homepage.map(safeHttpsUrl).find(Boolean) : null;
+  if (homepage) out.push({ label: "Website", url: homepage });
+  const twitter = asString(links.twitter_screen_name);
+  if (twitter && /^[A-Za-z0-9_]{1,15}$/.test(twitter)) out.push({ label: "X / Twitter", url: `https://x.com/${twitter}` });
+  const telegram = asString(links.telegram_channel_identifier);
+  if (telegram && /^[A-Za-z0-9_]{3,64}$/.test(telegram)) out.push({ label: "Telegram", url: `https://t.me/${telegram}` });
+  const reddit = safeHttpsUrl(links.subreddit_url);
+  const redditHost = reddit ? new URL(reddit).hostname : "";
+  if (reddit && (redditHost === "reddit.com" || redditHost.endsWith(".reddit.com"))) out.push({ label: "Reddit", url: reddit });
+  const github = Array.isArray(asRecord(links.repos_url)?.github)
+    ? (asRecord(links.repos_url)?.github as unknown[]).map(safeHttpsUrl).find((url) => url && new URL(url).hostname === "github.com")
+    : null;
+  if (github) out.push({ label: "GitHub", url: github });
+  if (mint) out.push({ label: "Solscan", url: `https://solscan.io/token/${mint}` });
+  out.push({ label: "CoinGecko", url: `https://www.coingecko.com/en/coins/${id}` });
+
+  const description = asString(asRecord(coin.description)?.en);
+  const genesis = asString(coin.genesis_date);
+  const profile: TokenProfile = {
+    description: description ? plainText(description).slice(0, 1200) || null : null,
+    links: out,
+    categories: Array.isArray(coin.categories)
+      ? coin.categories.filter((item): item is string => typeof item === "string" && item.trim() !== "").slice(0, 8)
+      : [],
+    ath: usd(md.ath),
+    athDate: usdDate(md.ath_date),
+    athChangePct: usd(md.ath_change_percentage),
+    atl: usd(md.atl),
+    atlDate: usdDate(md.atl_date),
+    circulatingSupply: positive(md.circulating_supply),
+    totalSupply: positive(md.total_supply),
+    maxSupply: positive(md.max_supply),
+    change30d: toNumber(md.price_change_percentage_30d),
+    change1y: toNumber(md.price_change_percentage_1y),
+    genesisDate: genesis && Number.isFinite(Date.parse(genesis)) ? genesis : null,
+  };
+
+  const image = asRecord(coin.image);
+  const marketRow: Json = {
+    id,
+    symbol: coin.symbol,
+    name: coin.name,
+    image: image?.small ?? image?.large ?? image?.thumb,
+    current_price: usd(md.current_price),
+    market_cap: usd(md.market_cap),
+    fully_diluted_valuation: usd(md.fully_diluted_valuation),
+    total_volume: usd(md.total_volume),
+    market_cap_rank: md.market_cap_rank ?? coin.market_cap_rank,
+    price_change_percentage_1h_in_currency: usd(md.price_change_percentage_1h_in_currency),
+    price_change_percentage_24h_in_currency: usd(md.price_change_percentage_24h_in_currency),
+    price_change_percentage_7d_in_currency: usd(md.price_change_percentage_7d_in_currency),
+    last_updated: md.last_updated ?? coin.last_updated,
+  };
+  return { marketRow, mint, profile };
+}
+
+// ---------------------------------------------------------------- charts
+
+function everyNth<T>(items: T[], n: number): T[] {
+  if (n <= 1) return items;
+  return items.filter((_, index) => (items.length - 1 - index) % n === 0);
+}
+
+/** Coin chart windows: 24H from 1-day data, 7D from 7-day hourly, 30D/90D from 90-day daily. */
+export function coinChartWindows(day1: unknown, day7: unknown, day90: unknown): Partial<Record<ChartGranularity, MarketPoint[]>> {
+  const intraday = marketChartPoints(day1, "hour");
+  const hourly = marketChartPoints(day7, "hour");
+  const daily = marketChartPoints(day90, "day");
+  const windows: Partial<Record<ChartGranularity, MarketPoint[]>> = {};
+  if (intraday.length >= 2) windows["24H"] = everyNth(intraday, Math.max(1, Math.round(intraday.length / 48)));
+  if (hourly.length >= 2) windows["7D"] = everyNth(hourly, 3);
+  if (daily.length >= 2) {
+    windows["30D"] = daily.slice(-31);
+    windows["90D"] = daily.slice(-91);
+  }
+  return windows;
+}

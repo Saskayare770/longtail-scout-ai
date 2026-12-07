@@ -1,11 +1,22 @@
 import "server-only";
 
+import { unstable_cache } from "next/cache";
 import { cache } from "react";
 import { CoinGeckoError, type CoinGeckoClient } from "@/lib/data/coingecko/client";
+import {
+  coinChartWindows,
+  coinDetailFrom,
+  isCoinId,
+  SECTOR_CATEGORIES,
+  sectorMembership,
+  solanaMintMap,
+  tokenFromMarketCoin,
+} from "@/lib/data/coingecko/coins";
 import {
   isSolanaAddress,
   marketChartPoints,
   marketChartWindows,
+  sectorFromCategories,
   signalsFrom,
   toToken,
   tokenChartWindows,
@@ -16,42 +27,67 @@ import {
   applyTokenData,
   applyTokenInfo,
   normalizePoolList,
+  riskSummary,
   snapshotFromTokenData,
   type LiveTokenSnapshot,
 } from "@/lib/data/coingecko/normalize";
 import type { DataProvider } from "@/lib/data/provider";
-import { averageScore } from "@/lib/score";
+import { averageScore, computeScore, riskFor } from "@/lib/score";
 import { rotationOf, sumKnown } from "@/lib/selectors";
-import type { MarketSnapshot, Token, Trade } from "@/lib/types";
+import type { MarketSnapshot, Sector, Token, Trade } from "@/lib/types";
+import { hashString } from "@/lib/utils";
 
 /**
- * Live data provider backed by the CoinGecko Pro API (on-chain / GeckoTerminal
- * endpoints for Solana). Server-only.
+ * Live data provider backed by the CoinGecko Pro API. Server-only.
  *
- * Credit budget (with the client's fetch cache):
- * - tracked universe: 2 pool pages + 1 multi-token call every 5 min
- * - holders & security facts per token: cached for 1 hour
- * - token pages: token data 5 min, hourly candles 5 min, daily candles 15 min
- * - SOL price 5 min, SOL charts 15–60 min
- * Roughly 3–5k credits/day under steady use, well inside 500k/month.
+ * Universe (~1,500 coins + trending on-chain tokens), built at most once per
+ * minute per server process and shared by every request:
+ * - 6 pages × 250 of CoinGecko's "Solana Ecosystem" coin list (10-min fetch
+ *   cache; a cold build waits at most 20s, slow pages keep filling the cache)
+ * - on-chain liquidity for coins with a Solana mint (tokens/multi in stable,
+ *   hash-bucketed batches so the 15-min cache survives rank reshuffles)
+ * - trending Solana pools for tokens not on the coin index, merged by mint or
+ *   CoinGecko id so nothing is counted twice
+ * - coin → mint map and sector membership: built once a day; when not ready,
+ *   pages render without them; incomplete results are never cached
+ *
+ * Token pages accept only tracked coin ids or Solana mints that exist; unknown
+ * slugs are remembered for 5 minutes and never reach CoinGecko again.
  */
 
 const NETWORK = "solana";
-const UNIVERSE_PAGES = 2;
+const CATEGORY = "solana-ecosystem";
+const MARKET_PAGES = 6;
 const MULTI_BATCH = 50;
-const INFO_CONCURRENCY = 8;
+const MINT_BUCKETS = 40;
 
 const TTL = {
+  markets: 600,
   pools: 300,
-  tokens: 300,
+  multi: 900,
   info: 3_600,
+  coinDetail: 600,
+  coinChartShort: 300,
+  coinChartLong: 1_800,
   ohlcvHour: 300,
   ohlcvDay: 900,
   trades: 60,
   solPrice: 300,
   solChartHourly: 900,
   solChartDaily: 3_600,
+  daily: 86_400,
 } as const;
+
+const DEADLINE = {
+  /** Longest a page render waits for the 6 market pages. */
+  markets: 20_000,
+  /** Longest a page render waits for liquidity and trending security facts. */
+  enrich: 12_000,
+  /** Longest a page render waits for the daily maps when they are not cached yet. */
+  dailyMaps: 3_000,
+} as const;
+
+// ---------------------------------------------------------------- helpers
 
 async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const results = new Array<R>(items.length);
@@ -77,80 +113,336 @@ async function optional<T>(request: Promise<T>): Promise<T | null> {
   }
 }
 
+/**
+ * Waits at most `ms` for slow, cached work. If it is not ready, the page
+ * renders without it (data stays missing) while the work continues and fills
+ * the cache for the next request.
+ */
+function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  return Promise.race([
+    promise.catch(() => null),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), Math.max(0, ms))),
+  ]);
+}
+
+/**
+ * Shares one in-flight run of a slow loader across concurrent requests, so a
+ * cold cache triggers a single batch of API calls instead of one per visitor.
+ */
+const inflight = new Map<string, Promise<unknown>>();
+function once<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const pending = inflight.get(key) as Promise<T> | undefined;
+  if (pending) return pending;
+  const started = run().finally(() => inflight.delete(key));
+  inflight.set(key, started);
+  return started;
+}
+
 function chunk<T>(items: readonly T[], size: number): T[][] {
   const out: T[][] = [];
   for (let index = 0; index < items.length; index += size) out.push(items.slice(index, index + size));
   return out;
 }
 
+/**
+ * Splits mints into batches whose membership depends only on each mint (a
+ * hash bucket), not on market-cap rank, so a batch URL — and its cache entry —
+ * changes only when one of its own members enters or leaves.
+ */
+function stableBatches(mints: readonly string[]): string[][] {
+  const buckets = new Map<number, string[]>();
+  for (const mint of new Set(mints)) {
+    const bucket = hashString(mint) % MINT_BUCKETS;
+    buckets.set(bucket, [...(buckets.get(bucket) ?? []), mint]);
+  }
+  return [...buckets.keys()]
+    .sort((a, b) => a - b)
+    .flatMap((key) => chunk((buckets.get(key) ?? []).sort(), MULTI_BATCH));
+}
+
+/** Slugs CoinGecko does not know, remembered briefly so repeats cost nothing. */
+const missingSlugs = new Map<string, number>();
+const MISSING_TTL_MS = 5 * 60_000;
+
+function isKnownMissing(slug: string): boolean {
+  const expires = missingSlugs.get(slug);
+  if (expires === undefined) return false;
+  if (expires < Date.now()) {
+    missingSlugs.delete(slug);
+    return false;
+  }
+  return true;
+}
+
+function rememberMissing(slug: string): void {
+  if (missingSlugs.size >= 2_000) missingSlugs.clear();
+  missingSlugs.set(slug, Date.now() + MISSING_TTL_MS);
+}
+
 type JsonData = { data?: unknown; included?: unknown };
 
-/** The tracked universe: trending Solana pools, enriched with token totals, holders and security facts. */
-const loadUniverse = cache(async (client: CoinGeckoClient): Promise<Token[]> => {
+// ---------------------------------------------------------------- daily lookups
+
+/** coinId → Solana mint, from /coins/list (3.8 MB raw — too big for the fetch cache, so only the map is cached). */
+function mintMapLoader(client: CoinGeckoClient) {
+  return unstable_cache(
+    async () => {
+      const response = await client.get<unknown>("/coins/list", { include_platform: true }, { revalidateSeconds: 0, timeoutMs: 120_000 });
+      const map = solanaMintMap(response.data);
+      // Never cache an empty map for a day.
+      if (Object.keys(map).length === 0) throw new CoinGeckoError("invalid_response", "CoinGecko coin list had no Solana mints");
+      return map;
+    },
+    ["coingecko:solana-mint-map:v1"],
+    { revalidate: TTL.daily },
+  );
+}
+
+/** coinId → Sector, from CoinGecko category lists (top 500 per category). Incomplete runs are not cached. */
+function sectorMapLoader(client: CoinGeckoClient) {
+  return unstable_cache(
+    async () => {
+      let failed = 0;
+      const results = await mapLimit(
+        SECTOR_CATEGORIES.flatMap(([category, sector]) => [1, 2].map((page) => ({ category, sector, page }))),
+        4,
+        async ({ category, sector, page }) => {
+          const response = await optional(
+            client.get<unknown>(
+              "/coins/markets",
+              { vs_currency: "usd", category, order: "market_cap_desc", per_page: 250, page, sparkline: false },
+              { revalidateSeconds: 0, timeoutMs: 90_000 },
+            ),
+          );
+          if (!response) failed += 1;
+          // Only ids are kept, so the cached value stays small.
+          const ids = Array.isArray(response?.data)
+            ? (response.data as Array<{ id?: unknown }>).map((row) => ({ id: row?.id }))
+            : [];
+          return { sector, body: ids };
+        },
+      );
+      // A partial map would be served for 24h; throwing keeps the previous map (or none) and retries later.
+      if (failed > 0) throw new CoinGeckoError("upstream", `Sector map incomplete (${failed} category pages failed)`);
+      return sectorMembership(results);
+    },
+    ["coingecko:sector-map:v1"],
+    { revalidate: TTL.daily },
+  );
+}
+
+function dailyMintMap(client: CoinGeckoClient, waitMs: number) {
+  return within(once("mint-map", () => mintMapLoader(client)()), waitMs);
+}
+
+function dailySectorMap(client: CoinGeckoClient, waitMs: number) {
+  return within(once("sector-map", () => sectorMapLoader(client)()), waitMs);
+}
+
+// ---------------------------------------------------------------- universe
+
+async function loadTrendingSnapshots(client: CoinGeckoClient): Promise<LiveTokenSnapshot[]> {
   const pages = await Promise.all(
-    Array.from({ length: UNIVERSE_PAGES }, (_, index) =>
-      client.get<JsonData>(
-        `/onchain/networks/${NETWORK}/trending_pools`,
-        { include: "base_token", page: index + 1 },
-        { revalidateSeconds: TTL.pools },
+    [1, 2].map((page) =>
+      optional(
+        client.get<JsonData>(
+          `/onchain/networks/${NETWORK}/trending_pools`,
+          { include: "base_token", page },
+          { revalidateSeconds: TTL.pools },
+        ),
       ),
     ),
   );
-
   const byAddress = new Map<string, LiveTokenSnapshot>();
   for (const page of pages) {
+    if (!page) continue;
     for (const snapshot of normalizePoolList(page.data, page.fetchedAt)) {
       const existing = byAddress.get(snapshot.address);
-      if (!existing || (snapshot.metrics.liquidity ?? -1) > (existing.metrics.liquidity ?? -1)) {
-        byAddress.set(snapshot.address, snapshot);
-      }
+      if (!existing || (snapshot.metrics.liquidity ?? -1) > (existing.metrics.liquidity ?? -1)) byAddress.set(snapshot.address, snapshot);
     }
   }
-  let snapshots = [...byAddress.values()];
+  return [...byAddress.values()];
+}
 
-  // Token-level totals (all pools), 50 addresses per call.
-  const multi = await Promise.all(
-    chunk(snapshots.map((snapshot) => snapshot.address), MULTI_BATCH).map((addresses) =>
+/** Token-level on-chain data for many mints; each batch gets the time left until `deadline`, and late ones keep warming the cache. */
+async function loadTokenResources(client: CoinGeckoClient, batches: string[][], deadline: number): Promise<Map<string, unknown>> {
+  const resources = new Map<string, unknown>();
+  await mapLimit(batches, 6, async (addresses) => {
+    const response = await within(
       optional(
         client.get<JsonData>(`/onchain/networks/${NETWORK}/tokens/multi/${addresses.join(",")}`, undefined, {
-          revalidateSeconds: TTL.tokens,
+          revalidateSeconds: TTL.multi,
+          timeoutMs: 30_000,
         }),
       ),
-    ),
-  );
-  const tokenResources = new Map<string, unknown>();
-  for (const response of multi) {
+      deadline - Date.now(),
+    );
     const list = Array.isArray(response?.data.data) ? response.data.data : [];
     for (const resource of list) {
       const address = (resource as { attributes?: { address?: unknown } })?.attributes?.address;
-      if (typeof address === "string") tokenResources.set(address, resource);
+      if (typeof address === "string") resources.set(address, resource);
+    }
+  });
+  return resources;
+}
+
+/** Holders and security facts for trending tokens (1h cache), each bounded by `deadline`. */
+async function loadTrendingInfo(client: CoinGeckoClient, addresses: readonly string[], deadline: number): Promise<Map<string, unknown>> {
+  const info = new Map<string, unknown>();
+  await mapLimit(addresses, 8, async (address) => {
+    const response = await within(
+      optional(client.get<JsonData>(`/onchain/networks/${NETWORK}/tokens/${address}/info`, undefined, { revalidateSeconds: TTL.info })),
+      deadline - Date.now(),
+    );
+    if (response) info.set(address, response.data.data);
+  });
+  return info;
+}
+
+function liquidityOf(resource: unknown): number | null {
+  const value = (resource as { attributes?: { total_reserve_in_usd?: unknown } } | undefined)?.attributes?.total_reserve_in_usd;
+  const parsed = typeof value === "string" || typeof value === "number" ? Number(value) : Number.NaN;
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+}
+
+/**
+ * Copies on-chain facts (liquidity, holders, security checks, main pool) from
+ * a snapshot onto a coin-index token. Pool age is NOT copied into ageDays: the
+ * main pool can be much younger than the token itself.
+ */
+function mergeOnChain(token: Token, snapshot: LiveTokenSnapshot): Token {
+  const summary = riskSummary(snapshot.risk);
+  const metrics = {
+    ...token.metrics,
+    liquidity: snapshot.metrics.liquidity ?? token.metrics.liquidity,
+    holders: snapshot.metrics.holders,
+    safetyFlags: summary.flags,
+  };
+  return {
+    ...token,
+    mint: token.mint || snapshot.address,
+    metrics,
+    score: computeScore({ ...metrics }, { now: token.score.scoredAt, asOf: token.dataAsOf }),
+    risk: riskFor(summary.flags, summary.unknown),
+    riskUnknown: summary.unknown,
+    riskNotes: summary.reasons,
+    pool: snapshot.topPool ? [snapshot.topPool.name, snapshot.topPool.dex].filter(Boolean).join(" · ") : token.pool,
+    listedAt: snapshot.topPool?.createdAt ?? token.listedAt,
+  };
+}
+
+async function buildUniverse(client: CoinGeckoClient): Promise<Token[]> {
+  const marketPages = Promise.all(
+    Array.from({ length: MARKET_PAGES }, (_, index) =>
+      optional(
+        client.get<unknown>(
+          "/coins/markets",
+          {
+            vs_currency: "usd",
+            category: CATEGORY,
+            order: "market_cap_desc",
+            per_page: 250,
+            page: index + 1,
+            sparkline: true,
+            price_change_percentage: "1h,24h,7d",
+          },
+          { revalidateSeconds: TTL.markets, timeoutMs: 60_000 },
+        ),
+      ),
+    ),
+  );
+  const [pagesOrNull, trending, mintMap, sectorMap] = await Promise.all([
+    within(marketPages, DEADLINE.markets),
+    loadTrendingSnapshots(client),
+    dailyMintMap(client, DEADLINE.dailyMaps),
+    dailySectorMap(client, DEADLINE.dailyMaps),
+  ]);
+  const pages = pagesOrNull ?? [];
+
+  if (pages.every((page) => page === null) && trending.length === 0) {
+    throw new CoinGeckoError("upstream", "CoinGecko returned no market data in time");
+  }
+
+  const rows = pages.flatMap((page) => (Array.isArray(page?.data) ? (page.data as unknown[]) : []));
+  const fetchedAt = pages.find((page) => page !== null && page !== undefined)?.fetchedAt ?? new Date().toISOString();
+
+  // Liquidity for coins with a known mint + trending tokens, and trending security facts — in parallel, time-boxed.
+  const coinMints = mintMap
+    ? rows.map((row) => mintMap[String((row as { id?: unknown })?.id ?? "")]).filter((mint): mint is string => typeof mint === "string")
+    : [];
+  const coinMintSet = new Set(coinMints);
+  const trendingOnly = [...new Set(trending.map((snapshot) => snapshot.address))].filter((address) => !coinMintSet.has(address)).sort();
+  const deadline = Date.now() + DEADLINE.enrich;
+  const [resources, trendingInfo] = await Promise.all([
+    loadTokenResources(client, [...stableBatches(coinMints), ...chunk(trendingOnly, MULTI_BATCH)], deadline),
+    loadTrendingInfo(client, trending.map((snapshot) => snapshot.address), deadline),
+  ]);
+
+  const tokens: Token[] = [];
+  const indexById = new Map<string, number>();
+  const indexByMint = new Map<string, number>();
+  for (const row of rows) {
+    const id = String((row as { id?: unknown })?.id ?? "");
+    const mint = mintMap?.[id] ?? null;
+    const token = tokenFromMarketCoin(row, {
+      fetchedAt,
+      mint,
+      sector: (sectorMap?.[id] as Sector | undefined) ?? null,
+      liquidity: mint ? liquidityOf(resources.get(mint)) : null,
+    });
+    if (!token || indexById.has(token.id)) continue;
+    indexById.set(token.id, tokens.length);
+    if (mint) indexByMint.set(mint, tokens.length);
+    tokens.push(token);
+  }
+
+  // Trending tokens: merge into the coin-index entry (matched by mint or CoinGecko id), otherwise add.
+  for (const raw of trending) {
+    let snapshot = applyTokenData(raw, resources.get(raw.address));
+    const info = trendingInfo.get(raw.address);
+    if (info) snapshot = applyTokenInfo(snapshot, info);
+    const coinId = snapshot.profile.coingeckoId;
+    const index = indexByMint.get(snapshot.address) ?? (coinId ? indexById.get(coinId) : undefined);
+    if (index !== undefined) {
+      tokens[index] = mergeOnChain(tokens[index], snapshot);
+      indexByMint.set(snapshot.address, index);
+    } else if (!indexById.has(snapshot.address)) {
+      indexById.set(snapshot.address, tokens.length);
+      indexByMint.set(snapshot.address, tokens.length);
+      tokens.push(toToken(snapshot));
     }
   }
-  snapshots = snapshots.map((snapshot) => applyTokenData(snapshot, tokenResources.get(snapshot.address)));
 
-  // Holders and security facts change slowly: cached for an hour.
-  snapshots = await mapLimit(snapshots, INFO_CONCURRENCY, async (snapshot) => {
-    const info = await optional(
-      client.get<JsonData>(`/onchain/networks/${NETWORK}/tokens/${snapshot.address}/info`, undefined, {
-        revalidateSeconds: TTL.info,
-      }),
-    );
-    return info ? applyTokenInfo(snapshot, info.data.data) : snapshot;
-  });
+  return tokens.sort((a, b) => (b.metrics.volume24h ?? -1) - (a.metrics.volume24h ?? -1));
+}
 
-  return snapshots
-    .map(toToken)
-    .sort((a, b) => (b.metrics.volume24h ?? -1) - (a.metrics.volume24h ?? -1));
+/** Last good universe, reused for up to a minute and as a fallback if a rebuild fails. */
+let universeMemo: { value: Token[]; at: number } | null = null;
+const UNIVERSE_FRESH_MS = 60_000;
+
+const loadUniverse = cache(async (client: CoinGeckoClient): Promise<Token[]> => {
+  if (universeMemo && Date.now() - universeMemo.at < UNIVERSE_FRESH_MS) return universeMemo.value;
+  try {
+    const value = await once("universe", () => buildUniverse(client));
+    universeMemo = { value, at: Date.now() };
+    return value;
+  } catch (error) {
+    // Serve the last good list (each token carries its own fetch time) rather than failing every page.
+    if (universeMemo) return universeMemo.value;
+    throw error;
+  }
 });
 
-/** Snapshot for one token (any Solana mint, tracked or not). Null when CoinGecko does not know it. */
+// ---------------------------------------------------------------- token pages
+
+/** On-chain snapshot for a mint. Null when CoinGecko does not know it. */
 const loadTokenSnapshot = cache(async (client: CoinGeckoClient, address: string): Promise<LiveTokenSnapshot | null> => {
   if (!isSolanaAddress(address)) return null;
   try {
     const response = await client.get<JsonData>(
       `/onchain/networks/${NETWORK}/tokens/${address}`,
       { include: "top_pools" },
-      { revalidateSeconds: TTL.tokens },
+      { revalidateSeconds: TTL.pools },
     );
     return snapshotFromTokenData(response.data, response.fetchedAt);
   } catch (error) {
@@ -159,20 +451,115 @@ const loadTokenSnapshot = cache(async (client: CoinGeckoClient, address: string)
   }
 });
 
-const loadTokenDetail = cache(async (client: CoinGeckoClient, address: string): Promise<Token | null> => {
-  const snapshot = await loadTokenSnapshot(client, address);
+/** Snapshot + holders/security facts. The snapshot comes first, so unknown mints cost one call. */
+async function loadOnChainFacts(client: CoinGeckoClient, address: string): Promise<LiveTokenSnapshot | null> {
+  const snapshot = await optional(loadTokenSnapshot(client, address));
   if (!snapshot) return null;
-  const base = `/onchain/networks/${NETWORK}/tokens/${address}`;
-  const [info, daily, hourly] = await Promise.all([
-    optional(client.get<JsonData>(`${base}/info`, undefined, { revalidateSeconds: TTL.info })),
+  const info = await optional(
+    client.get<JsonData>(`/onchain/networks/${NETWORK}/tokens/${address}/info`, undefined, { revalidateSeconds: TTL.info }),
+  );
+  return info ? applyTokenInfo(snapshot, info.data.data) : snapshot;
+}
+
+async function loadCoinDetail(client: CoinGeckoClient, id: string): Promise<Token | null> {
+  let detailResponse;
+  try {
+    detailResponse = await client.get<unknown>(
+      `/coins/${id}`,
+      { localization: false, tickers: false, market_data: true, community_data: false, developer_data: false, sparkline: false },
+      { revalidateSeconds: TTL.coinDetail },
+    );
+  } catch (error) {
+    if (error instanceof CoinGeckoError && (error.kind === "not_found" || error.kind === "bad_request")) return null;
+    throw error;
+  }
+  const detail = coinDetailFrom(detailResponse.data);
+  if (!detail) return null;
+
+  const chartPath = `/coins/${id}/market_chart`;
+  const [day1, day7, day90, onChain, sectorMap] = await Promise.all([
+    optional(client.get<unknown>(chartPath, { vs_currency: "usd", days: 1 }, { revalidateSeconds: TTL.coinChartShort })),
+    optional(client.get<unknown>(chartPath, { vs_currency: "usd", days: 7 }, { revalidateSeconds: TTL.coinChartShort })),
+    optional(client.get<unknown>(chartPath, { vs_currency: "usd", days: 90, interval: "daily" }, { revalidateSeconds: TTL.coinChartLong })),
+    detail.mint ? loadOnChainFacts(client, detail.mint) : Promise.resolve(null),
+    dailySectorMap(client, 1_500),
+  ]);
+
+  // Sector before building the token, so its accent matches.
+  const sector: Sector = (sectorMap?.[id] as Sector | undefined) ?? sectorFromCategories(detail.profile.categories);
+  let token = tokenFromMarketCoin(detail.marketRow, {
+    fetchedAt: detailResponse.fetchedAt,
+    mint: detail.mint,
+    sector,
+    liquidity: onChain?.metrics.liquidity ?? null,
+  });
+  if (!token) return null;
+  if (onChain) {
+    token = mergeOnChain(token, onChain);
+  } else {
+    token = {
+      ...token,
+      riskNotes: [
+        detail.mint
+          ? "On-chain data for this mint could not be loaded, so security checks did not run"
+          : "No Solana mint on record, so on-chain security checks could not run",
+      ],
+    };
+  }
+  return {
+    ...token,
+    tags: detail.profile.categories.slice(0, 4),
+    description: detail.profile.description ?? "",
+    profile: detail.profile,
+    chart: coinChartWindows(day1?.data, day7?.data, day90?.data),
+  };
+}
+
+const loadTokenDetail = cache(async (client: CoinGeckoClient, slug: string): Promise<Token | null> => {
+  if (isKnownMissing(slug)) return null;
+
+  if (isCoinId(slug)) {
+    // Only coins the app tracks (or Solana coins in the daily mint map) reach CoinGecko.
+    const [universe, mintMap] = await Promise.all([optional(loadUniverse(client)), dailyMintMap(client, DEADLINE.dailyMaps)]);
+    const known = Boolean(universe?.some((token) => token.slug === slug)) || Boolean(mintMap?.[slug]);
+    if (!known) {
+      rememberMissing(slug);
+      return null;
+    }
+    const token = await loadCoinDetail(client, slug);
+    if (!token) rememberMissing(slug);
+    return token;
+  }
+
+  if (!isSolanaAddress(slug)) return null;
+  const facts = await loadOnChainFacts(client, slug);
+  if (!facts) {
+    rememberMissing(slug);
+    return null;
+  }
+  const base = `/onchain/networks/${NETWORK}/tokens/${slug}`;
+  const [daily, hourly] = await Promise.all([
     optional(client.get<unknown>(`${base}/ohlcv/day`, { limit: 90 }, { revalidateSeconds: TTL.ohlcvDay })),
     optional(client.get<unknown>(`${base}/ohlcv/hour`, { limit: 168 }, { revalidateSeconds: TTL.ohlcvHour })),
   ]);
-  let enriched = info ? applyTokenInfo(snapshot, info.data.data) : snapshot;
-  if (daily) enriched = applyDailyOhlcv(enriched, daily.data);
-  const token = toToken(enriched);
-  return { ...token, chart: tokenChartWindows(daily?.data, hourly?.data) };
+  const enriched = daily ? applyDailyOhlcv(facts, daily.data) : facts;
+  return { ...toToken(enriched), chart: tokenChartWindows(daily?.data, hourly?.data) };
 });
+
+async function loadTrades(client: CoinGeckoClient, slug: string): Promise<Trade[]> {
+  let mint: string | null = isSolanaAddress(slug) ? slug : null;
+  if (!mint && isCoinId(slug)) mint = (await optional(loadTokenDetail(client, slug)))?.mint || null;
+  if (!mint) return [];
+  const snapshot = await optional(loadTokenSnapshot(client, mint));
+  const pool = snapshot?.topPool?.address;
+  if (!pool) return [];
+  const response = await optional(
+    client.get<unknown>(`/onchain/networks/${NETWORK}/pools/${pool}/trades`, undefined, { revalidateSeconds: TTL.trades }),
+  );
+  return response ? tradesFrom(response.data, mint) : [];
+}
+
+// ---------------------------------------------------------------- market
 
 async function loadMarket(client: CoinGeckoClient): Promise<MarketSnapshot> {
   const [tokens, solPrice, daily, hourly] = await Promise.all([
@@ -184,16 +571,8 @@ async function loadMarket(client: CoinGeckoClient): Promise<MarketSnapshot> {
         { revalidateSeconds: TTL.solPrice },
       ),
     ),
-    optional(
-      client.get<unknown>(
-        "/coins/solana/market_chart",
-        { vs_currency: "usd", days: 90, interval: "daily" },
-        { revalidateSeconds: TTL.solChartDaily },
-      ),
-    ),
-    optional(
-      client.get<unknown>("/coins/solana/market_chart", { vs_currency: "usd", days: 7 }, { revalidateSeconds: TTL.solChartHourly }),
-    ),
+    optional(client.get<unknown>("/coins/solana/market_chart", { vs_currency: "usd", days: 90, interval: "daily" }, { revalidateSeconds: TTL.solChartDaily })),
+    optional(client.get<unknown>("/coins/solana/market_chart", { vs_currency: "usd", days: 7 }, { revalidateSeconds: TTL.solChartHourly })),
   ]);
   const dailyPoints = marketChartPoints(daily?.data, "day");
   const hourlyPoints = marketChartPoints(hourly?.data, "hour");
@@ -217,18 +596,8 @@ async function loadMarket(client: CoinGeckoClient): Promise<MarketSnapshot> {
     capSeriesLabel: "SOL price (USD)",
     capWindows: marketChartWindows(dailyPoints, hourlyPoints),
     rotation: rotationOf(tokens),
-    asOf: tokens[0]?.dataAsOf ?? solPrice?.fetchedAt ?? new Date().toISOString(),
+    asOf: tokens[0]?.score.scoredAt ?? solPrice?.fetchedAt ?? new Date().toISOString(),
   };
-}
-
-async function loadTrades(client: CoinGeckoClient, address: string): Promise<Trade[]> {
-  const snapshot = await optional(loadTokenSnapshot(client, address));
-  const pool = snapshot?.topPool?.address;
-  if (!pool) return [];
-  const response = await optional(
-    client.get<unknown>(`/onchain/networks/${NETWORK}/pools/${pool}/trades`, undefined, { revalidateSeconds: TTL.trades }),
-  );
-  return response ? tradesFrom(response.data, address) : [];
 }
 
 export function createCoinGeckoProvider(client: CoinGeckoClient): DataProvider {
@@ -242,6 +611,6 @@ export function createCoinGeckoProvider(client: CoinGeckoClient): DataProvider {
     getSignals: async () => signalsFrom(await loadUniverse(client)),
     // No AI provider yet (phase 5): never present templated text as research on live data.
     getResearchRuns: async () => [],
-    getTrades: (tokenId) => loadTrades(client, tokenId),
+    getTrades: (slug) => loadTrades(client, slug),
   };
 }

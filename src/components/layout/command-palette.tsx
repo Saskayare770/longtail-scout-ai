@@ -5,11 +5,11 @@ import { useRouter } from "next/navigation";
 import { NAV_PRIMARY, NAV_SECONDARY } from "@/components/layout/nav-config";
 import { NavIcon } from "@/components/layout/nav-icon";
 import { cn } from "@/lib/utils";
-import type { Token } from "@/lib/types";
+import type { PaletteToken } from "@/lib/types";
 
 interface CommandPaletteProps {
   onClose: () => void;
-  tokens: Token[];
+  tokens: PaletteToken[];
 }
 
 interface Item {
@@ -68,7 +68,8 @@ export function CommandPalette({ onClose, tokens }: CommandPaletteProps) {
         (token) =>
           token.symbol.toLowerCase().includes(term) ||
           token.name.toLowerCase().includes(term) ||
-          token.sector.toLowerCase().includes(term),
+          token.sector.toLowerCase().includes(term) ||
+          (term.length >= 6 && token.mint.toLowerCase().includes(term)),
       )
       .slice(0, 6)
       .map((token) => ({
@@ -78,8 +79,8 @@ export function CommandPalette({ onClose, tokens }: CommandPaletteProps) {
         group: "Tokens" as const,
         href: `/token/${token.slug}`,
         accent: token.accent,
-        meta: token.metrics.change24h === null ? "" : token.metrics.change24h >= 0 ? "▲" : "▼",
-        metaTone: token.metrics.change24h === null ? undefined : token.metrics.change24h >= 0 ? "up" : "down",
+        meta: token.change24h === null ? "" : token.change24h >= 0 ? "▲" : "▼",
+        metaTone: token.change24h === null ? undefined : token.change24h >= 0 ? "up" : "down",
       }));
 
     return [...matchedNav, ...matchedTokens];

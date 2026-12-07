@@ -15,11 +15,14 @@ import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { formatAge, formatCompactInt, formatPct, formatPrice, formatScanTime, orDash, formatCompact } from "@/lib/format";
 import { useScoredTokens } from "@/components/providers/use-scored-tokens";
-import { filterLongtail, sectorsIn } from "@/lib/selectors";
+import { filterLongtail, sectorsIn, unverifiedChecks } from "@/lib/selectors";
+import { FACTOR_META } from "@/lib/score";
 import { cn, compareNullable } from "@/lib/utils";
 import type { Sector, Token } from "@/lib/types";
 
 type SortMode = "score" | "change24h" | "liquidity" | "ageDays";
+
+const PAGE_STEP = 100;
 
 const SORT_OPTIONS = [
   { value: "score", label: "Best score" },
@@ -35,6 +38,8 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
   const { push } = useToast();
   const [sort, setSort] = useState<SortMode>("score");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Long result lists render in steps to stay fast with 1,500+ tokens.
+  const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
 
   const filters = preferences.scanner;
 
@@ -51,6 +56,10 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
   }, [tokens, filters, sort]);
 
   const selected = results.find((token) => token.id === selectedId) ?? results[0] ?? null;
+  const unverifiedCount = useMemo(
+    () => results.filter((token) => unverifiedChecks(token, filters).length > 0).length,
+    [results, filters],
+  );
 
   const toggleSector = (sector: Sector) => {
     const next = filters.sectors.includes(sector)
@@ -67,6 +76,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
       minScore: 45,
       sectors: [],
       includeHighRisk: false,
+      requireVerified: false,
     });
     push({ title: "Scanner defaults restored", tone: "info" });
   };
@@ -210,7 +220,13 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                 checked={filters.includeHighRisk}
                 onChange={(value) => updateSection("scanner", { includeHighRisk: value })}
                 label="Include high risk"
-                description="Shows tokens with 3+ safety flags or a score under 40."
+                description="Shows tokens with 3 or more confirmed safety flags."
+              />
+              <Switch
+                checked={filters.requireVerified}
+                onChange={(value) => updateSection("scanner", { requireVerified: value })}
+                label="Require verified data"
+                description="Hide tokens whose liquidity, age or holder count is missing. Off: they stay listed and are counted as unverified."
               />
             </div>
           </div>
@@ -219,7 +235,12 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
             <div className="flex items-center justify-between text-[10px] text-dim">
               <span>Pool covered</span>
               <span className="num font-mono text-muted">
-                {longtailPool.filter((token) => filterLongtail([token], filters).length > 0).length}/
+                {
+                  longtailPool.filter(
+                    (token) => filterLongtail([token], filters).length > 0 && unverifiedChecks(token, filters).length === 0,
+                  ).length
+                }
+                /
                 {longtailPool.length} long tail
               </span>
             </div>
@@ -231,6 +252,14 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3.5 py-2.5">
               <div className="flex items-center gap-2">
                 <span className="text-[11px] text-muted">{results.length} candidates</span>
+                {unverifiedCount > 0 ? (
+                  <span
+                    className="text-[11px] text-amber"
+                    title="Missing liquidity, age or holder data, so these were not checked against those thresholds"
+                  >
+                    · {unverifiedCount} unverified
+                  </span>
+                ) : null}
                 <span className="text-dim">·</span>
                 <span className="text-[11px] text-dim">click a row to inspect</span>
               </div>
@@ -256,7 +285,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
               </div>
             ) : (
               <ul className="divide-y divide-line/60">
-                {results.map((token) => {
+                {results.slice(0, visibleCount).map((token) => {
                   const active = selected?.id === token.id;
                   return (
                     <li
@@ -273,7 +302,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                         aria-label={`Inspect ${token.symbol}`}
                         className="flex min-w-0 flex-1 items-center gap-2.5 py-2.5 pl-3.5 pr-1 text-left"
                       >
-                        <TokenMark symbol={token.symbol} accent={token.accent} size={24} />
+                        <TokenMark symbol={token.symbol} accent={token.accent} image={token.image} size={24} />
                         <span className="min-w-0 w-[7rem] shrink-0">
                           <span className="block truncate text-[12px] font-medium text-ink">{token.symbol}</span>
                           <span className="block truncate text-[9.5px] text-dim">{token.sector}</span>
@@ -322,13 +351,20 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                 })}
               </ul>
             )}
+            {results.length > visibleCount ? (
+              <div className="border-t border-line px-3.5 py-2.5 text-center">
+                <Button size="sm" variant="ghost" onClick={() => setVisibleCount((count) => count + PAGE_STEP)}>
+                  Show {Math.min(PAGE_STEP, results.length - visibleCount)} more of {results.length - visibleCount}
+                </Button>
+              </div>
+            ) : null}
           </Card>
 
           {selected ? (
             <Card>
               <div className="flex flex-wrap items-start justify-between gap-2 p-3.5 pb-2">
                 <div className="flex items-center gap-2.5">
-                  <TokenMark symbol={selected.symbol} accent={selected.accent} size={32} />
+                  <TokenMark symbol={selected.symbol} accent={selected.accent} image={selected.image} size={32} />
                   <div>
                     <div className="flex items-center gap-2">
                       <h3 className="text-[14px] font-semibold text-ink">{selected.symbol}</h3>
@@ -365,7 +401,10 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                     <span>Liquidity {orDash(selected.metrics.liquidity, (liquidity) => `$${formatCompact(liquidity)}`)}</span>
                     <span>Holders {orDash(selected.metrics.holders, formatCompactInt)}</span>
                     <span>Turnover {orDash(selected.metrics.turnover, (turnover) => `${(turnover * 100).toFixed(1)}%`)}</span>
-                    <span>Flags {selected.metrics.safetyFlags}</span>
+                    <span>
+                      Flags {selected.metrics.safetyFlags}
+                      {selected.riskUnknown > 0 ? ` · ${selected.riskUnknown} unchecked` : ""}
+                    </span>
                   </div>
                   <p className="mt-2 font-mono text-[9px] text-dim">
                     Scanned {formatScanTime(selected.score.scoredAt)} · {selected.score.coverage}% of model has data
@@ -381,7 +420,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                       <div
                         key={factor.key}
                         className="flex items-center gap-2"
-                        title={`${factor.hint}\n${factor.reason}`}
+                        title={`${FACTOR_META[factor.key].hint}\n${factor.reason}`}
                       >
                         <span className="w-[6.5rem] shrink-0 truncate text-[9.5px] text-muted">{factor.label}</span>
                         <Meter value={factor.value ?? 0} color={factorColor(factor.value)} height={4} />

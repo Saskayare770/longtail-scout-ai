@@ -1,20 +1,28 @@
+import Image from "next/image";
 import { cn } from "@/lib/utils";
 import type { ScoreGrade } from "@/lib/types";
 
+/**
+ * Token logo. Shows the CoinGecko image when there is one; the initials sit
+ * underneath, so a missing or broken image falls back to them.
+ */
 export function TokenMark({
   symbol,
   accent,
   size = 26,
   name,
+  image,
 }: {
   symbol: string;
   accent: string;
   size?: number;
   name?: string;
+  /** Logo URL (already restricted to CoinGecko image hosts). */
+  image?: string | null;
 }) {
   return (
     <span
-      className="grid shrink-0 place-items-center rounded-full font-semibold ring-1 ring-inset"
+      className="relative grid shrink-0 place-items-center overflow-hidden rounded-full font-semibold ring-1 ring-inset"
       style={{
         width: size,
         height: size,
@@ -30,6 +38,21 @@ export function TokenMark({
       title={name}
     >
       {symbol.slice(0, size <= 22 ? 2 : 3)}
+      {image ? (
+        <Image
+          src={image}
+          alt=""
+          width={size}
+          height={size}
+          unoptimized
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 size-full rounded-full bg-void object-cover"
+          onError={(event) => {
+            event.currentTarget.style.display = "none";
+          }}
+        />
+      ) : null}
     </span>
   );
 }

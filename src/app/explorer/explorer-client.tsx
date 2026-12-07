@@ -46,7 +46,8 @@ export function ExplorerClient({ tokens: baseTokens }: { tokens: Token[] }) {
   const filtered = useMemo(() => {
     const term = query.trim().toLowerCase();
     return tokens.filter((token) => {
-      if (term && !`${token.symbol} ${token.name} ${token.tags.join(" ")}`.toLowerCase().includes(term)) {
+      // Search by symbol, name, tags, CoinGecko id or mint address.
+      if (term && !`${token.symbol} ${token.name} ${token.tags.join(" ")} ${token.coingeckoId ?? ""} ${token.mint}`.toLowerCase().includes(term)) {
         return false;
       }
       if (tier !== "all" && token.tier !== tier) return false;
@@ -108,9 +109,9 @@ export function ExplorerClient({ tokens: baseTokens }: { tokens: Token[] }) {
 
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
         {[
-          { label: "Filtered market cap", value: orDash(stats.cap, (cap) => `${formatCompact(cap)}`) },
-          { label: "24h volume", value: orDash(stats.volume, (volume) => `${formatCompact(volume)}`) },
-          { label: "Pool liquidity", value: orDash(stats.liquidity, (liquidity) => `${formatCompact(liquidity)}`) },
+          { label: "Filtered market cap", value: orDash(stats.cap, (cap) => `$${formatCompact(cap)}`) },
+          { label: "24h volume", value: orDash(stats.volume, (volume) => `$${formatCompact(volume)}`) },
+          { label: "Pool liquidity", value: orDash(stats.liquidity, (liquidity) => `$${formatCompact(liquidity)}`) },
           { label: "Average score", value: stats.avgScore !== null ? stats.avgScore.toFixed(1) : "—" },
         ].map((item) => (
           <Card key={item.label} className="p-3.5">

@@ -14,11 +14,11 @@ import { WatchStar } from "@/components/market/watch-star";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { useScoredToken } from "@/components/providers/use-scored-tokens";
-import { isDefaultWeights } from "@/lib/score";
+import { isDefaultWeights, FACTOR_META } from "@/lib/score";
 import { formatAge, formatAgo, formatCompact, formatCompactInt, formatDate, formatPct, formatPrice, formatScanTime, orDash, shortAddress } from "@/lib/format";
 import { priceSeries } from "@/lib/selectors";
 import { cn } from "@/lib/utils";
-import type { ChartGranularity, Currency, ResearchRun, Token, Trade } from "@/lib/types";
+import type { ChartGranularity, Currency, ResearchRun, Token, Trade, TokenProfile } from "@/lib/types";
 
 const TABS = [
   { value: "overview", label: "Overview" },
@@ -30,24 +30,33 @@ const TABS = [
 type Tab = (typeof TABS)[number]["value"];
 
 const METRIC_GRID = (token: Token, currency: Currency) => [
-  { label: "Market cap", value: orDash(token.metrics.marketCap, (cap) => `${formatCompact(cap)}`) },
-  { label: "24h volume", value: orDash(token.metrics.volume24h, (volume) => `${formatCompact(volume)}`) },
-  { label: "Pool liquidity", value: orDash(token.metrics.liquidity, (liquidity) => `${formatCompact(liquidity)}`) },
+  { label: "Market cap", value: orDash(token.metrics.marketCap, (cap) => `$${formatCompact(cap)}`) },
+  { label: "24h volume", value: orDash(token.metrics.volume24h, (volume) => `$${formatCompact(volume)}`) },
+  { label: "Pool liquidity", value: orDash(token.metrics.liquidity, (liquidity) => `$${formatCompact(liquidity)}`) },
   { label: "Holders", value: orDash(token.metrics.holders, formatCompactInt) },
   { label: "Turnover", value: orDash(token.metrics.turnover, (turnover) => `${(turnover * 100).toFixed(1)}%`) },
   { label: "Token age", value: orDash(token.metrics.ageDays, formatAge) },
   { label: "Price", value: orDash(token.metrics.price, (price) => formatPrice(price, currency)) },
-  { label: "FDV", value: orDash(token.metrics.fdv, (fdv) => `${formatCompact(fdv)}`) },
+  { label: "FDV", value: orDash(token.metrics.fdv, (fdv) => `$${formatCompact(fdv)}`) },
 ];
 
 export function TokenDetailClient({
   token: baseToken,
   peers,
+  rank,
+  sectorSize,
+  rankSector,
   research,
   trades,
 }: {
   token: Token;
+  /** A few sector peers (not the whole sector). */
   peers: Token[];
+  /** Rank by market cap within the sector (0 = not in the tracked list). */
+  rank: number;
+  sectorSize: number;
+  /** The sector the rank was computed in (the tracked list's view of this token). */
+  rankSector: string;
   research: ResearchRun | null;
   trades: Trade[];
 }) {
@@ -70,13 +79,12 @@ export function TokenDetailClient({
   const metrics = METRIC_GRID(token, preferences.currency);
 
   const riskTone = token.risk === "low" ? "lime" : token.risk === "medium" ? "amber" : "rose";
-  const rank = peers.findIndex((item) => item.id === token.id) + 1;
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div className="flex min-w-0 items-start gap-3">
-          <TokenMark symbol={token.symbol} accent={token.accent} size={46} name={token.name} />
+          <TokenMark symbol={token.symbol} accent={token.accent} image={token.image} size={46} name={token.name} />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-[20px] font-semibold tracking-[-0.02em] text-ink">{token.symbol}</h2>
@@ -118,12 +126,16 @@ export function TokenDetailClient({
               </span>
             </div>
             <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[9.5px] text-dim">
-              <span title={token.mint}>mint {shortAddress(token.mint)}</span>
+              {token.mint ? <span title={token.mint}>mint {shortAddress(token.mint)}</span> : null}
               <span>{token.pool}</span>
-              <span>listed {formatDate(token.listedAt)}</span>
+              {token.listedAt ? (
+                <span>
+                  {token.source === "mock" ? "listed" : "main pool since"} {formatDate(token.listedAt)}
+                </span>
+              ) : null}
               {rank > 0 ? (
                 <span>
-                  rank #{rank} of {peers.length}
+                  rank #{rank} of {sectorSize} in {rankSector}
                 </span>
               ) : (
                 <span>not in the tracked list</span>
@@ -160,7 +172,7 @@ export function TokenDetailClient({
                   token.source === "mock"
                     ? `${granularity} window · normalised from simulated feed`
                     : series.length > 1
-                      ? `${granularity} window · CoinGecko OHLCV`
+                      ? `${granularity} window · CoinGecko price history`
                       : `${granularity} window · no price history available`
                 }
               />
@@ -256,7 +268,7 @@ export function TokenDetailClient({
                     </p>
                     <div className="mt-2.5 space-y-2">
                       {token.score.factors.map((factor) => (
-                        <div key={factor.key} title={factor.hint}>
+                        <div key={factor.key} title={FACTOR_META[factor.key].hint}>
                           <div className="flex items-baseline justify-between gap-2">
                             <span className="text-[10.5px] text-muted">{factor.label}</span>
                             <span className="num shrink-0 font-mono text-[9.5px] text-dim">
@@ -390,6 +402,8 @@ export function TokenDetailClient({
               ) : null}
             </div>
           </Card>
+
+          {token.profile ? <AboutCard token={token} profile={token.profile} currency={preferences.currency} /> : null}
         </div>
 
         <div className="flex min-w-0 flex-col gap-2.5">
@@ -523,7 +537,7 @@ export function TokenDetailClient({
                         href={`/token/${peer.slug}`}
                         className="flex items-center gap-2 py-1.5 hover:opacity-85 pointer-coarse:min-h-9"
                       >
-                        <TokenMark symbol={peer.symbol} accent={peer.accent} size={18} />
+                        <TokenMark symbol={peer.symbol} accent={peer.accent} image={peer.image} size={18} />
                         <span className="text-[10.5px] text-ink">{peer.symbol}</span>
                         <span className="num ml-auto font-mono text-[10px] text-dim">
                           {orDash(peer.metrics.price, (price) => formatPrice(price, preferences.currency))}
@@ -545,5 +559,79 @@ export function TokenDetailClient({
         </div>
       </div>
     </div>
+  );
+}
+
+/** "2024-03-11" — timezone-independent so server and client render the same text. */
+function isoDay(value: string | null): string {
+  return value ? value.slice(0, 10) : "—";
+}
+
+function AboutCard({ token, profile, currency }: { token: Token; profile: TokenProfile; currency: Currency }) {
+  const facts: Array<{ label: string; value: string }> = [
+    { label: "Market cap rank", value: token.marketCapRank ? `#${token.marketCapRank}` : "—" },
+    { label: "All-time high", value: orDash(profile.ath, (ath) => formatPrice(ath, currency)) },
+    { label: "ATH date", value: isoDay(profile.athDate) },
+    { label: "From ATH", value: orDash(profile.athChangePct, (pct) => formatPct(pct)) },
+    { label: "All-time low", value: orDash(profile.atl, (atl) => formatPrice(atl, currency)) },
+    { label: "ATL date", value: isoDay(profile.atlDate) },
+    { label: "Circulating supply", value: orDash(profile.circulatingSupply, (supply) => formatCompact(supply)) },
+    { label: "Total supply", value: orDash(profile.totalSupply, (supply) => formatCompact(supply)) },
+    { label: "Max supply", value: orDash(profile.maxSupply, (supply) => formatCompact(supply)) },
+    { label: "30d change", value: orDash(profile.change30d, (pct) => formatPct(pct)) },
+    { label: "1y change", value: orDash(profile.change1y, (pct) => formatPct(pct)) },
+    { label: "Genesis", value: isoDay(profile.genesisDate) },
+  ];
+  return (
+    <Card>
+      <div className="p-3.5">
+        <CardHeader title={`About ${token.name}`} hint="From CoinGecko · links open in a new tab" />
+        {profile.description ? (
+          <details className="group mt-2">
+            <summary className="cursor-pointer list-none text-[11.5px] leading-relaxed text-muted">
+              <span className="line-clamp-3 group-open:line-clamp-none">{profile.description}</span>
+              <span className="mt-1 inline-block text-[10px] text-lime group-open:hidden">Read more</span>
+            </summary>
+          </details>
+        ) : (
+          <p className="mt-2 text-[11px] text-dim">No description on CoinGecko.</p>
+        )}
+
+        {profile.links.length > 0 ? (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {profile.links.map((link) => (
+              <a
+                key={link.url}
+                href={link.url}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                className="inline-flex h-7 items-center rounded-lg bg-white/[0.04] px-2.5 text-[11px] text-ink ring-1 ring-inset ring-line hover:bg-white/[0.08] pointer-coarse:h-9"
+              >
+                {link.label} ↗
+              </a>
+            ))}
+          </div>
+        ) : null}
+
+        <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
+          {facts.map((fact) => (
+            <div key={fact.label}>
+              <dt className="text-[9px] uppercase tracking-[0.1em] text-dim">{fact.label}</dt>
+              <dd className="num font-mono text-[11.5px] text-ink">{fact.value}</dd>
+            </div>
+          ))}
+        </dl>
+
+        {profile.categories.length > 0 ? (
+          <div className="mt-3 flex flex-wrap gap-1">
+            {profile.categories.map((category) => (
+              <span key={category} className="rounded-md bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-muted ring-1 ring-inset ring-line">
+                {category}
+              </span>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    </Card>
   );
 }

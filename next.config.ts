@@ -23,6 +23,10 @@ const productionOnlyHeaders =
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // Token logos load straight from CoinGecko's CDN; the /_next/image optimizer
+  // stays off so the server never fetches or transcodes third-party images.
+  // Which logo URLs reach a page is controlled by safeImageUrl (images.ts).
+  images: { unoptimized: true },
   async headers() {
     return [{ source: "/:path*", headers: [...securityHeaders, ...productionOnlyHeaders] }];
   },

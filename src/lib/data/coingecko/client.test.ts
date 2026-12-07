@@ -152,3 +152,16 @@ describe("coinGeckoFromEnv", () => {
     expect(coinGeckoFromEnv({ COINGECKO_API_KEY: KEY })).not.toBeNull();
   });
 });
+
+describe("per-request options", () => {
+  it("overrides cache lifetime and can disable caching", async () => {
+    const { client, calls } = setup([jsonResponse(200, {}), jsonResponse(200, {})]);
+    await client.get("/key", undefined, { revalidateSeconds: 3600 });
+    await client.get("/coins/list", undefined, { revalidateSeconds: 0 });
+    const first = calls[0].init as RequestInit & { next?: { revalidate?: number } };
+    const second = calls[1].init as RequestInit & { next?: { revalidate?: number } };
+    expect(first.next).toEqual({ revalidate: 3600 });
+    expect(second.next).toBeUndefined();
+    expect(second.cache).toBe("no-store");
+  });
+});

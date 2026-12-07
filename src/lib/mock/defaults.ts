@@ -15,6 +15,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
     minScore: 45,
     sectors: [],
     includeHighRisk: false,
+    requireVerified: false,
   },
   alerts: {
     enabled: true,

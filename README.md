@@ -9,11 +9,11 @@ An AI-powered Solana token discovery and market intelligence dashboard. Built fo
 ## Features
 
 - **Market Overview** — KPI tiles, 30-day market-cap chart, sector rotation heatmap, live-style signal feed and an AI market brief.
-- **Token Explorer** — search plus tier, sector and risk filters, a minimum-score floor and a sortable table with sparklines.
-- **Longtail Scanner** — persistent filters (liquidity, age, holders, score, sectors, high-risk toggle) with ranked candidates and a live score breakdown.
+- **Token Explorer** — 1,500+ Solana coins with logos; search by name, symbol, CoinGecko id or mint address; tier, sector and risk filters, a score floor and a sortable, paginated table with 7-day sparklines.
+- **Longtail Scanner** — persistent filters (liquidity, age, holders, score, sectors, high-risk toggle, "require verified data") with ranked candidates, an unverified count and a live score breakdown.
 - **Longtail Score** — a transparent, unit-tested research score with published default weights you can change in Settings. Every factor explains itself, missing data is never counted as zero, and risk flags are shown separately (see [Architecture](#architecture)).
 - **AI Research** — structured research runs (summary, thesis, risks, sources, confidence) so the reasoning can be audited. Simulated locally in this phase.
-- **Token Details** — price chart, score radar, trade flow, risk profile and peer comparison for every token.
+- **Token Details** — logo, real price chart, score radar, recent trades, risk profile, sector peers and an About section (description, website, X, Telegram, Solscan, ATH/ATL, supply, categories).
 - **Watchlist** — star tokens, set price thresholds and keep notes. Saved in your browser.
 - **Settings** — currency (USD, EUR, GBP, SOL), display density, sparklines, reduced motion, scanner defaults, score weights, alert thresholds and AI research options.
 - **Command palette** — `⌘K` / `Ctrl+K` to jump to any screen or token.
@@ -129,14 +129,17 @@ The UI never mixes the two: the badge in the top bar, the sidebar and the footer
 
 | Data | CoinGecko endpoint | Cache |
 | --- | --- | --- |
-| Tracked universe (~40 tokens) | `/onchain/networks/solana/trending_pools` (2 pages) | 5 min |
-| Token totals: price, market cap, FDV, 24h volume, liquidity | `/onchain/networks/solana/tokens/multi/{addresses}` | 5 min |
+| Coin list (~1,500 coins): logo, price, 1h/24h/7d change, market cap, FDV, volume, 7-day sparkline | `/coins/markets?category=solana-ecosystem` (6 × 250) | 10 min |
+| Coin → Solana mint map, sector membership | `/coins/list?include_platform=true`, category lists | 1 day |
+| On-chain liquidity for coins with a mint | `/onchain/networks/solana/tokens/multi/{addresses}` | 15 min |
+| Trending on-chain tokens not on the coin list | `/onchain/networks/solana/trending_pools` (2 pages) | 5 min |
+| Coin page: About, links, ATH/ATL, supply, price history | `/coins/{id}`, `/coins/{id}/market_chart` | 5–30 min |
 | Holders, mint/freeze authority, honeypot, GeckoTerminal score, categories | `/onchain/networks/solana/tokens/{address}/info` | 1 h |
 | Token page: price chart and 7-day change | `/onchain/.../tokens/{address}/ohlcv/{day,hour}` | 5–15 min |
 | Token page: recent trades | `/onchain/networks/solana/pools/{pool}/trades` | 1 min |
 | SOL price and chart | `/simple/price`, `/coins/solana/market_chart` | 5–60 min |
 
-Expected use is a few thousand credits a day — far inside a 500k/month plan. The key is sent only in the `x-cg-pro-api-key` header to the fixed Pro API host.
+The coin list is built at most once a minute per server and shared by all visitors; a cold build waits at most ~20 seconds and keeps filling the cache in the background. Expected use is roughly 5–8k credits a day — inside a 500k/month plan. Token pages only accept tracked coin ids or real Solana mints; unknown slugs return 404 without calling CoinGecko. The key is sent only in the `x-cg-pro-api-key` header to the fixed Pro API host.
 
 **Not available from CoinGecko**, so shown as "—" or left out on live data: social activity (the "Longtail heat" index), Solana-ecosystem total market cap, new-pool counts, and week-over-week history. Signals on live data are rule-based (e.g. 24h volume above market cap, a 10%+ hourly move, a pool younger than two days) and state the measured value — no narrative is invented.
 
@@ -205,7 +208,9 @@ Pages render on demand (they read the data-source cookie), and CoinGecko respons
 
 A research and discovery tool — it never trades, connects a wallet or signs anything:
 
-- **Solana only, trending universe.** Live tracking covers about 40 tokens from CoinGecko's trending Solana pools. Bridged majors (e.g. wrapped ETH) can appear there. Token pages work for any Solana mint address.
+- **Solana ecosystem as CoinGecko defines it.** The ~1,500 coins are CoinGecko's "Solana Ecosystem" category by market cap, which includes stablecoins and bridged majors (USDT, wrapped BTC/ETH); use the tier filter for the long tail.
+- **List view vs token page.** In lists, holders, token age and security checks are not loaded for coin-list tokens (they would cost thousands of calls); they show as "—" / unchecked and the scanner counts them as unverified. Opening a token loads them.
+- **First load after a restart is slow.** CoinGecko's 250-coin pages can take 10–50 seconds; the first build waits at most ~20s, then pages are served from cache.
 - **Coverage gaps are real gaps.** About a quarter of pools report no market cap; holder data is a CoinGecko beta; mint/freeze authority and honeypot checks are often "unknown". Missing values are shown as "—", and unknown security checks keep risk at "medium" at best.
 - **AI Research is not connected.** With live data the research composer is off until an AI provider is added (phase 5); it will not present templated text as research. The simulated dataset still demonstrates the format.
 - **Alerts are not delivered.** Alert thresholds and watchlist price levels are saved, but nothing is monitored and no email or webhook is sent until a backend exists (phase 6).
