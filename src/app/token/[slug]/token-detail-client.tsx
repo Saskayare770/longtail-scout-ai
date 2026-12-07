@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState, type KeyboardEvent } from "react";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Badge, ToneDot } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -42,13 +42,22 @@ const TABS = [
 
 type Tab = (typeof TABS)[number]["value"];
 
+/** Spoken window length for the price chart's text alternative. */
+const WINDOW_TEXT: Record<ChartGranularity, string> = {
+  "24H": "24 hours",
+  "7D": "7 days",
+  "30D": "30 days",
+  "90D": "90 days",
+};
+
 const METRIC_GRID = (token: Token, currency: Currency) => [
   { label: "Market cap", value: orDash(token.metrics.marketCap, (cap) => formatMoneyCompact(cap, currency)) },
   { label: "24h volume", value: orDash(token.metrics.volume24h, (volume) => formatMoneyCompact(volume, currency)) },
   { label: "Pool liquidity", value: orDash(token.metrics.liquidity, (liquidity) => formatMoneyCompact(liquidity, currency)) },
   { label: "Holders", value: orDash(token.metrics.holders, formatCompactInt) },
   { label: "Turnover", value: orDash(token.metrics.turnover, (turnover) => `${(turnover * 100).toFixed(1)}%`) },
-  { label: "Token age", value: orDash(token.metrics.ageDays, formatAge) },
+  // ageDays is the main pool's age (pool creation time), not the token's.
+  { label: "Main pool age", value: orDash(token.metrics.ageDays, formatAge) },
   { label: "Price", value: orDash(token.metrics.price, (price) => formatPrice(price, currency)) },
   { label: "FDV", value: orDash(token.metrics.fdv, (fdv) => formatMoneyCompact(fdv, currency)) },
 ];
@@ -85,6 +94,24 @@ export function TokenDetailClient({
     return order.find((window) => (token.chart?.[window]?.length ?? 0) > 1) ?? "30D";
   });
   const [nowMs] = useState(() => Date.now());
+  const tabsId = useId();
+  const tabId = (value: Tab) => `${tabsId}tab-${value}`;
+  const panelId = `${tabsId}panel`;
+
+  // Tabs pattern: arrow keys / Home / End move focus and select (automatic activation).
+  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const last = TABS.length - 1;
+    let next: number;
+    if (event.key === "ArrowRight") next = index === last ? 0 : index + 1;
+    else if (event.key === "ArrowLeft") next = index === 0 ? last : index - 1;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = last;
+    else return;
+    event.preventDefault();
+    setTab(TABS[next].value);
+    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+  };
 
   // Live tokens carry real OHLCV history; the simulated dataset draws a synthetic path.
   const series = useMemo(() => {
@@ -120,8 +147,9 @@ export function TokenDetailClient({
                   unverified
                 </Badge>
               )}
+              {/* The tracked list's sector, so the badge matches the rank line, peers and "Scan similar". */}
               <Badge tone="outline" size="xs">
-                {token.sector}
+                {rankSector}
               </Badge>
               <Badge tone={riskTone} size="xs" mono>
                 {token.risk} risk
@@ -211,7 +239,13 @@ export function TokenDetailClient({
               />
             </div>
             <div className="px-2 pb-2">
-              <PriceChart data={series} color={token.accent} currency={preferences.currency} height={252} />
+              <PriceChart
+                data={series}
+                color={token.accent}
+                currency={preferences.currency}
+                height={252}
+                label={`${token.symbol} price${token.source === "mock" ? " (simulated)" : ""}, ${WINDOW_TEXT[granularity]}`}
+              />
             </div>
             <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 border-t border-line px-3.5 py-2.5 sm:grid-cols-4">
               {metrics.slice(0, 4).map((metric) => (
@@ -226,13 +260,17 @@ export function TokenDetailClient({
           <Card>
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3.5 py-2">
               <div className="flex flex-wrap gap-0.5" role="tablist" aria-label="Token detail sections">
-                {TABS.map((item) => (
+                {TABS.map((item, index) => (
                   <button
                     key={item.value}
                     type="button"
                     role="tab"
+                    id={tabId(item.value)}
                     aria-selected={tab === item.value}
+                    aria-controls={panelId}
+                    tabIndex={tab === item.value ? 0 : -1}
                     onClick={() => setTab(item.value)}
+                    onKeyDown={(event) => onTabKeyDown(event, index)}
                     className={cn(
                       "rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors",
                       "pointer-coarse:min-h-9 pointer-coarse:px-3 pointer-coarse:text-[12px]",
@@ -250,7 +288,8 @@ export function TokenDetailClient({
               </span>
             </div>
 
-            <div className="p-3.5">
+            {/* One panel whose content follows the selected tab; tabIndex lets keyboard users reach text-only content. */}
+            <div role="tabpanel" id={panelId} aria-labelledby={tabId(tab)} tabIndex={0} className="row-focus p-3.5">
               {tab === "overview" ? (
                 <div className="space-y-3.5">
                   <p className="text-[11.5px] leading-relaxed text-muted">{token.description}</p>
@@ -554,7 +593,10 @@ export function TokenDetailClient({
 
           <Card>
             <div className="p-3.5">
-              <CardHeader title="Sector peers" hint={`Other ${token.sector} tokens`} />
+              <CardHeader
+                title="Sector peers"
+                hint={rankSector === "Other" ? "More tokens in Other" : `Other ${rankSector} tokens`}
+              />
               <ul className="mt-2 divide-y divide-line/60">
                 {peers
                   .filter((peer) => peer.id !== token.id)

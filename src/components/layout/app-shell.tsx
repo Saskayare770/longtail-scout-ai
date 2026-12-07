@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { NAV_PRIMARY, NAV_SECONDARY } from "@/components/layout/nav-config";
 import { Sidebar } from "@/components/layout/sidebar";
 import { CommandPalette } from "@/components/layout/command-palette";
 import type { SourceInfo } from "@/lib/data/source";
@@ -20,6 +21,11 @@ const TITLES: Record<string, { title: string; sub: string }> = {
   "/watchlist": { title: "Watchlist", sub: "Your saved tokens, alerts and notes" },
   "/settings": { title: "Settings", sub: "Data source, display and scanner preferences" },
 };
+
+/** "G X" shortcut hints from the nav config → route, keyed by the second key ("o", "e", ","…). */
+const SHORTCUT_ROUTES = new Map<string, string>(
+  [...NAV_PRIMARY, ...NAV_SECONDARY].map((item) => [item.shortcut.split(" ")[1].toLowerCase(), item.href]),
+);
 
 /** SOL reference price for the top bar. Null fields render as a dash. */
 export interface ShellTicker {
@@ -40,6 +46,7 @@ export function AppShell({
   source: SourceInfo;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { items } = useWatchlist();
   // Same number as the Watchlist page's "saved" count, including tokens outside the current list.
   const count = items.length;
@@ -81,15 +88,32 @@ export function AppShell({
   }, [mobileOpen]);
 
   useEffect(() => {
+    // "G" then a letter jumps to a screen (the hints shown in the sidebar), like ⌘K/Ctrl+K opens the palette.
+    let pendingG = 0;
     const handler = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setPaletteOpen((open) => !open);
+        return;
       }
+      if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
+      const key = event.key.toLowerCase();
+      if (pendingG && Date.now() - pendingG < 1_200) {
+        pendingG = 0;
+        const href = SHORTCUT_ROUTES.get(key);
+        if (href) {
+          event.preventDefault();
+          router.push(href);
+        }
+        return;
+      }
+      if (key === "g") pendingG = Date.now();
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, []);
+  }, [router]);
 
   const isTokenDetail = pathname.startsWith("/token/");
   const meta = TITLES[pathname] ?? {

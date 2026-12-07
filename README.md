@@ -18,7 +18,7 @@ An AI-powered Solana token discovery and market intelligence dashboard. Built fo
 - **Watchlist** — star tokens, set price thresholds and keep notes. Saved in your browser.
 - **Settings** — currency (USD, EUR, GBP, SOL), display density, sparklines, reduced motion, scanner defaults, score weights, alert thresholds and AI research options.
 - **Dark and light themes** — navy/indigo with a purple accent, or a lavender light theme; switch with the moon/sun toggle in the sidebar or in Settings. Gradient charts, a glowing hero and subtle entrance animations that switch off with reduced motion.
-- **Command palette** — `⌘K` / `Ctrl+K` to jump to any screen or token.
+- **Command palette and shortcuts** — `⌘K` / `Ctrl+K` to jump to any screen or token; `G` then `O`/`E`/`S`/`N`/`R`/`W`/`,` opens a screen.
 - **Responsive** — desktop sidebar, mobile drawer, and larger touch targets on touch devices.
 - **Deterministic** — a fixed mock clock and seeded data mean server and client render identically, every time.
 
@@ -216,7 +216,11 @@ bun run build
 bun run start        # serves on port 3000; use `bun run start -- -p <port>` to change it
 ```
 
-It also deploys to Vercel or any platform with Next.js support without extra configuration. Responses carry baseline security headers (`nosniff`, a strict referrer policy, a locked-down permissions policy, and clickjacking protection in production), set in `next.config.ts`.
+It also deploys to Vercel or any platform with Next.js support. Set `SITE_URL` (your public https address) so link previews, `robots.txt` and `sitemap.xml` use absolute URLs.
+
+Security headers: in production every page gets a per-request nonce Content-Security-Policy (`src/proxy.ts`: scripts only from the site, logos only from the CoinGecko/DexScreener image hosts, no framing), plus HSTS, `nosniff`, a strict referrer policy, a locked-down permissions policy and `X-Frame-Options` (`next.config.ts`). `robots.txt` keeps crawlers off token pages, which cost API calls.
+
+Before going public: the token-page rate limit in `src/proxy.ts` counts per server process, so on serverless hosts also add a platform rate-limit rule (e.g. Vercel WAF) for `/token/*`, and watch CoinGecko credit use on a preview deploy first.
 
 Pages render on demand (they read the data-source cookie), and CoinGecko responses are cached by Next's fetch cache, so traffic does not multiply API usage.
 
@@ -233,7 +237,6 @@ A research and discovery tool — it never trades, connects a wallet or signs an
 - **Alerts are not delivered.** Alert thresholds and watchlist price levels are saved, but nothing is monitored and no email or webhook is sent until a backend exists (phase 6).
 - **Browser-only storage.** Preferences and the watchlist live in `localStorage` — no accounts, no sync across devices, and clearing site data resets them.
 - **Fixed exchange rates.** Prices are fetched in USD; EUR/GBP/SOL conversion uses a static table, not live FX.
-- **Keyboard hints.** Only `⌘K` / `Ctrl+K` is wired; the `G O`-style hints next to sidebar items are labels for now.
 - **No accounts yet.** There is no auth, database or per-user rate limiting. The only secret is the CoinGecko key, which stays on the server.
 
 ## Roadmap

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { after } from "next/server";
 import { OverviewClient } from "@/app/overview-client";
 import { getDataSource } from "@/lib/data/resolve";
 import { forList, forListings } from "@/lib/data/slim";
@@ -11,7 +12,17 @@ export const metadata: Metadata = {
 const LAUNCH_FEED_WAIT_MS = 2_500;
 
 function optionalWithin<T>(promise: Promise<T>, ms: number): Promise<T | null> {
-  return Promise.race([promise.catch(() => null), new Promise<null>((resolve) => setTimeout(() => resolve(null), ms))]);
+  const settled = promise.catch(() => null);
+  return Promise.race([
+    settled,
+    new Promise<null>((resolve) =>
+      setTimeout(() => {
+        // The feed keeps building after the response (so the next visit has it); after() keeps it alive on serverless hosts.
+        after(settled.then(() => undefined));
+        resolve(null);
+      }, ms),
+    ),
+  ]);
 }
 
 export default async function OverviewPage() {

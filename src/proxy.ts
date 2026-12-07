@@ -1,14 +1,19 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { IMAGE_HOSTS } from "@/lib/data/coingecko/images";
 
 /**
- * Per-visitor limit on token pages, which are the only pages whose URL can
- * trigger new upstream API calls (any Solana mint is a valid slug).
+ * Runs before every page request (not static files or link prefetches):
  *
- * Best effort: the counter lives in this server process, so with several
- * instances (serverless) each one counts separately. A hosted deploy should
- * add a platform rate-limit rule (e.g. Vercel WAF) on /token/* as well.
- * Link prefetches are not counted: token pages have no loading boundary, so a
- * prefetch never renders the page (and never reaches the data layer).
+ * 1. Rate limit on token pages, the only pages whose URL can trigger new
+ *    upstream API calls (any Solana mint is a valid slug). Best effort: the
+ *    counter lives in this server process, so with several instances
+ *    (serverless) each counts separately; a hosted deploy should also add a
+ *    platform rule (e.g. Vercel WAF) on /token/*.
+ * 2. In production, a per-request nonce Content-Security-Policy. Next reads
+ *    the nonce from the request header and adds it to its own scripts; the
+ *    layout adds it to the pre-paint theme script. Styles allow
+ *    'unsafe-inline' because charts and token marks use inline style
+ *    attributes, which nonces cannot cover.
  */
 const WINDOW_MS = 60_000;
 const LIMIT = 40;
@@ -22,9 +27,8 @@ function clientKey(request: NextRequest): string {
   return forwarded || request.headers.get("x-real-ip") || "local";
 }
 
-export function proxy(request: NextRequest) {
-  if (request.headers.get("next-router-prefetch") === "1") return NextResponse.next();
-
+/** Counts a token-page view; returns the seconds to wait when the visitor is over the limit. */
+function overLimit(request: NextRequest): number | null {
   const key = clientKey(request);
   const now = Date.now();
   const entry = hits.get(key);
@@ -38,19 +42,63 @@ export function proxy(request: NextRequest) {
     }
     hits.delete(key);
     hits.set(key, { count: 1, start: now });
-    return NextResponse.next();
+    return null;
+  }
+  entry.count += 1;
+  if (entry.count <= LIMIT) return null;
+  return Math.max(1, Math.ceil((entry.start + WINDOW_MS - now) / 1000));
+}
+
+export function contentSecurityPolicy(nonce: string): string {
+  const images = [...IMAGE_HOSTS].map((host) => `https://${host}`).join(" ");
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
+    "style-src 'self' 'unsafe-inline'",
+    `img-src 'self' data: blob: ${images}`,
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    "upgrade-insecure-requests",
+  ].join("; ");
+}
+
+export function proxy(request: NextRequest) {
+  const prefetch = request.headers.get("next-router-prefetch") === "1";
+  if (!prefetch && request.nextUrl.pathname.startsWith("/token/")) {
+    const retryAfter = overLimit(request);
+    if (retryAfter !== null) {
+      return new NextResponse("Too many token pages opened in a short time. Please wait a minute and try again.", {
+        status: 429,
+        headers: { "retry-after": String(retryAfter), "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+      });
+    }
   }
 
-  entry.count += 1;
-  if (entry.count <= LIMIT) return NextResponse.next();
+  // Development and previews embed the app in an iframe and need eval for React's dev tooling.
+  if (process.env.NODE_ENV !== "production") return NextResponse.next();
 
-  const retryAfter = Math.max(1, Math.ceil((entry.start + WINDOW_MS - now) / 1000));
-  return new NextResponse("Too many token pages opened in a short time. Please wait a minute and try again.", {
-    status: 429,
-    headers: { "retry-after": String(retryAfter), "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
-  });
+  const nonce = btoa(crypto.randomUUID());
+  const policy = contentSecurityPolicy(nonce);
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-nonce", nonce);
+  requestHeaders.set("content-security-policy", policy);
+  const response = NextResponse.next({ request: { headers: requestHeaders } });
+  response.headers.set("content-security-policy", policy);
+  return response;
 }
 
 export const config = {
-  matcher: "/token/:path*",
+  matcher: [
+    {
+      source: "/((?!api|_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml).*)",
+      missing: [
+        { type: "header", key: "next-router-prefetch" },
+        { type: "header", key: "purpose", value: "prefetch" },
+      ],
+    },
+  ],
 };

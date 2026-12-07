@@ -1,6 +1,43 @@
 "use client";
 
+import { Children, createContext, isValidElement, useContext, useId } from "react";
 import { cn } from "@/lib/utils";
+
+/**
+ * How a control takes its name from a surrounding `Field`. Components set it as
+ * a static `fieldControl` property so `Field` can tell, while rendering, what it
+ * is labelling:
+ * - "native": an input/select that takes `controlId` as its id, so the visible
+ *   label gets `htmlFor` (clicking it focuses the control);
+ * - "aria": a custom widget (e.g. the radiogroup in `SegmentedControl`) that
+ *   points `aria-labelledby` at the label itself.
+ * Any other content is wrapped in a `role="group"` named by the label.
+ */
+export type FieldControlKind = "native" | "aria";
+
+interface FieldLabelIds {
+  /** id of the Field's visible label. */
+  labelId: string;
+  /** id a native control inside the Field should use (the label's `htmlFor`). */
+  controlId: string;
+}
+
+const FieldContext = createContext<FieldLabelIds | null>(null);
+
+/** The surrounding Field's label ids, or null outside a Field. */
+export function useFieldLabel(): FieldLabelIds | null {
+  return useContext(FieldContext);
+}
+
+function fieldControlKind(children: React.ReactNode): FieldControlKind | null {
+  for (const child of Children.toArray(children)) {
+    if (isValidElement(child) && typeof child.type === "function") {
+      const kind = (child.type as { fieldControl?: FieldControlKind }).fieldControl;
+      if (kind) return kind;
+    }
+  }
+  return null;
+}
 
 interface RangeInputProps {
   value: number;
@@ -9,6 +46,7 @@ interface RangeInputProps {
   step?: number;
   onChange: (value: number) => void;
   accent?: string;
+  /** Accessible name outside a Field; inside one, the Field's visible label names the slider. */
   ariaLabel: string;
 }
 
@@ -29,6 +67,7 @@ export function RangeInput({
   accent = "var(--color-brand)",
   ariaLabel,
 }: RangeInputProps) {
+  const field = useFieldLabel();
   const pct = ((value - min) / (max - min)) * 100;
   return (
     <div className="relative flex h-6 w-full items-center pointer-coarse:h-8">
@@ -42,7 +81,9 @@ export function RangeInput({
       />
       <input
         type="range"
-        aria-label={ariaLabel}
+        id={field?.controlId}
+        aria-label={field ? undefined : ariaLabel}
+        aria-labelledby={field?.labelId}
         min={min}
         max={max}
         step={step}
@@ -63,6 +104,7 @@ export function RangeInput({
     </div>
   );
 }
+RangeInput.fieldControl = "native" satisfies FieldControlKind;
 
 export function Switch({
   checked,
@@ -119,6 +161,12 @@ export function Switch({
   );
 }
 
+/**
+ * A labelled settings row. The visible label names the control inside it:
+ * inputs, selects and sliders get `htmlFor` + `aria-labelledby`, a
+ * `SegmentedControl` gets `aria-labelledby` on its radiogroup, and any other
+ * content (e.g. a set of toggle buttons) is wrapped in a group named by the label.
+ */
 export function Field({
   label,
   hint,
@@ -128,17 +176,37 @@ export function Field({
   label: string;
   hint?: string;
   children: React.ReactNode;
+  /** id of a control that is not field-aware; by default the Field links its own control. */
   htmlFor?: string;
 }) {
+  const id = useId();
+  const labelId = `${id}label`;
+  const controlId = htmlFor ?? `${id}control`;
+  const kind = fieldControlKind(children) ?? (htmlFor ? "native" : null);
+  const labelClass = "text-[12.5px] font-medium text-ink";
   return (
     <div className="py-2.5">
       <div className="flex items-baseline justify-between gap-3">
-        <label htmlFor={htmlFor} className="text-[12.5px] font-medium text-ink">
-          {label}
-        </label>
+        {kind === "native" ? (
+          <label id={labelId} htmlFor={controlId} className={labelClass}>
+            {label}
+          </label>
+        ) : (
+          <span id={labelId} className={labelClass}>
+            {label}
+          </span>
+        )}
         {hint ? <span className="num text-[10.5px] text-dim">{hint}</span> : null}
       </div>
-      <div className="mt-1.5">{children}</div>
+      <FieldContext.Provider value={{ labelId, controlId }}>
+        <div
+          className="mt-1.5"
+          role={kind ? undefined : "group"}
+          aria-labelledby={kind ? undefined : labelId}
+        >
+          {children}
+        </div>
+      </FieldContext.Provider>
     </div>
   );
 }
@@ -147,8 +215,11 @@ export function TextInput({
   className,
   ...props
 }: React.InputHTMLAttributes<HTMLInputElement>) {
+  const field = useFieldLabel();
   return (
     <input
+      id={field?.controlId}
+      aria-labelledby={field && !props["aria-label"] ? field.labelId : undefined}
       className={cn(
         "h-8 w-full rounded-lg bg-glass/[0.04] px-2.5 text-[12px] text-ink outline-none ring-1 ring-inset ring-line transition-colors placeholder:text-dim",
         "focus:bg-glass/[0.06] focus-visible:ring-2 focus-visible:ring-accent",
@@ -158,6 +229,7 @@ export function TextInput({
     />
   );
 }
+TextInput.fieldControl = "native" satisfies FieldControlKind;
 
 export function Select({
   value,
@@ -169,13 +241,17 @@ export function Select({
   value: string;
   onChange: (value: string) => void;
   options: ReadonlyArray<{ value: string; label: string }>;
+  /** Accessible name outside a Field; inside one, the Field's visible label names the select. */
   ariaLabel: string;
   className?: string;
 }) {
+  const field = useFieldLabel();
   return (
     <div className={cn("relative", className)}>
       <select
-        aria-label={ariaLabel}
+        id={field?.controlId}
+        aria-label={field ? undefined : ariaLabel}
+        aria-labelledby={field?.labelId}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         className="h-8 w-full appearance-none rounded-lg bg-glass/[0.04] pl-2.5 pr-7 text-[12px] text-ink outline-none ring-1 ring-inset ring-line transition-colors hover:bg-glass/[0.06] focus-visible:ring-2 focus-visible:ring-accent"
@@ -196,3 +272,4 @@ export function Select({
     </div>
   );
 }
+Select.fieldControl = "native" satisfies FieldControlKind;

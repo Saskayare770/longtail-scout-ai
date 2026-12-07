@@ -170,12 +170,13 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
 
             <div>
               <div className="flex items-baseline justify-between">
-                <span className="text-[11px] font-medium text-ink">Max token age</span>
+                {/* metrics.ageDays is the main pool's age, not the token's. */}
+                <span className="text-[11px] font-medium text-ink">Max pool age</span>
                 <span className="num font-mono text-[10.5px] text-accent">{filters.maxAgeDays}d</span>
               </div>
               <div className="mt-1.5">
                 <RangeInput
-                  ariaLabel="Maximum token age in days"
+                  ariaLabel="Maximum pool age in days"
                   min={30}
                   max={1_500}
                   step={30}
@@ -185,7 +186,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                 />
               </div>
               <p className="num mt-1 text-[9.5px] text-dim">
-                age known for {formatInt(coverage.ageKnown)} of {pluralTokens(tokens.length)}
+                pool age known for {formatInt(coverage.ageKnown)} of {pluralTokens(tokens.length)}
               </p>
             </div>
 
@@ -274,7 +275,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                 checked={filters.requireVerified}
                 onChange={(value) => updateSection("scanner", { requireVerified: value })}
                 label="Require verified data"
-                description={`Hide tokens whose liquidity, age or holder count is missing. Off: they stay listed and are counted as unverified. ${
+                description={`Hide tokens whose liquidity, pool age or holder count is missing. Off: they stay listed and are counted as unverified. ${
                   coverage.unverifiable === 0
                     ? "With the current filters this removes no tokens."
                     : filters.requireVerified
@@ -309,7 +310,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                 {unverifiedCount > 0 ? (
                   <span
                     className="text-[11px] text-amber"
-                    title="Missing liquidity, age or holder data, so these were not checked against those thresholds"
+                    title="Missing liquidity, pool age or holder data, so these were not checked against those thresholds"
                   >
                     · {unverifiedCount} unverified
                   </span>
@@ -332,7 +333,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
             {results.length === 0 ? (
               <div className="flex flex-col items-center gap-2 py-16 text-center">
                 <p className="text-[12.5px] text-muted">No tokens pass this filter set.</p>
-                <p className="text-[10.5px] text-dim">Lower the score floor or raise max age.</p>
+                <p className="text-[10.5px] text-dim">Lower the score floor or raise max pool age.</p>
                 <Button size="sm" variant="secondary" onClick={reset}>
                   Reset to defaults
                 </Button>
@@ -391,7 +392,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                           <span className="num block font-mono text-[10.5px] text-muted">
                             {orDash(token.metrics.ageDays, formatAge)}
                           </span>
-                          <span className="block text-[9.5px] text-dim">age</span>
+                          <span className="block text-[9.5px] text-dim">pool age</span>
                         </span>
                         <span className="ml-auto flex shrink-0 items-center gap-1.5">
                           <ScorePill score={token.score.total} grade={token.score.grade} />

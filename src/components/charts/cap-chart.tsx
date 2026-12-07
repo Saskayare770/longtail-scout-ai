@@ -4,7 +4,8 @@ import { useChartAnimation } from "@/components/charts/use-chart-animation";
 
 import { useMemo } from "react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { formatCompact, formatShortDate } from "@/lib/format";
+import { describeSeries, hourlyAxisLabels, isoDayLabel, type TimeAxisLabels } from "@/components/charts/price-chart";
+import { formatCompact } from "@/lib/format";
 import type { MarketPoint } from "@/lib/types";
 
 interface CapChartProps {
@@ -19,40 +20,60 @@ interface CapChartProps {
   metric?: "cap" | "volume";
 }
 
+/** "$72.71", "$412.8B" — the figure shown in the tooltip and the text alternative. */
+const formatValue = (value: number) => `$${formatCompact(value)}`;
+
 function ChartTooltip({
   active,
   payload,
   label,
   seriesLabel,
+  tooltips,
 }: {
   active?: boolean;
   payload?: ReadonlyArray<{ value?: number | string }>;
   label?: string | number;
   seriesLabel: string;
+  /** Tooltip heading per point; `label` is the point index. */
+  tooltips: readonly string[];
 }) {
   if (!active || !payload?.length) return null;
   const value = Number(payload[0]?.value ?? 0);
   return (
     <div className="rounded-lg border border-line-strong bg-panel/95 px-2.5 py-2 shadow-2xl backdrop-blur">
-      <p className="text-[9.5px] uppercase tracking-[0.12em] text-dim">{String(label)}</p>
-      <p className="num mt-0.5 font-mono text-[12.5px] font-medium text-ink">
-        ${formatCompact(value)}
-      </p>
+      <p className="text-[9.5px] uppercase tracking-[0.12em] text-dim">{tooltips[Number(label)] ?? ""}</p>
+      <p className="num mt-0.5 font-mono text-[12.5px] font-medium text-ink">{formatValue(value)}</p>
       <p className="text-[9.5px] text-dim">{seriesLabel}</p>
     </div>
   );
 }
 
+/** Hourly points: UTC time or day ticks (see hourlyAxisLabels); daily points: "Dec 4". */
+function capAxisLabels(data: MarketPoint[]): TimeAxisLabels {
+  const dates = data.map((point) => point.date);
+  const hourly = hourlyAxisLabels(dates);
+  if (hourly) return hourly;
+  const labels = dates.map(isoDayLabel);
+  return { ticks: labels, tooltips: labels };
+}
+
+
 export function CapChart({ data, color = "var(--color-brand)", colorTo, seriesLabel, height = 210, metric = "cap" }: CapChartProps) {
+  const axis = useMemo(() => capAxisLabels(data), [data]);
+  // The x value is the point index; tick and tooltip text come from `axis`.
   const series = useMemo(
     () =>
-      data.map((point) => ({
-        label: point.date.includes("T") ? point.date.slice(11, 16) : formatShortDate(point.date),
-        fullLabel: point.date,
+      data.map((point, index) => ({
+        index,
         value: metric === "cap" ? point.marketCap : point.volume,
       })),
     [data, metric],
   );
+  const name = seriesLabel ?? (metric === "cap" ? "Market cap" : "24h volume");
+  const summary = useMemo(() => {
+    const range = axis.tooltips.length > 1 ? `, ${axis.tooltips[0]} to ${axis.tooltips[axis.tooltips.length - 1]}` : "";
+    return describeSeries(`${name}${range}`, series.map((point) => point.value), formatValue);
+  }, [axis, series, name]);
 
   const animate = useChartAnimation();
   const min = Math.min(...series.map((item) => item.value));
@@ -63,9 +84,11 @@ export function CapChart({ data, color = "var(--color-brand)", colorTo, seriesLa
   const stroke = colorTo && max > min ? `url(#${strokeId})` : color;
 
   return (
-    <div style={{ height }} className="-ml-2 w-[calc(100%+0.5rem)]">
+    // role="img" + summary is the text alternative; the SVG inside is presentational,
+    // so Recharts' focusable keyboard layer is turned off.
+    <div role="img" aria-label={summary} style={{ height }} className="-ml-2 w-[calc(100%+0.5rem)]">
       <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={series} margin={{ top: 6, right: 8, bottom: 0, left: 0 }}>
+        <AreaChart data={series} margin={{ top: 6, right: 8, bottom: 0, left: 0 }} accessibilityLayer={false}>
           <defs>
             <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor={color} stopOpacity={0.38} />
@@ -79,7 +102,9 @@ export function CapChart({ data, color = "var(--color-brand)", colorTo, seriesLa
           </defs>
           <CartesianGrid stroke="color-mix(in srgb, var(--color-glass) 5%, transparent)" vertical={false} strokeDasharray="2 4" />
           <XAxis
-            dataKey="label"
+            dataKey="index"
+            ticks={axis.tickIndexes}
+            tickFormatter={(index: number) => axis.ticks[index] ?? ""}
             tick={{ fill: "var(--color-dim)", fontSize: 9.5, fontFamily: "var(--font-jetbrains)" }}
             tickLine={false}
             axisLine={false}
@@ -95,7 +120,7 @@ export function CapChart({ data, color = "var(--color-brand)", colorTo, seriesLa
             tickFormatter={(value: number) => `$${formatCompact(value, 1)}`}
           />
           <Tooltip
-            content={<ChartTooltip seriesLabel={seriesLabel ?? (metric === "cap" ? "Market cap" : "24h volume")} />}
+            content={<ChartTooltip seriesLabel={name} tooltips={axis.tooltips} />}
             cursor={{ stroke: "color-mix(in srgb, var(--color-glass) 18%, transparent)", strokeDasharray: "3 3" }}
           />
           <Area

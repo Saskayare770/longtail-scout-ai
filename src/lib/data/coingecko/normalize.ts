@@ -191,7 +191,8 @@ export function normalizePoolList(body: unknown, asOf: string): LiveTokenSnapsho
         volume24h: nonNegative(volume?.h24),
         liquidity: nonNegative(attributes.reserve_in_usd),
         holders: null,
-        ageDays: ageDaysBetween(createdAt, asOf),
+        // A pool's age is the token's age only for tokens new enough not to be on CoinGecko's coin index.
+        ageDays: asString(token?.coingecko_coin_id) ? null : ageDaysBetween(createdAt, asOf),
       },
       risk: emptyRisk(),
       source: "coingecko",
@@ -269,14 +270,17 @@ export function applyTokenData(snapshot: LiveTokenSnapshot, resource: unknown): 
   const volume = asRecord(attributes.volume_usd);
   // Token-level figures cover every pool; fall back to the pool's value only
   // when the token endpoint did not report one.
+  const coingeckoId = asString(attributes.coingecko_coin_id) ?? snapshot.profile.coingeckoId;
   return {
     ...snapshot,
     symbol: asString(attributes.symbol) ?? snapshot.symbol,
     name: asString(attributes.name) ?? snapshot.name,
     imageUrl: asString(attributes.image_url) ?? snapshot.imageUrl,
-    profile: { ...snapshot.profile, coingeckoId: asString(attributes.coingecko_coin_id) ?? snapshot.profile.coingeckoId },
+    profile: { ...snapshot.profile, coingeckoId },
     metrics: {
       ...snapshot.metrics,
+      // Coins already on CoinGecko's index are older than their main pool: pool age is not token age.
+      ageDays: coingeckoId ? null : snapshot.metrics.ageDays,
       price: positive(attributes.price_usd) ?? snapshot.metrics.price,
       marketCap: positive(attributes.market_cap_usd) ?? snapshot.metrics.marketCap,
       fdv: positive(attributes.fdv_usd) ?? snapshot.metrics.fdv,

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { unstable_cache } from "next/cache";
+import { after } from "next/server";
 import { cache } from "react";
 import { CoinGeckoError, type CoinGeckoClient, type CoinGeckoErrorKind } from "@/lib/data/coingecko/client";
 import {
@@ -122,16 +123,30 @@ async function optional<T>(request: Promise<T>): Promise<T | null> {
   }
 }
 
+/** Keeps background work alive after the response (hosts like Vercel may otherwise suspend it). */
+function keepAlive(work: Promise<unknown>): void {
+  try {
+    after(work.then(() => undefined, () => undefined));
+  } catch {
+    // Outside a request (tests, scripts): the process stays up, nothing to extend.
+  }
+}
+
 /**
  * Waits at most `ms` for slow, cached work. If it is not ready, the page
- * renders without it (data stays missing) while the work continues and fills
- * the cache for the next request.
+ * renders without it (data stays missing) while the work continues — kept
+ * alive with after() — and fills the cache for the next request.
  */
 function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
-  return Promise.race([
-    promise.catch(() => null),
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), Math.max(0, ms))),
-  ]);
+  const settled = promise.catch(() => null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      keepAlive(settled);
+      resolve(null);
+    }, Math.max(0, ms));
+  });
+  return Promise.race([settled.finally(() => clearTimeout(timer)), deadline]);
 }
 
 /**
@@ -409,6 +424,8 @@ interface UniverseBuild {
   tokens: Token[];
   /** False when a market page or a daily map was missing: sectors/liquidity may be incomplete. */
   complete: boolean;
+  /** True when all market pages arrived, i.e. the coin list itself is whole (sectors may still be missing). */
+  listComplete: boolean;
 }
 
 async function buildUniverse(client: CoinGeckoClient): Promise<UniverseBuild> {
@@ -498,6 +515,7 @@ async function buildUniverse(client: CoinGeckoClient): Promise<UniverseBuild> {
   return {
     tokens: tokens.sort((a, b) => (b.metrics.volume24h ?? -1) - (a.metrics.volume24h ?? -1)),
     complete: pages.every((page) => page !== null) && mintMap !== null && sectorMap !== null,
+    listComplete: pages.every((page) => page !== null),
   };
 }
 
@@ -507,7 +525,7 @@ async function buildUniverse(client: CoinGeckoClient): Promise<UniverseBuild> {
  * for at most 15 minutes, with a 30s pause between rebuild attempts, and the
  * shell shows the data as delayed (see getStatus).
  */
-let universeMemo: { value: Token[]; at: number; complete: boolean } | null = null;
+let universeMemo: { value: Token[]; at: number; complete: boolean; listComplete: boolean } | null = null;
 let universeFailing = false;
 let universeRetryAt = 0;
 const UNIVERSE_FRESH_MS = 60_000;
@@ -524,7 +542,7 @@ const loadUniverse = cache(async (client: CoinGeckoClient): Promise<Token[]> => 
   }
   try {
     const built = await once("universe", () => buildUniverse(client));
-    universeMemo = { value: built.tokens, at: Date.now(), complete: built.complete };
+    universeMemo = { value: built.tokens, at: Date.now(), complete: built.complete, listComplete: built.listComplete };
     universeFailing = false;
     return built.tokens;
   } catch (error) {
@@ -634,11 +652,14 @@ const loadTokenDetail = cache(async (client: CoinGeckoClient, dex: DexScreenerCl
   if (isCoinId(slug)) {
     // Only coins the app tracks (or Solana coins in the daily mint map) reach CoinGecko.
     const [universe, mintMap] = await Promise.all([optional(loadUniverse(client)), dailyMintMap(client, DEADLINE.dailyMaps)]);
-    const known = Boolean(universe?.some((token) => token.slug === slug)) || Boolean(mintMap?.[slug]);
+    const inList = Boolean(universe?.some((token) => token.slug === slug));
+    // On a cold start the mint map may need longer than the page's usual 3s; wait for it before deciding.
+    const map = inList || mintMap ? mintMap : await dailyMintMap(client, 10_000);
+    const known = inList || Boolean(map?.[slug]);
     if (!known) {
       // Only a complete answer from both lookups proves the slug is not a tracked coin. While either is
       // missing (outage, cold start), show the error page instead of caching a false "not found".
-      if (universe !== null && universeMemo?.complete === true && mintMap !== null) {
+      if (universe !== null && universeMemo?.listComplete === true && map !== null) {
         rememberMissing(slug);
         return null;
       }
@@ -874,7 +895,7 @@ const loadNewListings = cache(async (client: CoinGeckoClient, dex: DexScreenerCl
   if (listingsMemo && age < LISTINGS_FRESH_MS) return listingsMemo.value;
   if (listingsMemo && age < LISTINGS_MAX_STALE_MS) {
     // Stale-while-revalidate: only a cold start (or a long outage) makes a visitor wait.
-    void refreshListings(client, dex).catch(() => undefined);
+    keepAlive(refreshListings(client, dex));
     return listingsMemo.value;
   }
   return refreshListings(client, dex);

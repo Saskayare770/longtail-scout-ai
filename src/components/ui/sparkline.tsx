@@ -9,6 +9,23 @@ interface SparklineProps {
   fill?: boolean;
   className?: string;
   showDot?: boolean;
+  /**
+   * Text alternative. Pass it when the sparkline is the only place the trend is
+   * shown (e.g. the "7d trend" table column); without it the sparkline is
+   * decorative and hidden from assistive tech, for rows that already state the
+   * figures in text.
+   */
+  label?: string;
+}
+
+/** "up 4.2%" / "down 1.3%" / "flat" from the first to the last point. */
+export function describeTrend(data: readonly number[]): string {
+  const first = data[0];
+  const last = data[data.length - 1];
+  if (data.length < 2 || first === undefined || last === undefined || first === last) return "flat";
+  const direction = last > first ? "up" : "down";
+  if (first <= 0) return direction;
+  return `${direction} ${(Math.abs(last / first - 1) * 100).toFixed(1)}%`;
 }
 
 /** Lightweight SVG sparkline — no chart library overhead in dense tables. */
@@ -21,6 +38,7 @@ export function Sparkline({
   fill = true,
   className,
   showDot,
+  label,
 }: SparklineProps) {
   if (!data || data.length < 2) return null;
   const min = Math.min(...data);
@@ -44,7 +62,9 @@ export function Sparkline({
       height={height}
       viewBox={`0 0 ${width} ${height}`}
       className={cn("overflow-visible", className)}
-      aria-hidden
+      role={label ? "img" : undefined}
+      aria-label={label || undefined}
+      aria-hidden={label ? undefined : true}
       preserveAspectRatio="none"
     >
       <defs>

@@ -1,5 +1,8 @@
-/** CoinGecko and DexScreener image hosts. Logos from anywhere else are dropped. */
-const IMAGE_HOSTS = new Set([
+/**
+ * CoinGecko and DexScreener image hosts. Logos from anywhere else are dropped.
+ * Also the CSP img-src list in src/proxy.ts.
+ */
+export const IMAGE_HOSTS: ReadonlySet<string> = new Set([
   "coin-images.coingecko.com",
   "assets.coingecko.com",
   "assets.geckoterminal.com",

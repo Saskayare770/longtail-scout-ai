@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { Sparkline } from "@/components/ui/sparkline";
+import { Sparkline, describeTrend } from "@/components/ui/sparkline";
 import { ScorePill } from "@/components/market/token-mark";
 import { TokenMark } from "@/components/market/token-mark";
 import { WatchStar } from "@/components/market/watch-star";
@@ -23,7 +23,8 @@ const COLUMNS: Array<{ key: SortKey | "token" | "spark" | "watch"; label: string
   { key: "volume24h", label: "Volume", align: "right", hide: "md" },
   { key: "liquidity", label: "Liquidity", align: "right", hide: "lg" },
   { key: "holders", label: "Holders", align: "right", hide: "lg" },
-  { key: "ageDays", label: "Age", align: "right", hide: "md" },
+  // metrics.ageDays is the main pool's age, not the token's.
+  { key: "ageDays", label: "Pool age", align: "right", hide: "md" },
   { key: "score", label: "Score", align: "right" },
   { key: "watch", label: "" },
 ];
@@ -201,12 +202,14 @@ export function TokenTable({
                 </td>
                 <td className={cn("px-2.5 py-2", HIDE_CLASS.sm)}>
                   {preferences.showSparklines && token.sparkline ? (
+                    // The table has no 7d figure in text, so this sparkline carries a label.
                     <Sparkline
                       data={token.sparkline}
                       width={72}
                       height={22}
                       color={(token.metrics.change7d ?? token.metrics.change24h ?? 0) >= 0 ? "var(--color-mint)" : "var(--color-rose)"}
                       strokeWidth={1.2}
+                      label={`7-day trend ${describeTrend(token.sparkline)}`}
                     />
                   ) : preferences.showSparklines ? (
                     <span className="text-[10px] text-dim">—</span>
@@ -246,7 +249,7 @@ export function TokenTable({
           <span className="num">
             page {currentPage + 1}/{pageCount}
           </span>
-          {dense ? <span>· sorted by {sortKey === "ageDays" ? "age" : sortKey}</span> : null}
+          {dense ? <span>· sorted by {sortKey === "ageDays" ? "pool age" : sortKey}</span> : null}
         </div>
         <div className="flex items-center gap-1">
           <button

@@ -22,3 +22,16 @@ describe("token page rate limit", () => {
     expect(proxy(request("192.0.2.9")).status).toBe(200);
   });
 });
+
+describe("content security policy", () => {
+  it("allows scripts only from this site with the per-request nonce, and logos only from allow-listed hosts", async () => {
+    const { contentSecurityPolicy } = await import("@/proxy");
+    const policy = contentSecurityPolicy("abc123");
+    expect(policy).toContain("script-src 'self' 'nonce-abc123' 'strict-dynamic'");
+    expect(policy).toContain("object-src 'none'");
+    expect(policy).toContain("frame-ancestors 'none'");
+    expect(policy).toContain("https://coin-images.coingecko.com");
+    expect(policy).toContain("https://cdn.dexscreener.com");
+    expect(policy).not.toContain("unsafe-eval");
+  });
+});

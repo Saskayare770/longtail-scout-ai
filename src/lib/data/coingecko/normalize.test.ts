@@ -150,6 +150,13 @@ describe("enrichment", () => {
     expect(applyTokenData(alpha, null)).toBe(alpha);
   });
 
+  it("drops pool age once the token turns out to be on CoinGecko's coin index (pool age is not token age)", () => {
+    expect(alpha.metrics.ageDays).toBe(10);
+    const listed = applyTokenData(alpha, { attributes: { coingecko_coin_id: "alpha-coin" } });
+    expect(listed.profile.coingeckoId).toBe("alpha-coin");
+    expect(listed.metrics.ageDays).toBeNull();
+  });
+
   it("applyTokenInfo reads holders and security facts", () => {
     const enriched = applyTokenInfo(alpha, {
       attributes: {

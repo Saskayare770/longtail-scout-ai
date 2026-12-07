@@ -1,4 +1,5 @@
 import "server-only";
+import { observedAt } from "@/lib/data/observed-at";
 
 /**
  * Server-only DexScreener API client (free, no key).
@@ -95,7 +96,7 @@ export function createDexScreenerClient(options: DexScreenerClientOptions = {}):
     if (body === null || typeof body !== "object") {
       throw new DexScreenerError("invalid_response", `DexScreener returned an unexpected body (${path})`, response.status);
     }
-    return { data: body as T, fetchedAt: new Date(now()).toISOString() };
+    return { data: body as T, fetchedAt: observedAt(response.headers, now()) };
   }
 
   return {

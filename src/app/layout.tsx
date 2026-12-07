@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { AppShell, type ShellTicker } from "@/components/layout/app-shell";
@@ -7,6 +8,7 @@ import { ToastProvider } from "@/components/providers/toast-provider";
 import { WatchlistProvider } from "@/components/providers/watchlist-provider";
 import { CoinGeckoError } from "@/lib/data/coingecko/client";
 import { getDataSource } from "@/lib/data/resolve";
+import { siteUrl } from "@/lib/site";
 import type { SourceInfo } from "@/lib/data/source";
 import type { PaletteToken } from "@/lib/types";
 
@@ -31,12 +33,14 @@ const jetbrains = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
+  // Absolute URLs for link previews once the site is hosted (SITE_URL); omitted until then.
+  metadataBase: siteUrl() ?? undefined,
   title: {
     default: "Longtail Scout AI — Solana long-tail intelligence",
     template: "%s · Longtail Scout AI",
   },
   description:
-    "AI-powered Solana token discovery and market intelligence. Scan the long tail, score every setup, and research with grounded theses.",
+    "Solana token discovery and market intelligence: 1,500+ coins and fresh launches from CoinGecko and DexScreener, a transparent Longtail Score and honest risk flags.",
   applicationName: "Longtail Scout AI",
   keywords: ["Solana", "crypto", "token scanner", "market intelligence", "AI research"],
   icons: {
@@ -59,6 +63,8 @@ export const viewport: Viewport = {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const { provider, info } = await getDataSource();
+  // Set by src/proxy.ts in production (CSP); undefined in development.
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   // The shell (top bar, command palette) must render even if the live source is down;
   // the page itself then shows the error. Nothing is substituted with simulated data.
   let tokens: PaletteToken[] = [];
@@ -87,7 +93,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en" data-theme="dark" className={`${inter.variable} ${jetbrains.variable}`} suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body className="min-h-screen antialiased">
         <PreferencesProvider>

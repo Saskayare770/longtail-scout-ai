@@ -1,4 +1,5 @@
 import "server-only";
+import { observedAt } from "@/lib/data/observed-at";
 
 /**
  * Server-only CoinGecko Pro API client.
@@ -72,7 +73,7 @@ export interface CoinGeckoClientOptions {
 
 export interface CoinGeckoResult<T> {
   data: T;
-  /** When this client received the response (ISO). */
+  /** When CoinGecko produced the response (ISO), from its Date/Age headers; see observedAt. */
   fetchedAt: string;
 }
 
@@ -190,7 +191,7 @@ export function createCoinGeckoClient(options: CoinGeckoClientOptions): CoinGeck
     if (body === null || typeof body !== "object") {
       throw new CoinGeckoError("invalid_response", `CoinGecko returned a non-JSON body (${path})`, { status: response.status });
     }
-    return { data: body as T, fetchedAt: new Date(now()).toISOString() };
+    return { data: body as T, fetchedAt: observedAt(response.headers, now()) };
   }
 
   return {
