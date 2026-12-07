@@ -7,9 +7,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, RangeInput, Select, Switch, TextInput } from "@/components/ui/controls";
 import { SegmentedControl } from "@/components/ui/segmented";
+import { ScoreWeightsEditor } from "@/app/settings/score-weights-editor";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
-import { SECTORS } from "@/lib/mock/tokens";
 import { cn } from "@/lib/utils";
 import type { Currency, Density, Sector } from "@/lib/types";
 
@@ -18,11 +18,12 @@ const SECTIONS = [
   { id: "currency", label: "Currency" },
   { id: "display", label: "Display" },
   { id: "scanner", label: "Scanner defaults" },
+  { id: "score", label: "Score model" },
   { id: "alerts", label: "Alerts" },
   { id: "ai", label: "AI research" },
 ] as const;
 
-export function SettingsClient() {
+export function SettingsClient({ sectors }: { sectors: Sector[] }) {
   const { preferences, update, updateSection, reset } = usePreferences();
   const { push } = useToast();
   const [active, setActive] = useState<(typeof SECTIONS)[number]["id"]>("data");
@@ -202,7 +203,7 @@ export function SettingsClient() {
                 </Field>
                 <Field label="Sector allow-list" hint="empty = all">
                   <div className="flex flex-wrap gap-1">
-                    {SECTORS.map((sector) => {
+                    {sectors.map((sector) => {
                       const on = preferences.scanner.sectors.includes(sector);
                       return (
                         <button
@@ -229,6 +230,21 @@ export function SettingsClient() {
                   description="Applies anywhere scanner defaults are used, including Overview highlights."
                 />
               </div>
+            ) : null}
+
+            {active === "score" ? (
+              <ScoreWeightsEditor
+                key={JSON.stringify(preferences.scoreWeights)}
+                saved={preferences.scoreWeights}
+                onApply={(weights) => {
+                  update({ scoreWeights: weights });
+                  push({
+                    title: "Score weights applied",
+                    description: "Every screen now ranks tokens with the new weights.",
+                    tone: "success",
+                  });
+                }}
+              />
             ) : null}
 
             {active === "alerts" ? (

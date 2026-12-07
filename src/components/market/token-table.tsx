@@ -9,6 +9,7 @@ import { WatchStar } from "@/components/market/watch-star";
 import { Badge } from "@/components/ui/badge";
 import { formatAge, formatCompactInt, formatPct, formatPrice } from "@/lib/format";
 import { usePreferences } from "@/components/providers/preferences-provider";
+import { scoreSortValue } from "@/lib/score";
 import { cn } from "@/lib/utils";
 import type { Token } from "@/lib/types";
 
@@ -31,7 +32,7 @@ const COLUMNS: Array<{ key: SortKey | "token" | "spark" | "watch"; label: string
 function sortValue(token: Token, key: SortKey): number {
   switch (key) {
     case "score":
-      return token.score.total;
+      return scoreSortValue(token.score);
     case "price":
       return token.metrics.price;
     case "change24h":

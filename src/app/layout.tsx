@@ -5,7 +5,7 @@ import { AppShell } from "@/components/layout/app-shell";
 import { PreferencesProvider } from "@/components/providers/preferences-provider";
 import { ToastProvider } from "@/components/providers/toast-provider";
 import { WatchlistProvider } from "@/components/providers/watchlist-provider";
-import { TOKENS } from "@/lib/mock/tokens";
+import { resolveProvider } from "@/lib/data/mock-provider";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -46,14 +46,19 @@ export const viewport: Viewport = {
   colorScheme: "dark",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const provider = resolveProvider();
+  const [tokens, market] = await Promise.all([provider.getTokens(), provider.getMarket()]);
+  const ticker = { solPrice: market.solPrice, solChange24h: market.solChange24h };
   return (
     <html lang="en" className={`${inter.variable} ${jetbrains.variable}`} suppressHydrationWarning>
       <body className="min-h-screen antialiased">
         <PreferencesProvider>
           <WatchlistProvider>
             <ToastProvider>
-              <AppShell tokens={TOKENS}>{children}</AppShell>
+              <AppShell tokens={tokens} ticker={ticker}>
+                {children}
+              </AppShell>
             </ToastProvider>
           </WatchlistProvider>
         </PreferencesProvider>

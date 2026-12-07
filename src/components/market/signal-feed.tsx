@@ -60,7 +60,7 @@ export function SignalFeed({
                   <span className="num font-mono text-[9.5px] text-dim">strength {signal.strength}</span>
                   {token ? (
                     <span className="ml-auto text-[9.5px] text-dim">
-                      {token.sector} · {token.score.grade}
+                      {token.sector} · {token.score.grade ?? "n/a"}
                     </span>
                   ) : null}
                 </div>

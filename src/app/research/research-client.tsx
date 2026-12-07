@@ -9,8 +9,10 @@ import { Select, Switch } from "@/components/ui/controls";
 import { Meter } from "@/components/ui/meter";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
+import { useScoredTokens } from "@/components/providers/use-scored-tokens";
 import { formatAgo } from "@/lib/format";
 import { RESEARCH_PROMPT_SUGGESTIONS } from "@/lib/mock/research";
+import { averageScore, scoreSortValue } from "@/lib/score";
 import type { ResearchRun, Token } from "@/lib/types";
 
 /** Builds a plausible structured thesis from the user's prompt + dataset. */
@@ -23,11 +25,16 @@ function synthesizeRun(query: string, tokens: Token[], runId: string, agoMinutes
       (token.tags.some((tag) => term.includes(tag.toLowerCase())) && term.split(" ").length > 1),
   );
   const pool = (matched.length > 0 ? matched : tokens.filter((token) => token.tier === "longtail")).slice(0, 5);
-  const top = [...pool].sort((a, b) => b.score.total - a.score.total)[0] ?? tokens[0];
-  const avgScore = pool.reduce((acc, token) => acc + token.score.total, 0) / Math.max(pool.length, 1);
+  const top = [...pool].sort((a, b) => scoreSortValue(b.score) - scoreSortValue(a.score))[0] ?? tokens[0];
+  const avgScore = averageScore(pool);
   const deepest = [...pool].sort((a, b) => b.metrics.liquidity - a.metrics.liquidity)[0] ?? top;
   const hottest = [...pool].sort((a, b) => b.metrics.change24h - a.metrics.change24h)[0] ?? top;
-  const riskiest = [...pool].sort((a, b) => a.score.total - b.score.total)[0] ?? top;
+  // Risk comes from open flags, not from the score.
+  const riskiest =
+    [...pool].sort(
+      (a, b) => b.metrics.safetyFlags - a.metrics.safetyFlags || scoreSortValue(a.score) - scoreSortValue(b.score),
+    )[0] ?? top;
+  const weights = top.score.weights;
 
   return {
     id: runId,
@@ -36,24 +43,29 @@ function synthesizeRun(query: string, tokens: Token[], runId: string, agoMinutes
     createdAt: new Date().toISOString(),
     agoMinutes,
     runtimeSeconds: 38 + Math.round(Math.random() * 40),
-    confidence: Math.min(0.95, 0.52 + avgScore / 260),
+    // No scored tokens means no score support: stay at the base confidence.
+    confidence: Math.min(0.95, 0.52 + (avgScore ?? 0) / 260),
     model: "scout-deep",
-    summary: `${pool.length} candidates share this thesis. ${top.symbol} ranks highest on the composite (${top.score.total}) and ${deepest.symbol} holds the deepest pool at $${(deepest.metrics.liquidity / 1000).toFixed(0)}k, so it is the realistic entry. ${hottest.symbol} carries the momentum but the weakest exit depth relative to volume.`,
+    summary: `${pool.length} candidates share this thesis. ${top.symbol} ranks highest on the composite (${top.score.total ?? "not scored"}) and ${deepest.symbol} holds the deepest pool at $${(deepest.metrics.liquidity / 1000).toFixed(0)}k, so it is the realistic entry. ${hottest.symbol} carries the momentum but the weakest exit depth relative to volume.`,
     thesis: [
       `${deepest.symbol} has $${(deepest.metrics.liquidity / 1000).toFixed(0)}k of pool depth against ${(deepest.metrics.turnover * 100).toFixed(1)}% turnover — depth is not the constraint.`,
       `${hottest.symbol} is moving ${hottest.metrics.change24h.toFixed(1)}% over 24h with ${hottest.metrics.safetyFlags} contract flag(s); momentum is real but fragile.`,
       `Holder spread across the group ranges from ${Math.min(...pool.map((token) => token.metrics.holders)).toLocaleString()} to ${Math.max(...pool.map((token) => token.metrics.holders)).toLocaleString()}, so position sizing should differ by an order of magnitude.`,
-      `${pool.filter((token) => token.score.grade === "A" || token.score.grade === "B").length} of ${pool.length} clear a B grade or better on the fixed-weight model.`,
+      `${pool.filter((token) => token.score.grade === "A" || token.score.grade === "B").length} of ${pool.length} clear a B grade or better on the current score model.`,
     ],
     risks: [
-      `${riskiest.symbol} scores ${riskiest.score.total} with ${riskiest.metrics.safetyFlags} open flag(s) — treat any spike there as distribution.`,
+      `${riskiest.symbol} carries ${riskiest.metrics.safetyFlags} open flag(s) (score ${riskiest.score.total ?? "n/a"}) — treat any spike there as distribution.`,
       "Long-tail depth is snapshot-based; market makers can pull quotes inside a single block.",
       "This run used simulated on-chain inputs, so treat outputs as a UI demonstration rather than advice.",
     ],
     tags: Array.from(new Set(pool.flatMap((token) => [token.sector.toLowerCase(), token.tier]))).slice(0, 4),
     sources: [
       { label: "Pool depth", kind: "on-chain", detail: `${pool.length} pools compared within the matched cohort` },
-      { label: "Score model", kind: "model", detail: "Fixed weights · liquidity 25, holders 20, momentum 20" },
+      {
+        label: "Score model",
+        kind: "model",
+        detail: `Weights · volume ${weights.volume}, momentum ${weights.momentum}, liquidity ${weights.liquidity}, data quality ${weights.dataQuality}, market cap ${weights.marketCap}`,
+      },
       { label: "Volume profile", kind: "market", detail: "24h turnover vs tracked median" },
       { label: "Social velocity", kind: "social", detail: "Simulated mention growth index" },
     ],
@@ -215,7 +227,8 @@ function RunCard({
   );
 }
 
-export function ResearchClient({ runs, tokens }: { runs: ResearchRun[]; tokens: Token[] }) {
+export function ResearchClient({ runs, tokens: baseTokens }: { runs: ResearchRun[]; tokens: Token[] }) {
+  const tokens = useScoredTokens(baseTokens);
   const { preferences, updateSection } = usePreferences();
   const { push } = useToast();
   const [history, setHistory] = useState<ResearchRun[]>(runs);

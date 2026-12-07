@@ -48,32 +48,50 @@ export interface TokenMetrics {
   turnover: number;
 }
 
-export type ScoreFactorKey =
-  | "liquidity"
-  | "holders"
-  | "momentum"
-  | "maturity"
-  | "social"
-  | "safety";
+export type ScoreFactorKey = "volume" | "momentum" | "liquidity" | "dataQuality" | "marketCap";
+
+/** Percent weight per factor. A valid set is non-negative and sums to 100. */
+export type ScoreWeights = Record<ScoreFactorKey, number>;
+
+/**
+ * complete     — every weighted factor had data.
+ * partial      — some factors had no data; the total is rescaled over the rest.
+ * insufficient — too little data to score honestly; total and grade are null.
+ */
+export type ScoreStatus = "complete" | "partial" | "insufficient";
 
 export interface ScoreFactor {
   key: ScoreFactorKey;
   label: string;
-  /** Percentage of the composite score. */
+  /** Configured percentage of the model. */
   weight: number;
-  /** Normalised factor value, 0–100. */
-  value: number;
-  /** Points contributed to the composite. */
+  /** Normalised factor value 0–100, or null when its input data is missing. */
+  value: number | null;
+  /** Points contributed to the total (0 when the factor has no data). */
   contribution: number;
+  /** What the factor measures. */
   hint: string;
+  /** Why this token got this value, quoting the inputs used. */
+  reason: string;
 }
 
 export interface ScoreBreakdown {
-  total: number;
-  grade: ScoreGrade;
+  /** 0–100, or null when status is "insufficient". */
+  total: number | null;
+  grade: ScoreGrade | null;
+  status: ScoreStatus;
+  /** Percent of model weight backed by available data. */
+  coverage: number;
+  /** True when the input data was older than the staleness limit at scan time. */
+  stale: boolean;
   factors: ScoreFactor[];
-  /** Human-readable one-liner describing the dominant driver. */
+  /** Plain-language explanation of the score. */
   headline: string;
+  weights: ScoreWeights;
+  /** ISO time the score was computed (the scan time). */
+  scoredAt: string;
+  /** ISO time the input data was observed, or null if unknown. */
+  dataAsOf: string | null;
 }
 
 export interface Token {
@@ -126,7 +144,8 @@ export interface MarketSnapshot {
   solDominance: number;
   longtailHeat: number;
   tokensTracked: number;
-  avgScore: number;
+  /** Mean Longtail Score of the scored tokens, or null if none could be scored. */
+  avgScore: number | null;
   newPools24h: number;
   /** 30 daily points, oldest → newest. */
   capSeries: MarketPoint[];
@@ -232,4 +251,6 @@ export interface Preferences {
   scanner: ScannerDefaults;
   alerts: AlertPreferences;
   ai: AiPreferences;
+  /** Longtail Score weights. Always a valid set (sums to 100). */
+  scoreWeights: ScoreWeights;
 }

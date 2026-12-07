@@ -1,4 +1,9 @@
-import type { MarketPoint, Token } from "@/lib/types";
+import type { MarketPoint, Sector, Token } from "@/lib/types";
+
+/** Sectors present in a token list, sorted. Works for any provider's data. */
+export function sectorsIn(tokens: ReadonlyArray<Pick<Token, "sector">>): Sector[] {
+  return Array.from(new Set(tokens.map((token) => token.sector))).sort();
+}
 
 /** Returns tokens that pass the longtail scanner filters. */
 export function filterLongtail(
@@ -16,7 +21,8 @@ export function filterLongtail(
     if (token.metrics.liquidity < filters.minLiquidity) return false;
     if (token.metrics.ageDays > filters.maxAgeDays) return false;
     if (token.metrics.holders < filters.minHolders) return false;
-    if (token.score.total < filters.minScore) return false;
+    // An unscored token (not enough data) never passes a score floor above 0.
+    if (filters.minScore > 0 && (token.score.total === null || token.score.total < filters.minScore)) return false;
     if (filters.sectors.length > 0 && !filters.sectors.includes(token.sector)) return false;
     if (!filters.includeHighRisk && token.risk === "high") return false;
     return true;

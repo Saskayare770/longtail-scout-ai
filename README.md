@@ -11,11 +11,11 @@ An AI-powered Solana token discovery and market intelligence dashboard. Built fo
 - **Market Overview** — KPI tiles, 30-day market-cap chart, sector rotation heatmap, live-style signal feed and an AI market brief.
 - **Token Explorer** — search plus tier, sector and risk filters, a minimum-score floor and a sortable table with sparklines.
 - **Longtail Scanner** — persistent filters (liquidity, age, holders, score, sectors, high-risk toggle) with ranked candidates and a live score breakdown.
-- **Longtail Score** — a transparent, unit-tested composite score with fixed, published weights (see [Architecture](#architecture)).
+- **Longtail Score** — a transparent, unit-tested research score with published default weights you can change in Settings. Every factor explains itself, missing data is never counted as zero, and risk flags are shown separately (see [Architecture](#architecture)).
 - **AI Research** — structured research runs (summary, thesis, risks, sources, confidence) so the reasoning can be audited. Simulated locally in this phase.
 - **Token Details** — price chart, score radar, trade flow, risk profile and peer comparison for every token.
 - **Watchlist** — star tokens, set price thresholds and keep notes. Saved in your browser.
-- **Settings** — currency (USD, EUR, GBP, SOL), display density, sparklines, reduced motion, scanner defaults, alert thresholds and AI research options.
+- **Settings** — currency (USD, EUR, GBP, SOL), display density, sparklines, reduced motion, scanner defaults, score weights, alert thresholds and AI research options.
 - **Command palette** — `⌘K` / `Ctrl+K` to jump to any screen or token.
 - **Responsive** — desktop sidebar, mobile drawer, and larger touch targets on touch devices.
 - **Deterministic** — a fixed mock clock and seeded data mean server and client render identically, every time.
@@ -60,6 +60,7 @@ cp .env.example .env.local
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
+| `COINGECKO_API_KEY` | No | CoinGecko Pro API key for live data. Server-side only — never prefix with `NEXT_PUBLIC_`. Without it the app uses the simulated dataset. |
 | `FREECODE_PREVIEW_HOST` | No | Extra hostname allowed to load dev-server resources when `next dev` is reached through a preview proxy instead of `localhost`. Leave empty for normal local development. |
 
 `.env*` files are gitignored; only `.env.example` (placeholders, no real values) is tracked. Never commit secrets.
@@ -84,7 +85,7 @@ Unit tests use [Vitest](https://vitest.dev) and live next to the code they cover
 
 | Suite | Covers |
 | --- | --- |
-| `score.test.ts` | Longtail Score factors, weights, grades and risk levels |
+| `score.test.ts` | Longtail Score factors, weight validation, missing and stale data, coverage, grades and risk |
 | `format.test.ts` | Money, percent, compact numbers, currency and relative time |
 | `selectors.test.ts` | Scanner filters, series resampling, price-chart paths, mock market snapshot |
 
@@ -105,7 +106,7 @@ Every push and pull request to `main` runs typecheck, lint, tests and a producti
 | `/research` | AI Research — simulated research runs with thesis, risks and sources |
 | `/token/[slug]` | Token Details — price chart, score radar, trade flow, risk profile, peers |
 | `/watchlist` | Watchlist — saved tokens, price thresholds, notes |
-| `/settings` | Settings — data source, currency, display, scanner defaults, alerts, AI |
+| `/settings` | Settings — data source, currency, display, scanner defaults, score model, alerts, AI |
 
 Desktop and mobile captures of every screen live in [`artifacts/`](artifacts/).
 
@@ -116,7 +117,7 @@ Desktop and mobile captures of every screen live in [`artifacts/`](artifacts/).
 | Provider | Status | Notes |
 | --- | --- | --- |
 | Simulated dataset (`mock`) | Active | Deterministic demo data. Every figure is labelled "simulated" in the UI. |
-| CoinGecko | Not implemented | Planned for phase two. Will run server-side only, with the API key in a server environment variable — never in the browser bundle. |
+| CoinGecko (Pro API) | In progress | Stage 1 done: a server-only client (timeouts, retries with backoff, normalised errors, 5-minute cache) and a tested normaliser for Solana pools, token data, holders and security facts. Not yet connected to the screens. |
 
 The UI never mixes the two: the data-source badge in the top bar always shows which provider is serving the screen.
 
@@ -124,16 +125,23 @@ The UI never mixes the two: the data-source badge in the top bar always shows wh
 
 Screens never import mock data directly. They call `resolveProvider()` in `src/lib/data/mock-provider.ts`, which implements `DataProvider` from `src/lib/data/provider.ts`. Adding the CoinGecko provider in phase two means one new implementation — no component changes.
 
-The Longtail Score (`src/lib/score.ts`) is a pure, unit-tested function with fixed, surfaced weights:
+### Longtail Score
 
-| Factor | Weight |
-| --- | --- |
-| Liquidity depth & lock | 25% |
-| Holder distribution | 20% |
-| Volume momentum | 20% |
-| Token age & maturity | 15% |
-| Social velocity | 12% |
-| Contract & safety flags | 8% |
+The Longtail Score (`src/lib/score.ts`) is a pure, deterministic, unit-tested function. It is a **research indicator, not a probability of profit or an investment recommendation**.
+
+| Factor | Default weight | Measures |
+| --- | --- | --- |
+| Volume activity | 30% | 24h volume and turnover (volume ÷ market cap) |
+| Momentum | 20% | Price change over 1h, 24h and 7d |
+| Liquidity quality | 20% | Pool depth and liquidity ÷ market cap |
+| Data quality | 15% | Share of core inputs present, reduced as data ages |
+| Market-cap suitability | 15% | Full marks in the $5M–$150M long-tail band |
+
+- **Configurable weights.** Change them under Settings → Score model. A set is only accepted if every weight is 0–100 and they add up to exactly 100%.
+- **Missing data is never zero.** A factor without data is marked "n/a" and left out; the total is rescaled over the factors that have data, and the score shows its coverage. Below 60% coverage the token is not scored at all.
+- **Stale data is flagged.** Inputs older than 60 minutes at scan time lower the data-quality factor and mark the score as stale.
+- **Explained.** Each factor carries a one-line reason quoting the inputs it used, and every score records its scan time.
+- **Risk is separate.** Risk levels come only from open contract/distribution flags (0 = low, 1–2 = medium, 3+ = high) and never change the score.
 
 ```
 .

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { filterLongtail, priceSeries, resample } from "@/lib/selectors";
 import { MOCK_MARKET, marketWindow } from "@/lib/mock/market";
 import { TOKENS } from "@/lib/mock/tokens";
+import { computeScore } from "@/lib/score";
 import type { Token } from "@/lib/types";
 
 const permissive = {
@@ -32,7 +33,19 @@ describe("filterLongtail", () => {
 
   it("applies a score floor", () => {
     const result = filterLongtail(TOKENS, { ...permissive, minScore: 80 });
-    expect(result.every((token) => token.score.total >= 80)).toBe(true);
+    expect(result.every((token) => token.score.total !== null && token.score.total >= 80)).toBe(true);
+  });
+
+  it("keeps unscored tokens out of a score floor but in an open filter", () => {
+    const base = TOKENS[0];
+    const unscored: Token = {
+      ...base,
+      id: "unscored",
+      score: computeScore({ price: base.metrics.price }, { now: base.score.scoredAt, asOf: base.score.dataAsOf }),
+    };
+    expect(unscored.score.total).toBeNull();
+    expect(filterLongtail([unscored], { ...permissive, minScore: 10 })).toHaveLength(0);
+    expect(filterLongtail([unscored], { ...permissive, minScore: 0 })).toHaveLength(1);
   });
 
   it("applies an age ceiling", () => {

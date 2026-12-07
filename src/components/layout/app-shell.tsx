@@ -8,7 +8,6 @@ import { usePreferences } from "@/components/providers/preferences-provider";
 import { resolveProvider } from "@/lib/data/mock-provider";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { formatPct, formatPrice } from "@/lib/format";
-import { MOCK_MARKET } from "@/lib/mock/market";
 import type { Token } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useEffect, useState } from "react";
@@ -22,7 +21,21 @@ const TITLES: Record<string, { title: string; sub: string }> = {
   "/settings": { title: "Settings", sub: "Data source, display and scanner preferences" },
 };
 
-export function AppShell({ children, tokens }: { children: React.ReactNode; tokens: Token[] }) {
+/** SOL reference price for the top bar. Null fields render as a dash. */
+export interface ShellTicker {
+  solPrice: number | null;
+  solChange24h: number | null;
+}
+
+export function AppShell({
+  children,
+  tokens,
+  ticker,
+}: {
+  children: React.ReactNode;
+  tokens: Token[];
+  ticker: ShellTicker;
+}) {
   const pathname = usePathname();
   const { preferences } = usePreferences();
   // The badge reflects the provider actually serving data, not the chosen
@@ -48,8 +61,6 @@ export function AppShell({ children, tokens }: { children: React.ReactNode; toke
     title: isTokenDetail ? "Token Detail" : "Longtail Scout",
     sub: isTokenDetail ? "Full profile, score breakdown and AI thesis" : "Solana long-tail intelligence",
   };
-
-  const marketChange = MOCK_MARKET.change24h;
 
   return (
     <div className="app-bg flex min-h-screen">
@@ -91,11 +102,17 @@ export function AppShell({ children, tokens }: { children: React.ReactNode; toke
                   <span className="grid size-4 place-items-center rounded-full bg-[linear-gradient(145deg,#9945ff,#14f195)] text-[7px] font-bold text-black">
                     ◎
                   </span>
-                  <span className="num font-mono text-ink">{formatPrice(MOCK_MARKET.solPrice, "USD")}</span>
+                  <span className="num font-mono text-ink">
+                    {ticker.solPrice === null ? "—" : formatPrice(ticker.solPrice, "USD")}
+                  </span>
                 </span>
-                <span className={cn("num font-mono text-[10.5px]", marketChange >= 0 ? "text-lime" : "text-rose")}>
-                  {formatPct(MOCK_MARKET.solChange24h)}
-                </span>
+                {ticker.solChange24h === null ? null : (
+                  <span
+                    className={cn("num font-mono text-[10.5px]", ticker.solChange24h >= 0 ? "text-lime" : "text-rose")}
+                  >
+                    {formatPct(ticker.solChange24h)}
+                  </span>
+                )}
               </div>
 
               <button

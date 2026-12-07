@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useMemo, useSyncExternalStore } from "react";
 import { DEFAULT_PREFERENCES } from "@/lib/mock/defaults";
+import { resolveWeights } from "@/lib/score";
 import type { Preferences } from "@/lib/types";
 
 const STORAGE_KEY = "ltsai.preferences.v1";
@@ -23,6 +24,8 @@ function mergePreferences(saved: unknown): Preferences {
     scanner: { ...DEFAULT_PREFERENCES.scanner, ...(isObject(saved.scanner) ? saved.scanner : {}) },
     alerts: { ...DEFAULT_PREFERENCES.alerts, ...(isObject(saved.alerts) ? saved.alerts : {}) },
     ai: { ...DEFAULT_PREFERENCES.ai, ...(isObject(saved.ai) ? saved.ai : {}) },
+    // Never trust stored weights: an edited or corrupted set falls back to defaults.
+    scoreWeights: resolveWeights(saved.scoreWeights),
   } as Preferences;
 }
 

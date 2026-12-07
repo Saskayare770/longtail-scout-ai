@@ -1,3 +1,4 @@
+import { DEFAULT_WEIGHTS } from "@/lib/score";
 import type { Preferences, WatchItem } from "@/lib/types";
 
 export const DEFAULT_PREFERENCES: Preferences = {
@@ -29,6 +30,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
     citeSources: true,
     temperature: 0.3,
   },
+  scoreWeights: { ...DEFAULT_WEIGHTS },
 };
 
 export const DEFAULT_WATCHLIST: WatchItem[] = [

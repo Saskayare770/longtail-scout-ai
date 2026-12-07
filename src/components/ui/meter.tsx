@@ -46,7 +46,8 @@ export function ScoreRing({
   label,
   sublabel,
 }: {
-  value: number;
+  /** Null renders an empty ring with a dash: no score, not a zero score. */
+  value: number | null;
   size?: number;
   stroke?: number;
   color?: string;
@@ -54,7 +55,7 @@ export function ScoreRing({
   sublabel?: string;
 }) {
   const radius = (size - stroke) / 2;
-  const filled = Math.round((clamp(value, 0, 100) / 100) * RING_SEGMENTS);
+  const filled = value === null ? 0 : Math.round((clamp(value, 0, 100) / 100) * RING_SEGMENTS);
 
   return (
     <div className="relative inline-grid place-items-center" style={{ width: size, height: size }}>
@@ -81,7 +82,7 @@ export function ScoreRing({
         />
       </svg>
       <div className="absolute inset-0 grid place-content-center text-center">
-        <span className="num text-xl font-semibold leading-none text-ink">{label ?? Math.round(value)}</span>
+        <span className="num text-xl font-semibold leading-none text-ink">{label ?? (value === null ? "—" : Math.round(value))}</span>
         {sublabel ? <span className="mt-1 text-[9px] uppercase tracking-[0.14em] text-dim">{sublabel}</span> : null}
       </div>
     </div>

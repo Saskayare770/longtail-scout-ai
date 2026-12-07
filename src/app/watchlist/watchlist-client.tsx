@@ -12,11 +12,14 @@ import { Sparkline } from "@/components/ui/sparkline";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
+import { useScoredTokens } from "@/components/providers/use-scored-tokens";
+import { averageScore } from "@/lib/score";
 import { formatCompact, formatDate, formatPct, formatPrice } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Token } from "@/lib/types";
 
-export function WatchlistClient({ tokens }: { tokens: Token[] }) {
+export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
+  const tokens = useScoredTokens(baseTokens);
   const { items, remove, updateItem, ready } = useWatchlist();
   const { preferences } = usePreferences();
   const { push } = useToast();
@@ -37,7 +40,7 @@ export function WatchlistClient({ tokens }: { tokens: Token[] }) {
   const totals = useMemo(() => {
     const cap = rows.reduce((acc, row) => acc + row.token.metrics.marketCap, 0);
     const liquidity = rows.reduce((acc, row) => acc + row.token.metrics.liquidity, 0);
-    const avg = rows.length ? rows.reduce((acc, row) => acc + row.token.score.total, 0) / rows.length : 0;
+    const avg = averageScore(rows.map((row) => row.token));
     return { cap, liquidity, avg };
   }, [rows]);
 
@@ -67,7 +70,7 @@ export function WatchlistClient({ tokens }: { tokens: Token[] }) {
           { label: "Tracked tokens", value: String(rows.length) },
           { label: "Combined market cap", value: `$${formatCompact(totals.cap)}` },
           { label: "Combined liquidity", value: `$${formatCompact(totals.liquidity)}` },
-          { label: "Average score", value: totals.avg ? totals.avg.toFixed(1) : "—" },
+          { label: "Average score", value: totals.avg !== null ? totals.avg.toFixed(1) : "—" },
         ].map((item) => (
           <Card key={item.label} className="p-3.5">
             <p className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-dim">{item.label}</p>

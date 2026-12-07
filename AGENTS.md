@@ -12,7 +12,7 @@ Independent project for an AI-powered Solana token discovery dashboard. Nothing 
 ## Architecture rules
 
 - Screens never import `@/lib/mock/*` directly. They go through `resolveProvider()` in `src/lib/data/mock-provider.ts`, which implements `DataProvider` from `src/lib/data/provider.ts`. Phase two adds a `coingecko` implementation and nothing else.
-- The Longtail Score is a pure function in `src/lib/score.ts` (`computeScore`). Weights are fixed: liquidity 25, holders 20, momentum 20, maturity 15, social 12, safety 8. Do not move scoring logic into components.
+- The Longtail Score is a pure function in `src/lib/score.ts` (`computeScore`). Default weights: volume 30, momentum 20, liquidity quality 20, data quality 15, market-cap suitability 15 (owner-approved model, 2026-12-07). Users can change weights in Settings; `validateWeights` requires 0–100 each and a sum of exactly 100. Missing inputs are `null`, never 0: the factor is left out, the total is rescaled, and below `MIN_COVERAGE` (60%) the total is `null`. Risk (`riskFor`) comes only from safety flags and never feeds the score. Do not move scoring logic into components; screens apply custom weights through `useScoredTokens` / `useScoredToken`.
 - All mock timestamps derive from `MOCK_NOW` in `src/lib/mock/clock.ts` so SSR and client render identically.
 - Mock series use seeded PRNGs (`hashString` + `seededRandom` in `src/lib/utils.ts`). Never introduce `Math.random()` in data modules — it breaks hydration.
 - Preferences and watchlist persist to localStorage via the two providers in `src/components/providers/`. Preference changes set `data-density` / `data-reduced-motion` on `<html>`.
@@ -32,6 +32,8 @@ Independent project for an AI-powered Solana token discovery dashboard. Nothing 
 - Route checks were HTTP status + SSR HTML inspection plus a localStorage contract probe. The screenshots in `artifacts/` were captured from `next dev`.
 
 ## Decisions worth keeping
+
+- CoinGecko lives in `src/lib/data/coingecko/`. `client.ts` is `server-only`: the key comes from `COINGECKO_API_KEY` and travels only in the `x-cg-pro-api-key` header; the base URL is fixed to the Pro API (no env override). Errors are `CoinGeckoError` with a stable `kind`; 429/5xx/timeout/network retry with backoff. `normalize.ts` is pure: numbers parse to `null` when missing (never 0), FDV is never used as market cap, unknown security facts stay "unknown". Unit tests use invented fixtures — never real API calls.
 
 - `next.config.ts` sets `agentRules: false` — Next 16 was regenerating AGENTS.md on every dev boot.
 - `allowedDevOrigins` lists an optional preview host (`FREECODE_PREVIEW_HOST`, documented in `.env.example`) plus `localhost`/`127.0.0.1`. Next 16 blocks cross-origin dev resources by default, which also kills the HMR client — without this, React never hydrates in `next dev`.
@@ -63,7 +65,7 @@ unconditionally.
 
 - TypeScript: clean (`tsc --noEmit`)
 - ESLint: clean at repo root (`npx eslint .`)
-- Tests: 97 passing across score, format, selectors
+- Tests: 106 passing across score, format, selectors
 - Build: 8 routes, 7 static (incl. `/_not-found`) + `/token/[slug]` dynamic
 - CI: `.github/workflows/ci.yml` runs typecheck, lint, test and build on every push/PR to `main`
 - Scope: no CoinGecko calls, no other project touched

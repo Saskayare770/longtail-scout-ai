@@ -1,9 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { computeScore, FACTOR_WEIGHTS, gradeFor, riskForScore, riskLabel } from "@/lib/score";
-import type { ScoreFactorKey, TokenMetrics } from "@/lib/types";
+import {
+  averageScore,
+  computeScore,
+  DEFAULT_WEIGHTS,
+  FACTOR_ORDER,
+  gradeFor,
+  isDefaultWeights,
+  MIN_COVERAGE,
+  rescoreToken,
+  resolveWeights,
+  riskFor,
+  riskLabel,
+  scoreSortValue,
+  validateWeights,
+  type ScoreInput,
+} from "@/lib/score";
+import { TOKENS } from "@/lib/mock/tokens";
+import type { ScoreBreakdown, ScoreFactorKey, ScoreWeights } from "@/lib/types";
 
-/** A mid-range token: deep-ish pool, 5k holders, modest volume, one flag. */
-const BASE: TokenMetrics = {
+const NOW = "2026-12-06T14:32:00.000Z";
+
+/** A healthy mid-cap long-tail token with every input present and fresh data. */
+const BASE: Required<ScoreInput> = {
   price: 0.42,
   change1h: 0.4,
   change24h: 6,
@@ -11,214 +29,303 @@ const BASE: TokenMetrics = {
   marketCap: 20_000_000,
   volume24h: 1_600_000,
   liquidity: 900_000,
-  holders: 5_000,
-  ageDays: 200,
-  socialVelocity: 60,
-  safetyFlags: 1,
-  turnover: 0.08,
 };
 
-function metrics(patch: Partial<TokenMetrics> = {}): TokenMetrics {
-  return { ...BASE, ...patch };
+function score(patch: Partial<ScoreInput> = {}, options: Partial<Parameters<typeof computeScore>[1]> = {}) {
+  return computeScore({ ...BASE, ...patch }, { now: NOW, asOf: NOW, ...options });
 }
 
-function factor(breakdown: ReturnType<typeof computeScore>, key: ScoreFactorKey) {
+function factor(breakdown: ScoreBreakdown, key: ScoreFactorKey) {
   const found = breakdown.factors.find((item) => item.key === key);
   if (!found) throw new Error(`missing factor ${key}`);
   return found;
 }
 
-describe("computeScore · structure", () => {
-  it("returns all six factors in a stable order with fixed weights", () => {
-    const result = computeScore(BASE);
-    expect(result.factors.map((item) => item.key)).toEqual([
-      "liquidity",
-      "holders",
-      "momentum",
-      "maturity",
-      "social",
-      "safety",
-    ]);
-    for (const item of result.factors) {
-      expect(item.weight).toBe(FACTOR_WEIGHTS[item.key]);
-    }
+function minutesBefore(iso: string, minutes: number): string {
+  return new Date(Date.parse(iso) - minutes * 60_000).toISOString();
+}
+
+describe("weights", () => {
+  it("defaults to volume 30, momentum 20, liquidity 20, data quality 15, market cap 15", () => {
+    expect(DEFAULT_WEIGHTS).toEqual({ volume: 30, momentum: 20, liquidity: 20, dataQuality: 15, marketCap: 15 });
+    expect(validateWeights(DEFAULT_WEIGHTS)).toEqual({ valid: true, total: 100, errors: [] });
   });
 
-  it("weights sum to 100", () => {
-    const total = Object.values(FACTOR_WEIGHTS).reduce((acc, value) => acc + value, 0);
-    expect(total).toBe(100);
+  it("rejects a set that does not add up to 100", () => {
+    const result = validateWeights({ ...DEFAULT_WEIGHTS, volume: 35 });
+    expect(result.valid).toBe(false);
+    expect(result.total).toBe(105);
+    expect(result.errors.join(" ")).toMatch(/add up to 100%.*105%/);
+  });
+
+  it("rejects negative, out-of-range and non-numeric weights", () => {
+    expect(validateWeights({ ...DEFAULT_WEIGHTS, volume: -10, momentum: 60 }).valid).toBe(false);
+    expect(validateWeights({ ...DEFAULT_WEIGHTS, volume: 130 }).valid).toBe(false);
+    expect(validateWeights({ ...DEFAULT_WEIGHTS, volume: Number.NaN }).valid).toBe(false);
+    expect(validateWeights({ ...DEFAULT_WEIGHTS, volume: "30" }).valid).toBe(false);
+  });
+
+  it("rejects missing and unknown factors", () => {
+    const { marketCap: _omit, ...missing } = DEFAULT_WEIGHTS;
+    void _omit;
+    expect(validateWeights(missing).valid).toBe(false);
+    expect(validateWeights({ ...DEFAULT_WEIGHTS, social: 0 }).errors.join(" ")).toMatch(/Unknown factor/);
+    expect(validateWeights(null).valid).toBe(false);
+  });
+
+  it("accepts a custom set that adds up to 100, including zero weights", () => {
+    expect(validateWeights({ volume: 50, momentum: 0, liquidity: 25, dataQuality: 25, marketCap: 0 }).valid).toBe(true);
+  });
+
+  it("resolveWeights falls back to the defaults for anything invalid", () => {
+    expect(resolveWeights(undefined)).toEqual(DEFAULT_WEIGHTS);
+    expect(resolveWeights({ ...DEFAULT_WEIGHTS, volume: 99 })).toEqual(DEFAULT_WEIGHTS);
+    const custom = { volume: 40, momentum: 20, liquidity: 20, dataQuality: 10, marketCap: 10 };
+    expect(resolveWeights({ ...custom })).toEqual(custom);
+  });
+
+  it("computeScore refuses invalid weights instead of silently renormalising", () => {
+    expect(() => score({}, { weights: { ...DEFAULT_WEIGHTS, volume: 10 } })).toThrow(RangeError);
+  });
+
+  it("isDefaultWeights recognises the default set only", () => {
+    expect(isDefaultWeights({ ...DEFAULT_WEIGHTS })).toBe(true);
+    expect(isDefaultWeights({ ...DEFAULT_WEIGHTS, volume: 25, marketCap: 20 })).toBe(false);
+  });
+});
+
+describe("computeScore · structure", () => {
+  it("returns the five factors in a stable order with their weights", () => {
+    const result = score();
+    expect(result.factors.map((item) => item.key)).toEqual([...FACTOR_ORDER]);
+    expect(result.factors.map((item) => item.weight)).toEqual([30, 20, 20, 15, 15]);
   });
 
   it("keeps every factor value inside 0–100", () => {
-    const extreme = metrics({
-      liquidity: 1e12,
-      holders: 10_000_000,
-      volume24h: 1e12,
-      turnover: 500,
-      change24h: 4_000,
-      ageDays: 100_000,
-      socialVelocity: 100,
-      safetyFlags: 0,
-    });
-    for (const item of computeScore(extreme).factors) {
-      expect(item.value).toBeGreaterThanOrEqual(0);
-      expect(item.value).toBeLessThanOrEqual(100);
+    const extremes: Partial<ScoreInput>[] = [
+      { volume24h: 0, liquidity: 0, change24h: -99, change7d: -99, change1h: -50 },
+      { volume24h: 9e12, liquidity: 9e12, marketCap: 9e13, change24h: 5_000, change7d: 9_000, change1h: 900 },
+      { marketCap: 1 },
+    ];
+    for (const patch of extremes) {
+      for (const item of score(patch).factors) {
+        expect(item.value).not.toBeNull();
+        expect(item.value as number).toBeGreaterThanOrEqual(0);
+        expect(item.value as number).toBeLessThanOrEqual(100);
+      }
     }
   });
 
-  it("clamps negative and absurd inputs instead of producing NaN", () => {
-    const weird = metrics({
-      liquidity: -1,
-      holders: 0,
-      volume24h: -50,
-      turnover: -2,
-      ageDays: 0,
-      socialVelocity: 500,
-      safetyFlags: 9,
-    });
-    const result = computeScore(weird);
-    expect(Number.isFinite(result.total)).toBe(true);
-    expect(result.total).toBeGreaterThanOrEqual(0);
-    expect(result.total).toBeLessThanOrEqual(100);
-    for (const item of result.factors) {
-      expect(Number.isNaN(item.value)).toBe(false);
-      expect(item.value).toBeGreaterThanOrEqual(0);
-      expect(item.value).toBeLessThanOrEqual(100);
-    }
+  it("contributions add up to the total", () => {
+    const result = score();
+    const sum = result.factors.reduce((acc, item) => acc + item.contribution, 0);
+    expect(result.total).toBe(Math.round(sum));
   });
 
-  it("contribution equals value × weight / 100, rounded to one decimal", () => {
-    for (const item of computeScore(BASE).factors) {
-      const exact = (item.value * item.weight) / 100;
-      expect(item.contribution).toBe(Math.round(exact * 10) / 10);
-      // One decimal place, never float noise like 23.700000000000003.
-      expect(item.contribution).toBe(Math.round(item.contribution * 10) / 10);
-    }
+  it("explains every factor with the inputs it used", () => {
+    const result = score();
+    expect(factor(result, "volume").reason).toMatch(/\$1\.6M traded in 24h · 8\.0% of market cap/);
+    expect(factor(result, "momentum").reason).toMatch(/\+0\.4% 1h · \+6\.0% 24h · \+12\.0% 7d/);
+    expect(factor(result, "liquidity").reason).toMatch(/\$900K pool depth · 4\.5% of market cap/);
+    expect(factor(result, "dataQuality").reason).toMatch(/7 of 7 core inputs present/);
+    expect(factor(result, "marketCap").reason).toMatch(/inside the \$5M–\$150M long-tail band/);
+    expect(result.headline.length).toBeGreaterThan(10);
   });
 
-  it("total equals the rounded sum of contributions", () => {
-    const result = computeScore(BASE);
-    const summed = result.factors.reduce((acc, item) => acc + item.contribution, 0);
-    expect(result.total).toBe(Math.round(summed));
+  it("records the scan time and the data time", () => {
+    const result = score({}, { asOf: minutesBefore(NOW, 3) });
+    expect(result.scoredAt).toBe(NOW);
+    expect(result.dataAsOf).toBe(minutesBefore(NOW, 3));
+  });
+
+  it("needs a valid scan time", () => {
+    expect(() => computeScore(BASE, { now: "not a date" })).toThrow(RangeError);
+  });
+
+  it("is pure — same input, same output, input untouched", () => {
+    const input = { ...BASE };
+    expect(computeScore(input, { now: NOW, asOf: NOW })).toEqual(computeScore(input, { now: NOW, asOf: NOW }));
+    expect(input).toEqual(BASE);
   });
 });
 
 describe("computeScore · factor behaviour", () => {
-  it("rewards deeper liquidity", () => {
-    const thin = factor(computeScore(metrics({ liquidity: 120_000 })), "liquidity").value;
-    const deep = factor(computeScore(metrics({ liquidity: 9_000_000 })), "liquidity").value;
-    expect(deep).toBeGreaterThan(thin);
-  });
-
-  it("rewards more holders", () => {
-    const few = factor(computeScore(metrics({ holders: 400 })), "holders").value;
-    const many = factor(computeScore(metrics({ holders: 40_000 })), "holders").value;
-    expect(many).toBeGreaterThan(few);
-  });
-
-  it("rewards longer survival", () => {
-    const young = factor(computeScore(metrics({ ageDays: 5 })), "maturity").value;
-    const old = factor(computeScore(metrics({ ageDays: 500 })), "maturity").value;
-    expect(old).toBeGreaterThan(young);
-  });
-
-  it("penalises every open safety flag", () => {
-    const clean = factor(computeScore(metrics({ safetyFlags: 0 })), "safety").value;
-    const one = factor(computeScore(metrics({ safetyFlags: 1 })), "safety").value;
-    const three = factor(computeScore(metrics({ safetyFlags: 3 })), "safety").value;
-    expect(clean).toBeGreaterThan(one);
-    expect(one).toBeGreaterThan(three);
-    expect(three).toBeGreaterThanOrEqual(0);
-  });
-
-  it("passes social velocity through untouched", () => {
-    expect(factor(computeScore(metrics({ socialVelocity: 73 })), "social").value).toBe(73);
-  });
-
-  it("scores upward momentum above a comparable sell-off", () => {
-    const up = factor(computeScore(metrics({ change24h: 30, turnover: 0.4 })), "momentum").value;
-    const down = factor(computeScore(metrics({ change24h: -30, turnover: 0.4 })), "momentum").value;
-    expect(up).toBeGreaterThan(down);
-  });
-
-  it("produces a materially lower total for a weak long-tail token", () => {
-    const weak = computeScore(
-      metrics({
-        liquidity: 90_000,
-        holders: 300,
-        turnover: 0.9,
-        change24h: -25,
-        ageDays: 4,
-        socialVelocity: 12,
-        safetyFlags: 3,
-      }),
+  it("rewards more volume and higher turnover", () => {
+    expect(factor(score({ volume24h: 8_000_000 }), "volume").value).toBeGreaterThan(
+      factor(score({ volume24h: 200_000 }), "volume").value as number,
     );
-    const strong = computeScore(
-      metrics({
-        liquidity: 12_000_000,
-        holders: 60_000,
-        turnover: 0.3,
-        change24h: 18,
-        ageDays: 900,
-        socialVelocity: 85,
-        safetyFlags: 0,
-      }),
+  });
+
+  it("scores gains above 50, losses below, flat at 50", () => {
+    expect(factor(score({ change1h: 2, change24h: 20, change7d: 40 }), "momentum").value).toBeGreaterThan(50);
+    expect(factor(score({ change1h: -2, change24h: -20, change7d: -40 }), "momentum").value).toBeLessThan(50);
+    expect(factor(score({ change1h: 0, change24h: 0, change7d: 0 }), "momentum").value).toBe(50);
+  });
+
+  it("rewards deeper pools and a healthier liquidity-to-cap ratio", () => {
+    expect(factor(score({ liquidity: 1_800_000 }), "liquidity").value).toBeGreaterThan(
+      factor(score({ liquidity: 60_000 }), "liquidity").value as number,
     );
-    expect(strong.total).toBeGreaterThan(weak.total);
-    expect(strong.total - weak.total).toBeGreaterThan(30);
+  });
+
+  it("gives full market-cap marks inside the band and tapers outside it", () => {
+    expect(factor(score({ marketCap: 40_000_000 }), "marketCap").value).toBe(100);
+    expect(factor(score({ marketCap: 600_000 }), "marketCap").value).toBeLessThan(100);
+    expect(factor(score({ marketCap: 3_000_000_000 }), "marketCap").value).toBeLessThan(100);
+    expect(factor(score({ marketCap: 3_000_000_000 }), "marketCap").reason).toMatch(/above/);
+    expect(factor(score({ marketCap: 600_000 }), "marketCap").reason).toMatch(/below/);
+  });
+
+  it("lowers data quality as the data ages and flags stale data", () => {
+    const fresh = score({}, { asOf: minutesBefore(NOW, 2) });
+    const old = score({}, { asOf: minutesBefore(NOW, 45) });
+    const stale = score({}, { asOf: minutesBefore(NOW, 180) });
+    expect(factor(fresh, "dataQuality").value).toBe(100);
+    expect(factor(old, "dataQuality").value).toBeLessThan(100);
+    expect(factor(stale, "dataQuality").value).toBeLessThan(factor(old, "dataQuality").value as number);
+    expect(fresh.stale).toBe(false);
+    expect(stale.stale).toBe(true);
+    expect(stale.headline).toMatch(/stale/);
+  });
+
+  it("treats an unknown update time as uncertain, not fresh", () => {
+    const unknown = score({}, { asOf: null });
+    expect(factor(unknown, "dataQuality").value).toBe(50);
+    expect(factor(unknown, "dataQuality").reason).toMatch(/update time unknown/);
+    expect(unknown.dataAsOf).toBeNull();
+  });
+
+  it("produces a lower total for a thin, falling micro cap than for a healthy mid cap", () => {
+    const weak = score({
+      marketCap: 400_000,
+      volume24h: 15_000,
+      liquidity: 12_000,
+      change1h: -3,
+      change24h: -18,
+      change7d: -35,
+    });
+    expect(weak.total as number).toBeLessThan(score().total as number);
+    expect(weak.grade).toBe("D");
   });
 });
 
-describe("computeScore · determinism", () => {
-  it("is pure — same input, same output", () => {
-    expect(computeScore(BASE)).toEqual(computeScore(BASE));
+describe("computeScore · missing data", () => {
+  it("never treats missing data as a verified zero", () => {
+    const missingVolume = score({ volume24h: null });
+    const zeroVolume = score({ volume24h: 0 });
+    expect(factor(missingVolume, "volume").value).toBeNull();
+    expect(factor(zeroVolume, "volume").value).toBe(0);
+    // Leaving the factor out must not drag the total down the way a real zero does.
+    expect(missingVolume.total as number).toBeGreaterThan(zeroVolume.total as number);
   });
 
-  it("does not mutate the input metrics", () => {
-    const input = metrics();
-    const snapshot = { ...input };
-    computeScore(input);
-    expect(input).toEqual(snapshot);
+  it("rescales over available factors and reports coverage", () => {
+    const result = score({ volume24h: undefined });
+    expect(result.status).toBe("partial");
+    expect(result.coverage).toBe(70);
+    expect(factor(result, "volume").contribution).toBe(0);
+    const sum = result.factors.reduce((acc, item) => acc + item.contribution, 0);
+    expect(result.total).toBe(Math.round(sum));
+    expect(result.headline).toMatch(/70% of the model.*volume activity unavailable/);
+  });
+
+  it("counts NaN, Infinity and impossible values as missing", () => {
+    expect(factor(score({ volume24h: Number.NaN }), "volume").value).toBeNull();
+    expect(factor(score({ liquidity: Number.POSITIVE_INFINITY }), "liquidity").value).toBeNull();
+    expect(factor(score({ liquidity: -5 }), "liquidity").value).toBeNull();
+    expect(factor(score({ marketCap: 0 }), "marketCap").value).toBeNull();
+  });
+
+  it("scores momentum from the windows that exist", () => {
+    const result = score({ change1h: null, change7d: null });
+    expect(factor(result, "momentum").value).not.toBeNull();
+    expect(factor(result, "momentum").reason).toMatch(/1h n\/a.*7d n\/a/);
+    expect(factor(score({ change1h: null, change24h: null, change7d: null }), "momentum").value).toBeNull();
+  });
+
+  it("still scores volume and liquidity depth when market cap is missing", () => {
+    const result = score({ marketCap: null });
+    expect(factor(result, "volume").value).not.toBeNull();
+    expect(factor(result, "volume").reason).toMatch(/turnover is not scored/);
+    expect(factor(result, "liquidity").reason).toMatch(/depth ratio is not scored/);
+    expect(factor(result, "marketCap").value).toBeNull();
+  });
+
+  it("refuses to score when less than the minimum coverage has data", () => {
+    const result = score({ volume24h: null, liquidity: null });
+    expect(result.coverage).toBeLessThan(MIN_COVERAGE);
+    expect(result.status).toBe("insufficient");
+    expect(result.total).toBeNull();
+    expect(result.grade).toBeNull();
+    expect(result.factors.every((item) => item.contribution === 0)).toBe(true);
+    expect(result.headline).toMatch(/Not enough data to score/);
+  });
+
+  it("lowers data quality when inputs are missing", () => {
+    expect(factor(score({ change1h: null }), "dataQuality").value).toBeLessThan(
+      factor(score(), "dataQuality").value as number,
+    );
   });
 });
 
-describe("gradeFor", () => {
-  it.each([
-    [100, "A"],
-    [80, "A"],
-    [79, "B"],
-    [65, "B"],
-    [64, "C"],
-    [45, "C"],
-    [44, "D"],
-    [0, "D"],
-  ] as const)("maps %i to grade %s", (score, grade) => {
-    expect(gradeFor(score)).toBe(grade);
+describe("custom weights", () => {
+  const volumeHeavy: ScoreWeights = { volume: 60, momentum: 10, liquidity: 10, dataQuality: 10, marketCap: 10 };
+
+  it("changes the total and reports the weights used", () => {
+    const busy = { volume24h: 9_000_000 };
+    const defaults = score(busy);
+    const custom = score(busy, { weights: volumeHeavy });
+    expect(custom.weights).toEqual(volumeHeavy);
+    expect(custom.total).not.toBe(defaults.total);
   });
 
-  it("agrees with the grade on a computed breakdown", () => {
-    const result = computeScore(BASE);
-    expect(result.grade).toBe(gradeFor(result.total));
+  it("leaves a zero-weight factor out of coverage", () => {
+    const weights: ScoreWeights = { volume: 40, momentum: 20, liquidity: 25, dataQuality: 15, marketCap: 0 };
+    const result = score({ marketCap: null }, { weights });
+    expect(result.coverage).toBe(100);
+    expect(result.status).toBe("complete");
+  });
+
+  it("rescoreToken keeps the scan and data times", () => {
+    const token = TOKENS[0];
+    const rescored = rescoreToken(token, volumeHeavy);
+    expect(rescored.score.weights).toEqual(volumeHeavy);
+    expect(rescored.score.scoredAt).toBe(token.score.scoredAt);
+    expect(rescored.score.dataAsOf).toBe(token.score.dataAsOf);
+    expect(rescored.metrics).toBe(token.metrics);
   });
 });
 
-describe("riskForScore", () => {
-  it("flags three or more safety issues as high risk", () => {
-    expect(riskForScore(95, 3)).toBe("high");
+describe("helpers", () => {
+  it("gradeFor maps the thresholds", () => {
+    expect(gradeFor(80)).toBe("A");
+    expect(gradeFor(79)).toBe("B");
+    expect(gradeFor(65)).toBe("B");
+    expect(gradeFor(64)).toBe("C");
+    expect(gradeFor(45)).toBe("C");
+    expect(gradeFor(44)).toBe("D");
   });
 
-  it("flags a score below 40 as high risk regardless of flags", () => {
-    expect(riskForScore(39, 0)).toBe("high");
+  it("scoreSortValue puts unscored tokens last", () => {
+    const unscored = score({ volume24h: null, liquidity: null });
+    expect(scoreSortValue(unscored)).toBeLessThan(scoreSortValue(score({ volume24h: 0, liquidity: 0 })));
   });
 
-  it("treats a single flag or a middling score as medium risk", () => {
-    expect(riskForScore(90, 1)).toBe("medium");
-    expect(riskForScore(59, 0)).toBe("medium");
+  it("averageScore ignores unscored tokens", () => {
+    const a = { score: score() };
+    const b = { score: score({ volume24h: null, liquidity: null }) };
+    expect(averageScore([a, b])).toBe(a.score.total);
+    expect(averageScore([b])).toBeNull();
+    expect(averageScore([])).toBeNull();
   });
+});
 
-  it("only clears a token with no flags and a score of 60+", () => {
-    expect(riskForScore(60, 0)).toBe("low");
-    expect(riskForScore(88, 0)).toBe("low");
+describe("riskFor · separate from the score", () => {
+  it("comes only from open flags", () => {
+    expect(riskFor(0)).toBe("low");
+    expect(riskFor(1)).toBe("medium");
+    expect(riskFor(2)).toBe("medium");
+    expect(riskFor(3)).toBe("high");
   });
 
   it("labels every level", () => {
@@ -226,29 +333,24 @@ describe("riskForScore", () => {
     expect(riskLabel("medium")).toBe("Medium risk");
     expect(riskLabel("high")).toBe("High risk");
   });
+
+  it("mock tokens carry flag-based risk regardless of their score", () => {
+    for (const token of TOKENS) expect(token.risk).toBe(riskFor(token.metrics.safetyFlags));
+  });
 });
 
-describe("headline", () => {
-  it("blames contract warnings when two or more are open", () => {
-    expect(computeScore(metrics({ safetyFlags: 2 })).headline).toMatch(/contract warnings/i);
+describe("mock dataset", () => {
+  it("scores every token completely with default weights at MOCK_NOW", () => {
+    for (const token of TOKENS) {
+      expect(token.score.status).toBe("complete");
+      expect(token.score.coverage).toBe(100);
+      expect(token.score.total).not.toBeNull();
+      expect(token.score.stale).toBe(false);
+      expect(isDefaultWeights(token.score.weights)).toBe(true);
+    }
   });
 
-  it("praises broad strength for a high score", () => {
-    const headline = computeScore(
-      metrics({
-        liquidity: 20_000_000,
-        holders: 80_000,
-        turnover: 0.25,
-        change24h: 20,
-        ageDays: 1_000,
-        socialVelocity: 90,
-        safetyFlags: 0,
-      }),
-    ).headline;
-    expect(headline).toMatch(/broad strength/i);
-  });
-
-  it("always returns a non-empty sentence", () => {
-    expect(computeScore(BASE).headline.length).toBeGreaterThan(10);
+  it("spreads tokens across more than one grade", () => {
+    expect(new Set(TOKENS.map((token) => token.score.grade)).size).toBeGreaterThan(1);
   });
 });

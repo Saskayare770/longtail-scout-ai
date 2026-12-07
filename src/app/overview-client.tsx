@@ -17,10 +17,11 @@ import { ScoreRing } from "@/components/ui/meter";
 import { Sparkline } from "@/components/ui/sparkline";
 import { formatCompact, formatCompactInt, formatPct, formatPrice } from "@/lib/format";
 import { marketWindow } from "@/lib/mock/market";
-import { SECTORS } from "@/lib/mock/tokens";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
-import { filterLongtail } from "@/lib/selectors";
+import { useScoredTokens } from "@/components/providers/use-scored-tokens";
+import { averageScore, scoreSortValue } from "@/lib/score";
+import { filterLongtail, sectorsIn } from "@/lib/selectors";
 import { cn } from "@/lib/utils";
 import type { ChartGranularity, MarketSnapshot, ResearchRun, Signal, Token } from "@/lib/types";
 
@@ -31,7 +32,14 @@ interface OverviewProps {
   research: ResearchRun[];
 }
 
-export function OverviewClient({ market, tokens, signals, research }: OverviewProps) {
+export function OverviewClient({ market, tokens: baseTokens, signals, research }: OverviewProps) {
+  const tokens = useScoredTokens(baseTokens);
+  const sectors = useMemo(() => sectorsIn(tokens), [tokens]);
+  // Averaged over the scored tokens with the active weights (null if none could be scored).
+  const avgScore = useMemo(() => {
+    const avg = averageScore(tokens);
+    return avg === null ? null : Number(avg.toFixed(1));
+  }, [tokens]);
   const { preferences } = usePreferences();
   const { items } = useWatchlist();
   const [granularity, setGranularity] = useState<ChartGranularity>("30D");
@@ -114,7 +122,7 @@ export function OverviewClient({ market, tokens, signals, research }: OverviewPr
         />
         <KpiTile
           label="Avg longtail score"
-          value={`${market.avgScore}`}
+          value={avgScore === null ? "—" : `${avgScore}`}
           change={3.4}
           changeLabel="week over week"
           accent="#a78bfa"
@@ -234,7 +242,7 @@ export function OverviewClient({ market, tokens, signals, research }: OverviewPr
               <CardHeader
                 title="Sector breadth"
                 hint="Share of tracked tokens green over 24h"
-                action={<Badge tone="outline" size="xs" mono>{SECTORS.length} sectors</Badge>}
+                action={<Badge tone="outline" size="xs" mono>{sectors.length} sectors</Badge>}
               />
               <div className="mt-3 space-y-2">
                 {market.rotation.slice(0, 5).map((item) => (
@@ -341,7 +349,7 @@ export function OverviewClient({ market, tokens, signals, research }: OverviewPr
       <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-4">
         <Card className="md:col-span-2">
           <div className="flex items-center gap-3 p-3.5">
-            <ScoreRing value={market.avgScore} size={72} stroke={5} sublabel="avg" />
+            <ScoreRing value={avgScore} size={72} stroke={5} sublabel="avg" />
             <div className="min-w-0">
               <p className="text-[12px] font-medium text-ink">Average longtail quality</p>
               <p className="mt-0.5 text-[10.5px] leading-relaxed text-muted">
@@ -366,7 +374,7 @@ export function OverviewClient({ market, tokens, signals, research }: OverviewPr
             <p className="num mt-1 text-[20px] font-semibold text-ink">{watchedTokens.length}</p>
             <p className="mt-0.5 text-[10px] text-dim">
               {watchedTokens.length > 0
-                ? `Best: ${watchedTokens.sort((a, b) => b.score.total - a.score.total)[0]?.symbol ?? "—"}`
+                ? `Best: ${[...watchedTokens].sort((a, b) => scoreSortValue(b.score) - scoreSortValue(a.score))[0]?.symbol ?? "—"}`
                 : "Star tokens to track them"}
             </p>
             <Link

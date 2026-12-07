@@ -1,5 +1,6 @@
 import { MOCK_NOW, MOCK_NOW_ISO } from "@/lib/mock/clock";
 import { TOKENS } from "@/lib/mock/tokens";
+import { averageScore } from "@/lib/score";
 import type { MarketPoint, MarketSnapshot, Sector, SectorRotation } from "@/lib/types";
 import { hashString, seededRandom } from "@/lib/utils";
 
@@ -62,7 +63,7 @@ function rotationFor(): SectorRotation[] {
 
 const totalMarketCap = TOKENS.reduce((acc, token) => acc + token.metrics.marketCap, 0);
 const totalVolume = TOKENS.reduce((acc, token) => acc + token.metrics.volume24h, 0);
-const avgScore = TOKENS.reduce((acc, token) => acc + token.score.total, 0) / TOKENS.length;
+const avgScore = averageScore(TOKENS);
 
 export const MOCK_MARKET: MarketSnapshot = {
   totalMarketCap,
@@ -74,7 +75,7 @@ export const MOCK_MARKET: MarketSnapshot = {
   solDominance: 3.42,
   longtailHeat: 78,
   tokensTracked: 2418,
-  avgScore: Number(avgScore.toFixed(1)),
+  avgScore: avgScore === null ? null : Number(avgScore.toFixed(1)),
   newPools24h: 184,
   capSeries: buildCapSeries(totalMarketCap, totalVolume),
   rotation: rotationFor(),

@@ -169,3 +169,8 @@ export function formatUsdFromCurrency(amount: number, currency: Currency): numbe
 const relativeFormatter = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 void relativeFormatter;
 void RELATIVE_UNITS;
+
+/** "2026-12-06 14:32 UTC" — timezone-independent, so SSR and client render identical text. */
+export function formatScanTime(iso: string): string {
+  return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+}

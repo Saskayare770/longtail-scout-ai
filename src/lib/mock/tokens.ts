@@ -1,5 +1,5 @@
 import { MOCK_NOW } from "@/lib/mock/clock";
-import { computeScore, riskForScore, SECTOR_ACCENT } from "@/lib/score";
+import { computeScore, riskFor, SECTOR_ACCENT } from "@/lib/score";
 import type { Sector, Token, TokenMetrics, TokenTier } from "@/lib/types";
 import { hashString, seededRandom } from "@/lib/utils";
 
@@ -707,7 +707,8 @@ function listedAtFor(ageDays: number): string {
 
 export const TOKENS: Token[] = SEEDS.map((seed) => {
   const metrics = toMetrics(seed);
-  const score = computeScore(metrics);
+  // The simulated snapshot is "observed" at MOCK_NOW and scanned at the same instant.
+  const score = computeScore(metrics, { now: MOCK_NOW, asOf: MOCK_NOW });
   const accent = SECTOR_ACCENT[seed.sector];
   return {
     id: slugFor(seed.symbol),
@@ -721,7 +722,7 @@ export const TOKENS: Token[] = SEEDS.map((seed) => {
     metrics,
     sparkline: buildSeries(seed.symbol, seed.price, seed.change7d),
     score,
-    risk: riskForScore(score.total, seed.safetyFlags),
+    risk: riskFor(seed.safetyFlags),
     tags: seed.tags,
     description: seed.description,
     mint: pseudoMint(seed.symbol),

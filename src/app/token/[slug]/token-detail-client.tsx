@@ -9,11 +9,13 @@ import { SegmentedControl } from "@/components/ui/segmented";
 import { ScoreRing, Meter } from "@/components/ui/meter";
 import { PriceChart } from "@/components/charts/price-chart";
 import { ScoreRadar } from "@/components/charts/score-radar";
-import { TokenMark, ScorePill, gradeHint } from "@/components/market/token-mark";
+import { TokenMark, ScorePill, factorColor, gradeHint } from "@/components/market/token-mark";
 import { WatchStar } from "@/components/market/watch-star";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
-import { formatAge, formatAgo, formatCompact, formatCompactInt, formatDate, formatPct, formatPrice } from "@/lib/format";
+import { useScoredToken } from "@/components/providers/use-scored-tokens";
+import { isDefaultWeights } from "@/lib/score";
+import { formatAge, formatAgo, formatCompact, formatCompactInt, formatDate, formatPct, formatPrice, formatScanTime } from "@/lib/format";
 import { priceSeries } from "@/lib/selectors";
 import { cn } from "@/lib/utils";
 import type { ChartGranularity, Currency, ResearchRun, Token, Trade } from "@/lib/types";
@@ -39,7 +41,7 @@ const METRIC_GRID = (token: Token, currency: Currency) => [
 ];
 
 export function TokenDetailClient({
-  token,
+  token: baseToken,
   peers,
   research,
   trades,
@@ -49,6 +51,7 @@ export function TokenDetailClient({
   research: ResearchRun | null;
   trades: Trade[];
 }) {
+  const token = useScoredToken(baseToken);
   const { preferences } = usePreferences();
   const { has } = useWatchlist();
   const [tab, setTab] = useState<Tab>("overview");
@@ -228,24 +231,31 @@ export function TokenDetailClient({
                 <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_170px]">
                   <div>
                     <p className="text-[11px] leading-relaxed text-muted">{token.score.headline}</p>
-                    <div className="mt-2.5 space-y-1.5">
+                    <p className="mt-1 font-mono text-[9.5px] text-dim">
+                      Scanned {formatScanTime(token.score.scoredAt)} · {token.score.coverage}% of model has data
+                      {token.score.status === "partial" ? " · rescaled over available factors" : ""}
+                      {token.score.stale ? " · stale data" : ""}
+                    </p>
+                    <div className="mt-2.5 space-y-2">
                       {token.score.factors.map((factor) => (
                         <div key={factor.key} title={factor.hint}>
-                          <div className="flex items-baseline justify-between">
+                          <div className="flex items-baseline justify-between gap-2">
                             <span className="text-[10.5px] text-muted">{factor.label}</span>
-                            <span className="num font-mono text-[9.5px] text-dim">
-                              {factor.value} × {factor.weight}% = {factor.contribution}
+                            <span className="num shrink-0 font-mono text-[9.5px] text-dim">
+                              {factor.value === null
+                                ? `no data × ${factor.weight}%`
+                                : `${factor.value} × ${factor.weight}% = ${factor.contribution}`}
                             </span>
                           </div>
-                          <Meter
-                            value={factor.value}
-                            color={factor.value >= 70 ? "#b6f24a" : factor.value >= 45 ? "#ffb545" : "#ff5c7a"}
-                            height={4}
-                            className="mt-1"
-                          />
+                          <Meter value={factor.value ?? 0} color={factorColor(factor.value)} height={4} className="mt-1" />
+                          <p className="mt-0.5 text-[9.5px] leading-snug text-dim">{factor.reason}</p>
                         </div>
                       ))}
                     </div>
+                    <p className="mt-2.5 text-[9.5px] leading-snug text-dim">
+                      The Longtail Score is a research indicator, not a probability of profit or an investment
+                      recommendation. Risk flags are shown separately and do not change the score.
+                    </p>
                   </div>
                   <div className="flex flex-col items-center justify-center rounded-lg border border-line bg-white/[0.02] p-2">
                     <ScoreRadar factors={token.score.factors} color={token.accent} height={160} />
@@ -352,7 +362,7 @@ export function TokenDetailClient({
               <CardHeader
                 title="Longtail Score"
                 hint={gradeHint(token.score.grade)}
-                action={<Badge tone="outline" size="xs" mono>{token.score.grade}</Badge>}
+                action={<Badge tone="outline" size="xs" mono>{token.score.grade ?? "n/a"}</Badge>}
               />
               <div className="mt-2 flex items-center gap-3.5">
                 <ScoreRing
@@ -366,7 +376,9 @@ export function TokenDetailClient({
                   <p className="text-[10.5px] leading-relaxed text-muted">{token.score.headline}</p>
                   <div className="mt-1.5 flex items-center gap-1.5">
                     <ScorePill score={token.score.total} grade={token.score.grade} size="xs" />
-                    <span className="text-[9.5px] text-dim">fixed weights</span>
+                    <span className="text-[9.5px] text-dim">
+                      {isDefaultWeights(token.score.weights) ? "default weights" : "custom weights"}
+                    </span>
                   </div>
                 </div>
               </div>

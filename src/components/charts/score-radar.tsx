@@ -15,11 +15,14 @@ export function ScoreRadar({
 }) {
   const data = useMemo(
     () =>
-      factors.map((factor) => ({
-        factor: factor.label.split(" ")[0],
-        full: factor.label,
-        value: factor.value,
-      })),
+      // Factors without data are left off the chart rather than drawn as zero.
+      factors
+        .filter((factor) => factor.value !== null)
+        .map((factor) => ({
+          factor: factor.label.split(/[\s-]/)[0],
+          full: factor.label,
+          value: factor.value,
+        })),
     [factors],
   );
 

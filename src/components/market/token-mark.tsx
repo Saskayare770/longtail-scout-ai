@@ -47,12 +47,14 @@ export function ScorePill({
   size = "sm",
   className,
 }: {
-  score: number;
-  grade: ScoreGrade;
+  /** Null when there was not enough data to score the token. */
+  score: number | null;
+  grade: ScoreGrade | null;
   size?: "xs" | "sm" | "md";
   className?: string;
 }) {
-  const style = GRADE_STYLE[grade];
+  const scored = score !== null && grade !== null;
+  const style = scored ? GRADE_STYLE[grade] : UNSCORED_STYLE;
   return (
     <span
       className={cn(
@@ -61,13 +63,15 @@ export function ScorePill({
         className,
       )}
       style={{ backgroundColor: style.bg, color: style.fg, boxShadow: `inset 0 0 0 1px ${style.ring}` }}
-      title={`Longtail Score ${score}/100 · grade ${grade}`}
+      title={scored ? `Longtail Score ${score}/100 · grade ${grade}` : "Not enough data to score this token"}
     >
-      {score}
-      <span className="text-[9px] font-bold opacity-60">{grade}</span>
+      {scored ? score : "—"}
+      <span className="text-[9px] font-bold opacity-60">{scored ? grade : "n/a"}</span>
     </span>
   );
 }
+
+const UNSCORED_STYLE = { bg: "rgba(255,255,255,0.04)", fg: "#8b93a7", ring: "rgba(255,255,255,0.10)" };
 
 export function GradeLegend() {
   return (
@@ -85,6 +89,13 @@ export function GradeLegend() {
   );
 }
 
-export function gradeHint(grade: ScoreGrade): string {
+export function gradeHint(grade: ScoreGrade | null): string {
+  if (grade === null) return "Insufficient data";
   return grade === "A" ? "Strong" : grade === "B" ? "Solid" : grade === "C" ? "Watch" : "Fragile";
+}
+
+/** Meter colour for a score factor: grey when it has no data, else lime / amber / rose by strength. */
+export function factorColor(value: number | null): string {
+  if (value === null) return "rgba(255,255,255,0.12)";
+  return value >= 70 ? "#b6f24a" : value >= 45 ? "#ffb545" : "#ff5c7a";
 }

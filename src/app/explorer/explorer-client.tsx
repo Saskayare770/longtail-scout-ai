@@ -9,8 +9,10 @@ import { SegmentedControl } from "@/components/ui/segmented";
 import { TextInput, Select, RangeInput } from "@/components/ui/controls";
 import { TokenTable } from "@/components/market/token-table";
 import { GradeLegend } from "@/components/market/token-mark";
+import { useScoredTokens } from "@/components/providers/use-scored-tokens";
 import { formatCompact } from "@/lib/format";
-import { SECTORS } from "@/lib/mock/tokens";
+import { averageScore } from "@/lib/score";
+import { sectorsIn } from "@/lib/selectors";
 import { cn } from "@/lib/utils";
 import type { Sector, Token, TokenTier } from "@/lib/types";
 
@@ -31,7 +33,9 @@ const RISK_OPTIONS = [
   { value: "high", label: "High only" },
 ];
 
-export function ExplorerClient({ tokens }: { tokens: Token[] }) {
+export function ExplorerClient({ tokens: baseTokens }: { tokens: Token[] }) {
+  const tokens = useScoredTokens(baseTokens);
+  const sectors = useMemo(() => sectorsIn(tokens), [tokens]);
   const [query, setQuery] = useState("");
   const [tier, setTier] = useState<TierFilter>("all");
   const [risk, setRisk] = useState<RiskFilter>("all");
@@ -50,7 +54,7 @@ export function ExplorerClient({ tokens }: { tokens: Token[] }) {
       if (risk === "medium" && token.risk === "low") return false;
       if (risk === "high" && token.risk !== "high") return false;
       if (sector !== "all" && token.sector !== sector) return false;
-      if (token.score.total < minScore) return false;
+      if (minScore > 0 && (token.score.total === null || token.score.total < minScore)) return false;
       if (verifiedOnly && !token.verified) return false;
       return true;
     });
@@ -60,8 +64,7 @@ export function ExplorerClient({ tokens }: { tokens: Token[] }) {
     const cap = filtered.reduce((acc, token) => acc + token.metrics.marketCap, 0);
     const volume = filtered.reduce((acc, token) => acc + token.metrics.volume24h, 0);
     const liquidity = filtered.reduce((acc, token) => acc + token.metrics.liquidity, 0);
-    const avgScore =
-      filtered.length > 0 ? filtered.reduce((acc, token) => acc + token.score.total, 0) / filtered.length : 0;
+    const avgScore = averageScore(filtered);
     return { cap, volume, liquidity, avgScore };
   }, [filtered]);
 
@@ -107,7 +110,7 @@ export function ExplorerClient({ tokens }: { tokens: Token[] }) {
           { label: "Filtered market cap", value: `$${formatCompact(stats.cap)}` },
           { label: "24h volume", value: `$${formatCompact(stats.volume)}` },
           { label: "Pool liquidity", value: `$${formatCompact(stats.liquidity)}` },
-          { label: "Average score", value: stats.avgScore ? stats.avgScore.toFixed(1) : "—" },
+          { label: "Average score", value: stats.avgScore !== null ? stats.avgScore.toFixed(1) : "—" },
         ].map((item) => (
           <Card key={item.label} className="p-3.5">
             <p className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-dim">{item.label}</p>
@@ -145,7 +148,7 @@ export function ExplorerClient({ tokens }: { tokens: Token[] }) {
                 ariaLabel="Sector"
                 value={sector}
                 onChange={(value) => setSector(value as Sector | "all")}
-                options={[{ value: "all", label: "All sectors" }, ...SECTORS.map((item) => ({ value: item, label: item }))]}
+                options={[{ value: "all", label: "All sectors" }, ...sectors.map((item) => ({ value: item, label: item }))]}
                 className="w-[7.5rem]"
               />
               <Select

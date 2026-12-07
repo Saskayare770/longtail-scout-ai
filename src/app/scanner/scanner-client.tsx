@@ -7,15 +7,16 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { Badge, ToneDot } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch, RangeInput, Select } from "@/components/ui/controls";
-import { TokenMark, ScorePill, gradeHint } from "@/components/market/token-mark";
+import { TokenMark, ScorePill, factorColor, gradeHint } from "@/components/market/token-mark";
 import { WatchStar } from "@/components/market/watch-star";
 import { Sparkline } from "@/components/ui/sparkline";
 import { Meter } from "@/components/ui/meter";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
-import { formatAge, formatCompactInt, formatPct, formatPrice } from "@/lib/format";
-import { filterLongtail } from "@/lib/selectors";
-import { SECTORS } from "@/lib/mock/tokens";
+import { formatAge, formatCompactInt, formatPct, formatPrice, formatScanTime } from "@/lib/format";
+import { useScoredTokens } from "@/components/providers/use-scored-tokens";
+import { scoreSortValue } from "@/lib/score";
+import { filterLongtail, sectorsIn } from "@/lib/selectors";
 import { cn } from "@/lib/utils";
 import type { Sector, Token } from "@/lib/types";
 
@@ -28,7 +29,9 @@ const SORT_OPTIONS = [
   { value: "ageDays", label: "Oldest first" },
 ];
 
-export function ScannerClient({ tokens }: { tokens: Token[] }) {
+export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
+  const tokens = useScoredTokens(baseTokens);
+  const sectors = useMemo(() => sectorsIn(tokens), [tokens]);
   const { preferences, updateSection } = usePreferences();
   const { push } = useToast();
   const [sort, setSort] = useState<SortMode>("score");
@@ -39,7 +42,7 @@ export function ScannerClient({ tokens }: { tokens: Token[] }) {
   const results = useMemo(() => {
     const base = filterLongtail(tokens, filters);
     const sorted = [...base].sort((a, b) => {
-      if (sort === "score") return b.score.total - a.score.total;
+      if (sort === "score") return scoreSortValue(b.score) - scoreSortValue(a.score);
       if (sort === "change24h") return b.metrics.change24h - a.metrics.change24h;
       if (sort === "liquidity") return b.metrics.liquidity - a.metrics.liquidity;
       return b.metrics.ageDays - a.metrics.ageDays;
@@ -170,7 +173,7 @@ export function ScannerClient({ tokens }: { tokens: Token[] }) {
             <div className="border-t border-line pt-3">
               <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">Sectors</p>
               <div className="flex flex-wrap gap-1">
-                {SECTORS.map((sector) => {
+                {sectors.map((sector) => {
                   const active = filters.sectors.includes(sector);
                   return (
                     <button
@@ -353,7 +356,7 @@ export function ScannerClient({ tokens }: { tokens: Token[] }) {
                     Score · {gradeHint(selected.score.grade)}
                   </p>
                   <div className="mt-1 flex items-baseline gap-2">
-                    <span className="num text-[30px] font-semibold leading-none text-ink">{selected.score.total}</span>
+                    <span className="num text-[30px] font-semibold leading-none text-ink">{selected.score.total ?? "—"}</span>
                     <span className="text-[10px] text-dim">/ 100</span>
                     <ScorePill score={selected.score.total} grade={selected.score.grade} size="xs" className="ml-1" />
                   </div>
@@ -364,6 +367,10 @@ export function ScannerClient({ tokens }: { tokens: Token[] }) {
                     <span>Turnover {(selected.metrics.turnover * 100).toFixed(1)}%</span>
                     <span>Flags {selected.metrics.safetyFlags}</span>
                   </div>
+                  <p className="mt-2 font-mono text-[9px] text-dim">
+                    Scanned {formatScanTime(selected.score.scoredAt)} · {selected.score.coverage}% of model has data
+                    {selected.score.stale ? " · stale data" : ""}
+                  </p>
                 </div>
                 <div>
                   <p className="mb-1.5 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-dim">
@@ -371,16 +378,14 @@ export function ScannerClient({ tokens }: { tokens: Token[] }) {
                   </p>
                   <div className="space-y-1">
                     {selected.score.factors.map((factor) => (
-                      <div key={factor.key} className="flex items-center gap-2">
+                      <div
+                        key={factor.key}
+                        className="flex items-center gap-2"
+                        title={`${factor.hint}\n${factor.reason}`}
+                      >
                         <span className="w-[6.5rem] shrink-0 truncate text-[9.5px] text-muted">{factor.label}</span>
-                        <Meter
-                          value={factor.value}
-                          color={
-                            factor.value >= 70 ? "#b6f24a" : factor.value >= 45 ? "#ffb545" : "#ff5c7a"
-                          }
-                          height={4}
-                        />
-                        <span className="num w-6 text-right font-mono text-[9px] text-dim">{factor.value}</span>
+                        <Meter value={factor.value ?? 0} color={factorColor(factor.value)} height={4} />
+                        <span className="num w-6 text-right font-mono text-[9px] text-dim">{factor.value ?? "n/a"}</span>
                       </div>
                     ))}
                   </div>

@@ -55,7 +55,7 @@ These keep the app consistent and deterministic. Pull requests that break them w
 **Data and architecture**
 
 - Screens never import `@/lib/mock/*` directly. They go through `resolveProvider()` in `src/lib/data/mock-provider.ts`, which implements `DataProvider` from `src/lib/data/provider.ts`.
-- The Longtail Score is the pure function `computeScore` in `src/lib/score.ts`. Its weights are fixed (liquidity 25, holders 20, momentum 20, maturity 15, social 12, safety 8). Don't move scoring logic into components.
+- The Longtail Score is the pure function `computeScore` in `src/lib/score.ts`. Default weights are volume 30, momentum 20, liquidity quality 20, data quality 15, market-cap suitability 15; users can change them, and any set must add up to 100. Missing data must stay `null` — never substitute 0. Risk flags stay separate from the score. Don't move scoring logic into components.
 - All mock timestamps derive from `MOCK_NOW` in `src/lib/mock/clock.ts`.
 - Mock series use the seeded PRNG (`hashString` + `seededRandom` in `src/lib/utils.ts`). Never use `Math.random()` in data modules — it breaks hydration.
 - Currency conversion uses the fixed FX table in `src/lib/currency.ts`. USD is the default.
