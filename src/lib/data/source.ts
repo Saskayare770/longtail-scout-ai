@@ -10,6 +10,10 @@ export interface SourceInfo {
   liveAvailable: boolean;
   /** Set when the live source failed while loading shared shell data. */
   error: string | null;
+  /** The last refresh failed and older data (at most 15 minutes) is shown. */
+  stale?: boolean;
+  /** Part of the data is still missing (e.g. sectors or liquidity loading). */
+  partial?: boolean;
 }
 
 /** Client-side: remember a source choice for a year, then let the server re-render. */

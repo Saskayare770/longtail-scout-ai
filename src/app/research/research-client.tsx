@@ -14,10 +14,10 @@ import { formatAgo, orDash, formatCompact } from "@/lib/format";
 import { RESEARCH_PROMPT_SUGGESTIONS } from "@/lib/mock/research";
 import { averageScore, scoreSortValue } from "@/lib/score";
 import type { ResearchRun, Token } from "@/lib/types";
-import { compareNullable } from "@/lib/utils";
+import { compareNullable, hashString, seededRandom } from "@/lib/utils";
 
-/** Builds a plausible structured thesis from the user's prompt + dataset. */
-function synthesizeRun(query: string, tokens: Token[], runId: string, agoMinutes = 0): ResearchRun {
+/** Builds a plausible structured thesis from the user's prompt + the simulated dataset. */
+function synthesizeRun(query: string, tokens: Token[], runId: string, model: string, agoMinutes = 0): ResearchRun {
   const term = query.toLowerCase();
   const matched = tokens.filter(
     (token) =>
@@ -45,10 +45,12 @@ function synthesizeRun(query: string, tokens: Token[], runId: string, agoMinutes
     status: "complete",
     createdAt: new Date().toISOString(),
     agoMinutes,
-    runtimeSeconds: 38 + Math.round(Math.random() * 40),
+    // Seeded from the run, like the rest of the simulated data (no Math.random).
+    runtimeSeconds: 38 + Math.round(seededRandom(hashString(`${runId}:${query}`))() * 40),
     // No scored tokens means no score support: stay at the base confidence.
     confidence: Math.min(0.95, 0.52 + (avgScore ?? 0) / 260),
-    model: "scout-deep",
+    // The model the user picked for this run, not a fixed label.
+    model,
     summary: `${pool.length} candidates share this thesis. ${top.symbol} ranks highest on the composite (${top.score.total ?? "not scored"}) and ${deepest.symbol} holds the deepest pool at ${usd(deepest.metrics.liquidity)}, so it is the realistic entry. ${hottest.symbol} carries the momentum but the weakest exit depth relative to volume.`,
     thesis: [
       `${deepest.symbol} has ${usd(deepest.metrics.liquidity)} of pool depth against ${orDash(deepest.metrics.turnover, (turnover) => `${(turnover * 100).toFixed(1)}%`)} turnover — depth is not the constraint.`,
@@ -286,7 +288,8 @@ export function ResearchClient({
     setRunning(true);
 
     timerRef.current = window.setTimeout(() => {
-      const finished = synthesizeRun(query, tokens, placeholderId);
+      // Same model as the placeholder, even if the selection changes while the run is in flight.
+      const finished = synthesizeRun(query, tokens, placeholderId, placeholder.model);
       setHistory((current) => current.map((run) => (run.id === placeholderId ? finished : run)));
       setRunning(false);
       push({
@@ -313,10 +316,13 @@ export function ResearchClient({
         }
         actions={
           <>
-            <Badge tone="violet" size="sm" mono>
-              <ToneDot tone="violet" />
-              {preferences.ai.model}
-            </Badge>
+            {/* On live data no model runs, so naming one would imply it does. */}
+            {isLive ? null : (
+              <Badge tone="violet" size="sm" mono>
+                <ToneDot tone="violet" />
+                {preferences.ai.model}
+              </Badge>
+            )}
             <Badge tone="outline" size="sm" mono>
               {stats.complete} complete
             </Badge>
@@ -409,57 +415,68 @@ export function ResearchClient({
         </div>
 
         <div className="flex flex-col gap-2.5">
-          <Card className="h-fit">
-            <div className="p-3.5">
-              <CardHeader title="Run settings" hint="Persisted to your AI preferences" />
-              <div className="mt-1 space-y-2.5">
-                <div>
-                  <p className="mb-1 text-[10px] uppercase tracking-[0.1em] text-dim">Model</p>
-                  <Select
-                    ariaLabel="Research model"
-                    value={preferences.ai.model}
-                    onChange={onModelChange}
-                    options={[
-                      { value: "scout-fast", label: "Scout Fast" },
-                      { value: "scout-deep", label: "Scout Deep" },
-                      { value: "scout-research", label: "Scout Research" },
-                    ]}
-                  />
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] uppercase tracking-[0.1em] text-dim">Depth</span>
-                  <span className="font-mono text-[10px] capitalize text-muted">{preferences.ai.depth}</span>
-                </div>
-                <Switch
-                  checked={preferences.ai.includeRisks}
-                  onChange={(value) => updateSection("ai", { includeRisks: value })}
-                  label="Include risks"
-                  description="Always surface downside before signals."
-                />
-                <Switch
-                  checked={preferences.ai.citeSources}
-                  onChange={(value) => updateSection("ai", { citeSources: value })}
-                  label="Cite sources"
-                  description="Attach provenance to each claim."
-                />
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] uppercase tracking-[0.1em] text-dim">Temperature</span>
-                    <span className="num font-mono text-[10px] text-muted">{preferences.ai.temperature.toFixed(1)}</span>
+          {isLive ? (
+            <Card className="h-fit">
+              <div className="p-3.5">
+                <CardHeader title="AI model" hint="Not connected" />
+                <p className="mt-2 text-[10.5px] leading-relaxed text-muted">
+                  AI research is not connected yet — no model runs on live data.
+                </p>
+              </div>
+            </Card>
+          ) : (
+            <Card className="h-fit">
+              <div className="p-3.5">
+                <CardHeader title="Run settings" hint="Persisted to your AI preferences" />
+                <div className="mt-1 space-y-2.5">
+                  <div>
+                    <p className="mb-1 text-[10px] uppercase tracking-[0.1em] text-dim">Model</p>
+                    <Select
+                      ariaLabel="Research model"
+                      value={preferences.ai.model}
+                      onChange={onModelChange}
+                      options={[
+                        { value: "scout-fast", label: "Scout Fast" },
+                        { value: "scout-deep", label: "Scout Deep" },
+                        { value: "scout-research", label: "Scout Research" },
+                      ]}
+                    />
                   </div>
-                  <Meter
-                    value={preferences.ai.temperature * 100}
-                    color="var(--color-violet)"
-                    height={4}
-                    className="mt-1"
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] uppercase tracking-[0.1em] text-dim">Depth</span>
+                    <span className="font-mono text-[10px] capitalize text-muted">{preferences.ai.depth}</span>
+                  </div>
+                  <Switch
+                    checked={preferences.ai.includeRisks}
+                    onChange={(value) => updateSection("ai", { includeRisks: value })}
+                    label="Include risks"
+                    description="Always surface downside before signals."
                   />
-                  <p className="mt-1 text-[9px] leading-relaxed text-dim">
-                    Lower values keep theses tighter to the data; higher values explore more speculative threads.
-                  </p>
+                  <Switch
+                    checked={preferences.ai.citeSources}
+                    onChange={(value) => updateSection("ai", { citeSources: value })}
+                    label="Cite sources"
+                    description="Attach provenance to each claim."
+                  />
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] uppercase tracking-[0.1em] text-dim">Temperature</span>
+                      <span className="num font-mono text-[10px] text-muted">{preferences.ai.temperature.toFixed(1)}</span>
+                    </div>
+                    <Meter
+                      value={preferences.ai.temperature * 100}
+                      color="var(--color-violet)"
+                      height={4}
+                      className="mt-1"
+                    />
+                    <p className="mt-1 text-[9px] leading-relaxed text-dim">
+                      Lower values keep theses tighter to the data; higher values explore more speculative threads.
+                    </p>
+                  </div>
                 </div>
               </div>
-            </div>
-          </Card>
+            </Card>
+          )}
 
           <Card>
             <div className="p-3.5">

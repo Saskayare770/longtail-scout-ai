@@ -17,7 +17,7 @@ import { Badge, ToneDot } from "@/components/ui/badge";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { ScoreRing } from "@/components/ui/meter";
 import { Sparkline } from "@/components/ui/sparkline";
-import { formatCompact, formatCompactInt, formatPct, formatPrice, orDash, formatScanTime } from "@/lib/format";
+import { formatCompact, formatCompactInt, formatMoneyCompact, formatPct, formatPrice, orDash, formatScanTime } from "@/lib/format";
 import { marketWindow } from "@/lib/mock/market";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
@@ -128,7 +128,7 @@ export function OverviewClient({
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
         <KpiTile
           label={isMock ? "Total market cap" : "Tracked tokens cap"}
-          value={orDash(market.totalMarketCap, (cap) => `$${formatCompact(cap)}`)}
+          value={orDash(market.totalMarketCap, (cap) => formatMoneyCompact(cap, preferences.currency))}
           change={market.change24h ?? undefined}
           changeLabel="vs 24h"
           accent="var(--color-orange)"
@@ -137,7 +137,7 @@ export function OverviewClient({
         />
         <KpiTile
           label="24h volume"
-          value={orDash(market.volume24h, (volume) => `$${formatCompact(volume)}`)}
+          value={orDash(market.volume24h, (volume) => formatMoneyCompact(volume, preferences.currency))}
           change={market.change7d ?? undefined}
           changeLabel="7d change"
           accent="var(--color-cyan)"
@@ -255,12 +255,14 @@ export function OverviewClient({
         <Card className="min-w-0">
           <div className="flex items-center justify-between p-3.5 pb-2">
             <CardHeader
-              title={isMock ? "Live scanner signals" : "Scanner signals"}
+              title="Scanner signals"
               hint={isMock ? "Ranked by strength · simulated feed" : "Derived from live CoinGecko metrics"}
             />
             <div className="flex items-center gap-1.5">
-              <ToneDot tone="mint" pulse />
-              <span className="text-[9.5px] font-medium uppercase tracking-[0.12em] text-mint">live</span>
+              <ToneDot tone={isMock ? "amber" : "mint"} pulse={!isMock} />
+              <span className={cn("text-[9.5px] font-medium uppercase tracking-[0.12em]", isMock ? "text-amber" : "text-mint")}>
+                {isMock ? "simulated" : "live"}
+              </span>
             </div>
           </div>
           <SignalFeed signals={topSignals} tokens={tokens} />
@@ -269,7 +271,7 @@ export function OverviewClient({
               href="/scanner"
               className="text-[10.5px] font-medium text-muted hover:text-accent pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
             >
-              View all {signals.length} signals →
+              Open scanner ({signals.length} signals) →
             </Link>
           </div>
         </Card>

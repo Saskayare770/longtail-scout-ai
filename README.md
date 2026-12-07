@@ -134,15 +134,15 @@ The UI never mixes the two: the badge in the top bar, the sidebar and the footer
 | Data | CoinGecko endpoint | Cache |
 | --- | --- | --- |
 | Coin list (~1,500 coins): logo, price, 1h/24h/7d change, market cap, FDV, volume, 7-day sparkline | `/coins/markets?category=solana-ecosystem` (6 × 250) | 10 min |
-| Coin → Solana mint map, sector membership | `/coins/list?include_platform=true`, category lists | 1 day |
-| On-chain liquidity for coins with a mint | `/onchain/networks/solana/tokens/multi/{addresses}` | 15 min |
+| Coin → Solana mint map, sector membership | `/coins/list?include_platform=true`, category lists (incl. `solana-meme-coins`) | 1 day |
+| On-chain liquidity for coins with a mint | `/onchain/networks/solana/tokens/multi/{addresses}` | 1 h |
 | Trending on-chain tokens not on the coin list | `/onchain/networks/solana/trending_pools` (2 pages) | 5 min |
-| Coin page: About, links, ATH/ATL, supply, price history | `/coins/{id}`, `/coins/{id}/market_chart` | 5–30 min |
+| Coin page: About, links, ATH/ATL, supply, price history (7-day and 90-day series; 24H comes from the 7-day hourly points) | `/coins/{id}`, `/coins/{id}/market_chart` | 5–30 min |
 | Holders, mint/freeze authority, honeypot, GeckoTerminal score, categories | `/onchain/networks/solana/tokens/{address}/info` | 1 h |
 | Token page: price chart and 7-day change | `/onchain/.../tokens/{address}/ohlcv/{day,hour}` | 5–15 min |
-| Token page: recent trades | `/onchain/networks/solana/pools/{pool}/trades` | 1 min |
+| Token page: recent trades | `/onchain/networks/solana/pools/{pool}/trades` | 2 min |
 | SOL price and chart | `/simple/price`, `/coins/solana/market_chart` | 5–60 min |
-| New on Solana: brand-new pools | `/onchain/networks/solana/new_pools` (3 pages) | 2 min |
+| New on Solana: brand-new pools | `/onchain/networks/solana/new_pools` (3 pages) | 3 min |
 
 **DexScreener** (`https://api.dexscreener.com`, free, no key, no credentials sent):
 
@@ -155,7 +155,7 @@ The UI never mixes the two: the badge in the top bar, the sidebar and the footer
 
 DexScreener allows about 60 requests a minute on the profile/boost endpoints and 300 on pair endpoints. The new-listings feed is rebuilt at most once a minute per server and shared by all visitors, so a page view does not add requests. DexScreener data is only shown when it comes back; if it fails, the list keeps the CoinGecko pools and the DexScreener source counts show 0.
 
-The coin list is built at most once a minute per server and shared by all visitors; a cold build waits at most ~20 seconds and keeps filling the cache in the background. Expected use is roughly 5–8k credits a day — inside a 500k/month plan. Token pages only accept tracked coin ids or real Solana mints; unknown slugs return 404 without calling CoinGecko. The key is sent only in the `x-cg-pro-api-key` header to the fixed Pro API host.
+The coin list is built at most once a minute per server and shared by all visitors; a cold build waits at most ~20 seconds and keeps filling the cache in the background. Expected use is roughly 5–8k credits a day — inside a 500k/month plan. Token pages only accept tracked coin ids or real Solana mints. A mint the app does not track is first checked on the free DexScreener API; CoinGecko is only asked about mints that trade somewhere, at most 60 new lookups a minute per server, and each visitor can open at most 40 token pages a minute (`src/proxy.ts`). If a refresh fails, the last list is shown for at most 15 minutes and the top bar says "Live · delayed"; while sectors or liquidity are still loading it says "Live · partial". After an auth error or a persistent rate limit, CoinGecko calls pause briefly instead of piling up. The key is sent only in the `x-cg-pro-api-key` header to the fixed Pro API host.
 
 **Not available from CoinGecko**, so shown as "—" or left out on live data: social activity (the "Longtail heat" index), Solana-ecosystem total market cap, new-pool counts, and week-over-week history. Signals on live data are rule-based (e.g. 24h volume above market cap, a 10%+ hourly move, a pool younger than two days) and state the measured value — no narrative is invented.
 

@@ -7,7 +7,7 @@ import { ScorePill } from "@/components/market/token-mark";
 import { TokenMark } from "@/components/market/token-mark";
 import { WatchStar } from "@/components/market/watch-star";
 import { Badge } from "@/components/ui/badge";
-import { formatAge, formatCompact, formatCompactInt, formatPct, formatPrice, orDash } from "@/lib/format";
+import { formatAge, formatCompactInt, formatMoneyCompact, formatPct, formatPrice, orDash } from "@/lib/format";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { cn, compareNullable } from "@/lib/utils";
 import type { Token } from "@/lib/types";
@@ -215,10 +215,10 @@ export function TokenTable({
                   )}
                 </td>
                 <td className={cn("num px-2.5 py-2 text-right font-mono text-[11px] text-muted", HIDE_CLASS.md)}>
-                  {orDash(token.metrics.turnover, (turnover) => formatPct(turnover * 100, { signed: false, decimals: 0 }))}
+                  {orDash(token.metrics.volume24h, (volume) => formatMoneyCompact(volume, preferences.currency))}
                 </td>
                 <td className={cn("num px-2.5 py-2 text-right font-mono text-[11px] text-muted", HIDE_CLASS.lg)}>
-                  {orDash(token.metrics.liquidity, (liquidity) => `$${formatCompact(liquidity)}`)}
+                  {orDash(token.metrics.liquidity, (liquidity) => formatMoneyCompact(liquidity, preferences.currency))}
                 </td>
                 <td className={cn("num px-2.5 py-2 text-right font-mono text-[11px] text-muted", HIDE_CLASS.lg)}>
                   {orDash(token.metrics.holders, formatCompactInt)}
@@ -230,7 +230,7 @@ export function TokenTable({
                   <ScorePill score={token.score.total} grade={token.score.grade} />
                 </td>
                 <td className="py-2 pl-1 pr-3.5">
-                  <WatchStar tokenId={token.id} symbol={token.symbol} />
+                  <WatchStar tokenId={token.id} symbol={token.symbol} name={token.name} />
                 </td>
               </tr>
             ))}

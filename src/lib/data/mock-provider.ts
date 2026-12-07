@@ -35,6 +35,11 @@ export const mockProvider: DataProvider = {
     return [];
   },
 
+  async getStatus() {
+    // Simulated data is never stale or partial.
+    return { stale: false, partial: false, asOf: null };
+  },
+
   async getTrades(tokenId: string) {
     const token = TOKEN_BY_SLUG.get(tokenId);
     if (!token || token.metrics.price === null) return [] satisfies Trade[];

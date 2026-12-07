@@ -197,6 +197,13 @@ describe("signalsFrom", () => {
     const quiet = toToken(snapshot({ volume24h: null, change1h: null, liquidity: null, ageDays: null, marketCap: null }));
     expect(signalsFrom([quiet])).toEqual([]);
   });
+
+  it("labels young pools as such and carries the data time instead of a fake 'just now'", () => {
+    const young = toToken(snapshot({ ageDays: 1 }));
+    const signal = signalsFrom([young]).find((item) => item.id.endsWith(":new"));
+    expect(signal?.kind).toBe("young_pool");
+    for (const item of signalsFrom([young])) expect(item.asOf).toBe(young.dataAsOf);
+  });
 });
 
 describe("snapshotFromTokenData", () => {

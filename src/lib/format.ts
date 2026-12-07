@@ -98,8 +98,24 @@ export function formatInt(value: number): string {
   return Math.round(value).toLocaleString("en-US");
 }
 
+/**
+ * Compact count: "986", "1.3K", "2K". Counts are whole numbers, so values under
+ * 1,000 round to an integer. Use `formatCompact` for ratios and other fractions.
+ */
 export function formatCompactInt(value: number): string {
-  return compactNumber(value, 1).replace(".0", "");
+  const rounded = Math.round(value);
+  // `String(-0)` is "0", so a tiny negative never renders as "-0".
+  if (Math.abs(rounded) < 1000) return String(rounded);
+  // Only a ".0" directly before the unit suffix is redundant ("2.0K" → "2K").
+  return compactNumber(rounded, 1).replace(/\.0(?=[KMBT]$)/, "");
+}
+
+/**
+ * Compact money in the display currency, for market cap, volume, liquidity and
+ * totals: "$1.2B", "€1.11B", "◎ 20.5M". Negative values keep their sign.
+ */
+export function formatMoneyCompact(valueUsd: number, currency: Currency): string {
+  return formatMoney(valueUsd, currency, { compact: true, signed: valueUsd < 0 });
 }
 
 export function formatSol(valueUsd: number): string {

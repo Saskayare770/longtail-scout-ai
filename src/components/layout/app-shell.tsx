@@ -9,7 +9,7 @@ import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { formatPct, formatPrice } from "@/lib/format";
 import type { PaletteToken } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const TITLES: Record<string, { title: string; sub: string }> = {
   "/": { title: "Market Overview", sub: "Long-tail intelligence across the Solana ecosystem" },
@@ -41,14 +41,44 @@ export function AppShell({
 }) {
   const pathname = usePathname();
   const { items } = useWatchlist();
-  // Count only saved tokens the active source knows about (simulated ids don't exist in live data).
-  const count = useMemo(() => {
-    const known = new Set(tokens.map((token) => token.id));
-    return items.filter((item) => known.has(item.tokenId)).length;
-  }, [items, tokens]);
+  // Same number as the Watchlist page's "saved" count, including tokens outside the current list.
+  const count = items.length;
   const live = source.active === "coingecko";
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
+
+  // The mobile drawer is a modal dialog: focus moves in, Escape and Tab stay inside, focus returns on close.
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const drawer = drawerRef.current;
+    const menuButton = menuButtonRef.current;
+    drawer?.querySelector<HTMLElement>("[data-drawer-close]")?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileOpen(false);
+        return;
+      }
+      if (event.key !== "Tab" || !drawer) return;
+      const focusable = [...drawer.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      menuButton?.focus();
+    };
+  }, [mobileOpen]);
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -64,7 +94,7 @@ export function AppShell({
   const isTokenDetail = pathname.startsWith("/token/");
   const meta = TITLES[pathname] ?? {
     title: isTokenDetail ? "Token Detail" : "Longtail Scout",
-    sub: isTokenDetail ? "Full profile, score breakdown and AI thesis" : "Solana long-tail intelligence",
+    sub: isTokenDetail ? "Full profile, price chart, score breakdown and risk" : "Solana long-tail intelligence",
   };
 
   return (
@@ -75,8 +105,25 @@ export function AppShell({
 
       {mobileOpen ? (
         <div className="fixed inset-0 z-[70] lg:hidden">
-          <div className="absolute inset-0 bg-void/75 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
-          <div className="relative h-full w-[248px] animate-[fade-in_0.15s_ease] shadow-2xl">
+          <div className="absolute inset-0 bg-void/75 backdrop-blur-sm" onClick={() => setMobileOpen(false)} aria-hidden />
+          <div
+            ref={drawerRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Navigation"
+            className="relative h-full w-[248px] animate-[fade-in_0.15s_ease] shadow-2xl"
+          >
+            <button
+              type="button"
+              data-drawer-close
+              aria-label="Close navigation"
+              onClick={() => setMobileOpen(false)}
+              className="absolute right-2 top-3 z-10 grid size-8 place-items-center rounded-lg text-muted ring-1 ring-inset ring-line hover:text-ink pointer-coarse:size-9"
+            >
+              <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
+                <path d="M4 4l8 8M12 4l-8 8" strokeLinecap="round" />
+              </svg>
+            </button>
             <Sidebar mobile source={source} watchCount={count} onNavigate={() => setMobileOpen(false)} />
           </div>
         </div>
@@ -86,8 +133,11 @@ export function AppShell({
         <header className="sticky top-0 z-40 border-b border-line bg-void/80 backdrop-blur-xl">
           <div className="flex h-14 items-center gap-3 px-4 sm:px-5 lg:px-6">
             <button
+              ref={menuButtonRef}
               type="button"
               aria-label="Open navigation"
+              aria-expanded={mobileOpen}
+              aria-haspopup="dialog"
               onClick={() => setMobileOpen(true)}
               className="grid size-8 place-items-center rounded-lg text-muted ring-1 ring-inset ring-line hover:text-ink lg:hidden"
             >
@@ -150,16 +200,32 @@ export function AppShell({
 
               <Link
                 href="/settings"
-                title={live ? (source.error ? `Live data error: ${source.error}` : "Live data from CoinGecko") : "Simulated dataset"}
+                title={
+                  live
+                    ? source.error
+                      ? `Live data error: ${source.error}`
+                      : source.stale
+                        ? "Live data is delayed: the last refresh failed, showing data up to 15 minutes old"
+                        : source.partial
+                          ? "Live data is partial: some sources are still loading"
+                          : "Live data from CoinGecko"
+                    : "Simulated dataset"
+                }
                 className="flex items-center gap-1.5 rounded-lg border border-line bg-panel/70 px-2 py-1 pointer-coarse:min-h-9"
               >
                 <span
                   className={cn(
                     "size-1.5 animate-[pulse-dot_2s_ease-in-out_infinite] rounded-full",
-                    live ? (source.error ? "bg-rose text-rose" : "bg-mint text-mint") : "bg-amber text-amber",
+                    live
+                      ? source.error
+                        ? "bg-rose text-rose"
+                        : source.stale || source.partial
+                          ? "bg-amber text-amber"
+                          : "bg-mint text-mint"
+                      : "bg-amber text-amber",
                   )}
                 />
-                <span className="text-[10px] font-medium text-muted">{live ? (source.error ? "Live · error" : "Live") : "Mock"}</span>
+                <span className="text-[10px] font-medium text-muted">{live ? (source.error ? "Live · error" : source.stale ? "Live · delayed" : source.partial ? "Live · partial" : "Live") : "Mock"}</span>
               </Link>
             </div>
           </div>

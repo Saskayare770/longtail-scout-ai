@@ -158,18 +158,36 @@ export function Sidebar({
             <span
               className={cn(
                 "size-1.5 animate-[pulse-dot_2s_ease-in-out_infinite] rounded-full",
-                live ? (source.error ? "bg-rose text-rose" : "bg-mint text-mint") : "bg-amber text-amber",
+                live
+                  ? source.error
+                    ? "bg-rose text-rose"
+                    : source.stale || source.partial
+                      ? "bg-amber text-amber"
+                      : "bg-mint text-mint"
+                  : "bg-amber text-amber",
               )}
             />
             <span className="text-[10px] font-medium text-ink">
-              {live ? (source.error ? "Live data unavailable" : "Live data") : "Simulation mode"}
+              {live
+                ? source.error
+                  ? "Live data unavailable"
+                  : source.stale
+                    ? "Live data delayed"
+                    : source.partial
+                      ? "Live data partial"
+                      : "Live data"
+                : "Simulation mode"}
             </span>
           </div>
           <p className="mt-0.5 text-[9.5px] leading-relaxed text-dim">
             {live
               ? source.error
                 ? "CoinGecko could not be reached · retrying on next load"
-                : "CoinGecko Pro API · Solana on-chain"
+                : source.stale
+                  ? "Last refresh failed · showing data up to 15 min old"
+                  : source.partial
+                    ? "Some sources still loading · sectors or liquidity may be incomplete"
+                    : "CoinGecko Pro API · Solana on-chain"
               : source.liveAvailable
                 ? "Mock dataset · switch to live in Settings"
                 : "Mock dataset · no API key configured"}

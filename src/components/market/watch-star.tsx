@@ -7,11 +7,14 @@ import { cn } from "@/lib/utils";
 export function WatchStar({
   tokenId,
   symbol,
+  name,
   size = "sm",
   withLabel,
 }: {
   tokenId: string;
   symbol?: string;
+  /** Saved with the item so the watchlist can label it if the token leaves the current list. */
+  name?: string;
   size?: "sm" | "md";
   withLabel?: boolean;
 }) {
@@ -22,7 +25,7 @@ export function WatchStar({
   const onClick = (event: React.MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    toggle(tokenId);
+    toggle(tokenId, { symbol, name });
     push({
       title: active ? `Removed ${symbol ?? "token"} from watchlist` : `Added ${symbol ?? "token"} to watchlist`,
       description: active ? "Alerts for this token are now off." : "You’ll see it in Watchlist and scanner highlights.",

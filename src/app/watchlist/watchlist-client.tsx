@@ -13,11 +13,39 @@ import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { useScoredTokens } from "@/components/providers/use-scored-tokens";
+import { CURRENCY_SYMBOL, convertFromUsd } from "@/lib/currency";
 import { averageScore } from "@/lib/score";
 import { sumKnown } from "@/lib/selectors";
-import { formatCompact, formatDate, formatPct, formatPrice, orDash } from "@/lib/format";
+import {
+  formatDate,
+  formatMoneyCompact,
+  formatPct,
+  formatPrice,
+  formatUsdFromCurrency,
+  orDash,
+  shortAddress,
+} from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { Token } from "@/lib/types";
+import type { Currency, Token, WatchItem } from "@/lib/types";
+
+/**
+ * A stored USD threshold, shown in the display currency. Rounded to 12 significant
+ * digits so a typed "0.09" comes back as 0.09, not 0.09000000000000001.
+ */
+function thresholdInput(usd: number | null, currency: Currency): number | "" {
+  if (usd === null) return "";
+  return Number(convertFromUsd(usd, currency).toPrecision(12));
+}
+
+/** Input in the display currency → the USD threshold that is stored (null when cleared). */
+function thresholdUsd(raw: string, currency: Currency): number | null {
+  if (raw.trim() === "") return null;
+  const amount = Number(raw);
+  return Number.isFinite(amount) ? formatUsdFromCurrency(amount, currency) : null;
+}
+
+const THRESHOLD_INPUT_CLASS =
+  "num h-6 w-16 rounded-md bg-glass/[0.04] px-1.5 font-mono text-[10px] text-ink outline-none ring-1 ring-inset ring-line focus:ring-accent/40 pointer-coarse:h-9 pointer-coarse:w-[4.5rem] pointer-coarse:text-[11px]";
 
 export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
   const tokens = useScoredTokens(baseTokens);
@@ -25,17 +53,27 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
   const { preferences } = usePreferences();
   const { push } = useToast();
   const [query, setQuery] = useState("");
+  const currency = preferences.currency;
+  const currencySymbol = CURRENCY_SYMBOL[currency];
+  const filtering = query.trim() !== "";
 
-  const rows = useMemo(() => {
+  const { rows, unresolved, resolvedCount } = useMemo(() => {
     const byId = new Map(tokens.map((token) => [token.id, token]));
-    return items
-      .map((item) => ({ item, token: byId.get(item.tokenId) }))
-      .filter((row): row is { item: (typeof items)[number]; token: Token } => Boolean(row.token))
-      .filter((row) => {
-        const term = query.trim().toLowerCase();
-        if (!term) return true;
-        return `${row.token.symbol} ${row.token.name} ${row.token.sector}`.toLowerCase().includes(term);
-      });
+    const term = query.trim().toLowerCase();
+    const matches = (text: string) => !term || text.toLowerCase().includes(term);
+    const resolved: Array<{ item: WatchItem; token: Token }> = [];
+    const missing: WatchItem[] = [];
+    for (const item of items) {
+      const token = byId.get(item.tokenId);
+      if (token) resolved.push({ item, token });
+      else missing.push(item);
+    }
+    return {
+      resolvedCount: resolved.length,
+      rows: resolved.filter(({ token }) => matches(`${token.symbol} ${token.name} ${token.sector}`)),
+      // Saved tokens the current list doesn't include stay visible (and removable) on their own.
+      unresolved: missing.filter((item) => matches(`${item.symbol ?? ""} ${item.name ?? ""} ${item.tokenId}`)),
+    };
   }, [items, tokens, query]);
 
   const totals = useMemo(() => {
@@ -46,6 +84,21 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
     return { cap, liquidity, avg };
   }, [rows]);
 
+  const emptyMessage =
+    items.length === 0
+      ? "Nothing saved yet."
+      : filtering
+        ? unresolved.length > 0
+          ? "No saved tokens in the current list match that filter."
+          : "No saved tokens match that filter."
+        : "None of your saved tokens are in the current list.";
+  const emptyHint =
+    items.length === 0
+      ? "Use the star on any token row to add it here."
+      : filtering
+        ? "Clear the filter to see everything you saved."
+        : "They are listed under “Not in the current list” below.";
+
   return (
     <div className="flex flex-col gap-4">
       <PageIntro
@@ -55,11 +108,13 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
         actions={
           <>
             <Badge tone="outline" size="sm" mono>
-              {items.length} saved
+              {items.length === resolvedCount
+                ? `${items.length} saved`
+                : `${items.length} saved · ${resolvedCount} in the current list`}
             </Badge>
             <Link
               href="/scanner"
-              className="inline-flex h-8 items-center rounded-lg btn-brand px-3 text-[11.5px] font-semibold hover:brightness-105"
+              className="inline-flex h-8 items-center rounded-lg btn-brand px-3 text-[11.5px] font-semibold hover:brightness-105 pointer-coarse:h-9"
             >
               Find more
             </Link>
@@ -69,9 +124,12 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
 
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
         {[
-          { label: "Tracked tokens", value: String(rows.length) },
-          { label: "Combined market cap", value: orDash(totals.cap, (cap) => `$${formatCompact(cap)}`) },
-          { label: "Combined liquidity", value: orDash(totals.liquidity, (liquidity) => `$${formatCompact(liquidity)}`) },
+          { label: filtering ? "Matching filter" : "In the current list", value: String(rows.length) },
+          { label: "Combined market cap", value: orDash(totals.cap, (cap) => formatMoneyCompact(cap, currency)) },
+          {
+            label: "Combined liquidity",
+            value: orDash(totals.liquidity, (liquidity) => formatMoneyCompact(liquidity, currency)),
+          },
           { label: "Average score", value: totals.avg !== null ? totals.avg.toFixed(1) : "—" },
         ].map((item) => (
           <Card key={item.label} className="p-3.5">
@@ -83,7 +141,10 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
 
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line p-3.5">
-          <CardHeader title="Saved tokens" hint="Notes and thresholds save automatically" />
+          <CardHeader
+            title="Saved tokens"
+            hint={`Notes and thresholds save automatically · thresholds in ${currency}`}
+          />
           <div className="w-full sm:w-56">
             <TextInput
               value={query}
@@ -102,26 +163,30 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
           </div>
         ) : rows.length === 0 ? (
           <div className="flex flex-col items-center gap-2 py-16 text-center">
-            <p className="text-[12.5px] text-muted">
-              {items.length === 0 ? "Nothing saved yet." : "No saved tokens match that filter."}
-            </p>
-            <p className="text-[10.5px] text-dim">Use the star on any token row to add it here.</p>
-            <Link
-              href="/explorer"
-              className="mt-1 inline-flex h-8 items-center rounded-lg bg-glass/[0.05] px-3 text-[11.5px] text-ink ring-1 ring-inset ring-line-strong hover:bg-glass/[0.08]"
-            >
-              Open token explorer
-            </Link>
+            <p className="text-[12.5px] text-muted">{emptyMessage}</p>
+            <p className="text-[10.5px] text-dim">{emptyHint}</p>
+            {filtering ? (
+              <Button size="sm" variant="secondary" className="mt-1" onClick={() => setQuery("")}>
+                Clear filter
+              </Button>
+            ) : (
+              <Link
+                href="/explorer"
+                className="mt-1 inline-flex h-8 items-center rounded-lg bg-glass/[0.05] px-3 text-[11.5px] text-ink ring-1 ring-inset ring-line-strong hover:bg-glass/[0.08] pointer-coarse:h-9"
+              >
+                Open token explorer
+              </Link>
+            )}
           </div>
         ) : (
           <ul className="divide-y divide-line/60">
             {rows.map(({ item, token }) => {
-              // Without a price there is nothing to compare, so no threshold counts as hit.
+              // Thresholds and price are both USD here; without a price nothing counts as hit.
               const price = token.metrics.price;
               const aboveHit = item.alertAbove !== null && price !== null && price >= item.alertAbove;
               const belowHit = item.alertBelow !== null && price !== null && price <= item.alertBelow;
               return (
-                <li key={token.id} className="p-3.5">
+                <li key={item.tokenId} className="p-3.5">
                   <div className="flex flex-wrap items-center gap-2.5">
                     <Link href={`/token/${token.slug}`} className="flex min-w-0 items-center gap-2.5">
                       <TokenMark symbol={token.symbol} accent={token.accent} image={token.image} size={30} />
@@ -132,7 +197,7 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
                     </Link>
 
                     <span className="num shrink-0 font-mono text-[12px] text-ink">
-                      {orDash(token.metrics.price, (price) => formatPrice(price, preferences.currency))}
+                      {orDash(token.metrics.price, (value) => formatPrice(value, currency))}
                     </span>
                     <span
                       className={cn(
@@ -155,42 +220,38 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
 
                     <div className="ml-auto flex items-center gap-1.5">
                       <label className="flex items-center gap-1">
-                        <span className="text-[9px] uppercase tracking-[0.08em] text-dim">↑</span>
+                        <span className="text-[9px] tracking-[0.08em] text-dim">↑ {currencySymbol}</span>
                         <input
                           type="number"
                           step="any"
-                          value={item.alertAbove ?? ""}
+                          value={thresholdInput(item.alertAbove, currency)}
                           onChange={(event) =>
-                            updateItem(token.id, {
-                              alertAbove: event.target.value === "" ? null : Number(event.target.value),
-                            })
+                            updateItem(item.tokenId, { alertAbove: thresholdUsd(event.target.value, currency) })
                           }
                           placeholder="above"
-                          aria-label={`Alert above price for ${token.symbol}`}
-                          className="num h-6 w-16 rounded-md bg-glass/[0.04] px-1.5 font-mono text-[10px] text-ink outline-none ring-1 ring-inset ring-line focus:ring-accent/40 pointer-coarse:h-9 pointer-coarse:w-[4.5rem] pointer-coarse:text-[11px]"
+                          aria-label={`Alert above price for ${token.symbol}, in ${currency}`}
+                          className={THRESHOLD_INPUT_CLASS}
                         />
                       </label>
                       <label className="flex items-center gap-1">
-                        <span className="text-[9px] uppercase tracking-[0.08em] text-dim">↓</span>
+                        <span className="text-[9px] tracking-[0.08em] text-dim">↓ {currencySymbol}</span>
                         <input
                           type="number"
                           step="any"
-                          value={item.alertBelow ?? ""}
+                          value={thresholdInput(item.alertBelow, currency)}
                           onChange={(event) =>
-                            updateItem(token.id, {
-                              alertBelow: event.target.value === "" ? null : Number(event.target.value),
-                            })
+                            updateItem(item.tokenId, { alertBelow: thresholdUsd(event.target.value, currency) })
                           }
                           placeholder="below"
-                          aria-label={`Alert below price for ${token.symbol}`}
-                          className="num h-6 w-16 rounded-md bg-glass/[0.04] px-1.5 font-mono text-[10px] text-ink outline-none ring-1 ring-inset ring-line focus:ring-accent/40 pointer-coarse:h-9 pointer-coarse:w-[4.5rem] pointer-coarse:text-[11px]"
+                          aria-label={`Alert below price for ${token.symbol}, in ${currency}`}
+                          className={THRESHOLD_INPUT_CLASS}
                         />
                       </label>
                       <Button
                         size="xs"
                         variant="ghost"
                         onClick={() => {
-                          remove(token.id);
+                          remove(item.tokenId);
                           push({
                             title: `Removed ${token.symbol}`,
                             description: "You can re-add it from any token row.",
@@ -206,7 +267,7 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <input
                       value={item.note}
-                      onChange={(event) => updateItem(token.id, { note: event.target.value })}
+                      onChange={(event) => updateItem(item.tokenId, { note: event.target.value })}
                       placeholder="Add a note — why are you watching this?"
                       aria-label={`Note for ${token.symbol}`}
                       className="h-7 min-w-0 flex-1 rounded-md bg-glass/[0.03] px-2 text-[10.5px] text-ink outline-none ring-1 ring-inset ring-line placeholder:text-dim focus:ring-accent/35 pointer-coarse:h-10 pointer-coarse:text-[11.5px]"
@@ -229,6 +290,62 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
           </ul>
         )}
       </Card>
+
+      {ready && unresolved.length > 0 ? (
+        <Card>
+          <div className="border-b border-line p-3.5">
+            <CardHeader
+              title="Not in the current list"
+              hint="Saved tokens the current dataset doesn't include, so no figures are shown here. Open one to load its page."
+            />
+          </div>
+          <ul className="divide-y divide-line/60">
+            {unresolved.map((item) => {
+              const label = item.symbol ?? shortAddress(item.tokenId);
+              const href = `/token/${encodeURIComponent(item.tokenId)}`;
+              return (
+                <li key={item.tokenId} className="flex flex-wrap items-center gap-2.5 p-3.5">
+                  <Link href={href} className="flex min-w-0 items-center gap-2.5">
+                    <TokenMark symbol={item.symbol ?? item.tokenId} accent="var(--color-dim)" size={30} name={item.name} />
+                    <span className="min-w-0">
+                      <span className="block max-w-[12rem] truncate text-[12.5px] font-medium text-ink">{label}</span>
+                      <span className="block max-w-[12rem] truncate font-mono text-[10px] text-dim" title={item.tokenId}>
+                        {item.name ? `${item.name} · ${shortAddress(item.tokenId)}` : shortAddress(item.tokenId)}
+                      </span>
+                    </span>
+                  </Link>
+                  <p
+                    className={cn("min-w-0 flex-1 truncate text-[10.5px]", item.note ? "text-muted" : "text-dim")}
+                    title={item.note || undefined}
+                  >
+                    {item.note || "No note"}
+                  </p>
+                  <span className="font-mono text-[9px] text-dim">added {formatDate(item.addedAt)}</span>
+                  <div className="ml-auto flex items-center gap-1.5">
+                    <Link
+                      href={href}
+                      className="inline-flex min-h-7 items-center rounded-md px-2.5 text-[11px] text-accent hover:bg-glass/[0.05] pointer-coarse:min-h-9 pointer-coarse:px-3"
+                    >
+                      Open →
+                    </Link>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      aria-label={`Remove ${label} from watchlist`}
+                      onClick={() => {
+                        remove(item.tokenId);
+                        push({ title: `Removed ${label}`, tone: "info" });
+                      }}
+                    >
+                      Remove
+                    </Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      ) : null}
     </div>
   );
 }

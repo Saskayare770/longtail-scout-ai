@@ -12,13 +12,26 @@ import { ScoreRadar } from "@/components/charts/score-radar";
 import { TokenMark, ScorePill, factorColor, gradeHint, changeTone } from "@/components/market/token-mark";
 import { WatchStar } from "@/components/market/watch-star";
 import { usePreferences } from "@/components/providers/preferences-provider";
+import { useToast } from "@/components/providers/toast-provider";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { useScoredToken } from "@/components/providers/use-scored-tokens";
 import { isDefaultWeights, FACTOR_META } from "@/lib/score";
-import { formatAge, formatAgo, formatCompact, formatCompactInt, formatDate, formatPct, formatPrice, formatScanTime, orDash, shortAddress } from "@/lib/format";
+import {
+  formatAge,
+  formatAgo,
+  formatCompact,
+  formatCompactInt,
+  formatDate,
+  formatMoneyCompact,
+  formatPct,
+  formatPrice,
+  formatScanTime,
+  orDash,
+  shortAddress,
+} from "@/lib/format";
 import { priceSeries } from "@/lib/selectors";
 import { cn } from "@/lib/utils";
-import type { ChartGranularity, Currency, ResearchRun, Token, Trade, TokenProfile } from "@/lib/types";
+import type { ChartGranularity, Currency, ResearchRun, Sector, Token, Trade, TokenProfile } from "@/lib/types";
 
 const TABS = [
   { value: "overview", label: "Overview" },
@@ -30,14 +43,14 @@ const TABS = [
 type Tab = (typeof TABS)[number]["value"];
 
 const METRIC_GRID = (token: Token, currency: Currency) => [
-  { label: "Market cap", value: orDash(token.metrics.marketCap, (cap) => `$${formatCompact(cap)}`) },
-  { label: "24h volume", value: orDash(token.metrics.volume24h, (volume) => `$${formatCompact(volume)}`) },
-  { label: "Pool liquidity", value: orDash(token.metrics.liquidity, (liquidity) => `$${formatCompact(liquidity)}`) },
+  { label: "Market cap", value: orDash(token.metrics.marketCap, (cap) => formatMoneyCompact(cap, currency)) },
+  { label: "24h volume", value: orDash(token.metrics.volume24h, (volume) => formatMoneyCompact(volume, currency)) },
+  { label: "Pool liquidity", value: orDash(token.metrics.liquidity, (liquidity) => formatMoneyCompact(liquidity, currency)) },
   { label: "Holders", value: orDash(token.metrics.holders, formatCompactInt) },
   { label: "Turnover", value: orDash(token.metrics.turnover, (turnover) => `${(turnover * 100).toFixed(1)}%`) },
   { label: "Token age", value: orDash(token.metrics.ageDays, formatAge) },
   { label: "Price", value: orDash(token.metrics.price, (price) => formatPrice(price, currency)) },
-  { label: "FDV", value: orDash(token.metrics.fdv, (fdv) => `$${formatCompact(fdv)}`) },
+  { label: "FDV", value: orDash(token.metrics.fdv, (fdv) => formatMoneyCompact(fdv, currency)) },
 ];
 
 export function TokenDetailClient({
@@ -56,13 +69,14 @@ export function TokenDetailClient({
   rank: number;
   sectorSize: number;
   /** The sector the rank was computed in (the tracked list's view of this token). */
-  rankSector: string;
+  rankSector: Sector;
   research: ResearchRun | null;
   trades: Trade[];
 }) {
   const token = useScoredToken(baseToken);
-  const { preferences } = usePreferences();
-  const { has } = useWatchlist();
+  const { preferences, updateSection } = usePreferences();
+  const { has, add, remove } = useWatchlist();
+  const { push } = useToast();
   const [tab, setTab] = useState<Tab>("overview");
   // Brand-new tokens often have only hourly candles, so open on a window that has data.
   const [granularity, setGranularity] = useState<ChartGranularity>(() => {
@@ -156,16 +170,13 @@ export function TokenDetailClient({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          <WatchStar tokenId={token.id} symbol={token.symbol} size="md" withLabel />
-          <Link
-            href="/explorer"
-            className="inline-flex h-8 items-center rounded-lg bg-glass/[0.05] px-3 text-[11.5px] text-ink ring-1 ring-inset ring-line-strong hover:bg-glass/[0.08]"
-          >
-            Compare
-          </Link>
+          <WatchStar tokenId={token.id} symbol={token.symbol} name={token.name} size="md" withLabel />
           <Link
             href="/scanner"
-            className="inline-flex h-8 items-center rounded-lg btn-brand px-3 text-[11.5px] font-semibold hover:brightness-105"
+            // The scanner filters the tracked list, so use the sector that list assigns to this token.
+            onClick={() => updateSection("scanner", { sectors: [rankSector] })}
+            title={`Open the scanner filtered to ${rankSector}`}
+            className="inline-flex h-8 items-center rounded-lg btn-brand px-3 text-[11.5px] font-semibold hover:brightness-105 pointer-coarse:h-9"
           >
             Scan similar
           </Link>
@@ -381,7 +392,8 @@ export function TokenDetailClient({
                       {trades.length === 0 ? (
                         <tr>
                           <td colSpan={5} className="py-6 text-center text-[11px] text-muted">
-                            No trades reported for the main pool in the last 24 hours.
+                            No trades loaded for the main pool. It may have had none in 24 hours, or trade data is
+                            unavailable for this token.
                           </td>
                         </tr>
                       ) : null}
@@ -393,7 +405,7 @@ export function TokenDetailClient({
                             </Badge>
                           </td>
                           <td className="num py-1.5 text-right font-mono text-[10.5px] text-ink">
-                            ${formatCompact(trade.amountUsd)}
+                            {formatMoneyCompact(trade.amountUsd, preferences.currency)}
                           </td>
                           <td className="num py-1.5 text-right font-mono text-[10.5px] text-muted">
                             {formatPrice(trade.price, preferences.currency)}
@@ -466,15 +478,16 @@ export function TokenDetailClient({
                   {
                     label: "Liquidity / cap",
                     value:
-                      token.metrics.liquidity !== null && token.metrics.marketCap !== null
+                      token.metrics.liquidity !== null && token.metrics.marketCap !== null && token.metrics.marketCap > 0
                         ? `${((token.metrics.liquidity / token.metrics.marketCap) * 100).toFixed(1)}%`
                         : "—",
                   },
                   {
                     label: "Holders per $1M cap",
                     value:
-                      token.metrics.holders !== null && token.metrics.marketCap !== null
-                        ? formatCompactInt(token.metrics.holders / (token.metrics.marketCap / 1_000_000))
+                      // A ratio, not a count, so it keeps its decimals (formatCompactInt would round them away).
+                      token.metrics.holders !== null && token.metrics.marketCap !== null && token.metrics.marketCap > 0
+                        ? formatCompact(token.metrics.holders / (token.metrics.marketCap / 1_000_000))
                         : "—",
                   },
                 ].map((row) => (
@@ -511,7 +524,7 @@ export function TokenDetailClient({
               <CardHeader
                 title="Watchlist status"
                 hint={watched ? "Tracking this token" : "Not tracked"}
-                action={<WatchStar tokenId={token.id} symbol={token.symbol} />}
+                action={<WatchStar tokenId={token.id} symbol={token.symbol} name={token.name} />}
               />
               <Button
                 size="sm"
@@ -519,13 +532,16 @@ export function TokenDetailClient({
                 block
                 className="mt-2"
                 onClick={() => {
-                  const star = document.querySelector<HTMLButtonElement>(
-                    `[aria-label*="${token.symbol}"][aria-pressed]`,
-                  );
-                  star?.click();
+                  if (watched) {
+                    remove(token.id);
+                    push({ title: `Removed ${token.symbol} from watchlist`, tone: "info" });
+                  } else {
+                    add(token.id, { symbol: token.symbol, name: token.name });
+                    push({ title: `Added ${token.symbol} to watchlist`, tone: "success" });
+                  }
                 }}
               >
-                {watched ? "Already watching" : `Add ${token.symbol} to watchlist`}
+                {watched ? "Remove from watchlist" : `Add ${token.symbol} to watchlist`}
               </Button>
               <Link
                 href="/watchlist"

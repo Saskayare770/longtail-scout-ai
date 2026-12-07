@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Badge, ToneDot } from "@/components/ui/badge";
-import { formatAgo } from "@/lib/format";
+import { formatAgo, formatScanTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Signal, SignalKind, Token } from "@/lib/types";
 
@@ -11,6 +11,7 @@ const KIND_META: Record<SignalKind, { label: string; tone: "mint" | "amber" | "c
   accumulation: { label: "Accumulation", tone: "cyan" },
   liquidity: { label: "Liquidity", tone: "mint" },
   warning: { label: "Warning", tone: "rose" },
+  young_pool: { label: "Young pool", tone: "amber" },
 };
 
 export function SignalFeed({
@@ -47,7 +48,7 @@ export function SignalFeed({
                     {signal.title}
                   </p>
                   <span className="num ml-auto shrink-0 font-mono text-[10px] text-dim">
-                    {formatAgo(signal.agoMinutes)}
+                    {signal.asOf ? `data ${formatScanTime(signal.asOf).slice(11)}` : formatAgo(signal.agoMinutes)}
                   </span>
                 </div>
                 {!compact ? (

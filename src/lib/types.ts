@@ -257,7 +257,7 @@ export interface MarketSnapshot {
   asOf: string;
 }
 
-export type SignalKind = "breakout" | "accumulation" | "liquidity" | "warning";
+export type SignalKind = "breakout" | "accumulation" | "liquidity" | "warning" | "young_pool";
 
 export interface Signal {
   id: string;
@@ -268,6 +268,8 @@ export interface Signal {
   strength: number;
   /** Minutes before the snapshot timestamp. */
   agoMinutes: number;
+  /** Live signals: when the underlying data was fetched (ISO). Shown instead of a relative time. */
+  asOf?: string;
 }
 
 export type ResearchStatus = "complete" | "running" | "queued";
@@ -308,9 +310,13 @@ export interface Trade {
 export interface WatchItem {
   tokenId: string;
   addedAt: string;
+  /** Price thresholds, always stored in USD; the watchlist shows them in the display currency. */
   alertAbove: number | null;
   alertBelow: number | null;
   note: string;
+  /** Saved when starred, so the item stays recognisable if the token leaves the current list. */
+  symbol?: string;
+  name?: string;
 }
 
 export type Currency = "USD" | "EUR" | "GBP" | "SOL";

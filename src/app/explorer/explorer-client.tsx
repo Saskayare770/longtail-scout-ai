@@ -9,8 +9,9 @@ import { SegmentedControl } from "@/components/ui/segmented";
 import { TextInput, Select, RangeInput } from "@/components/ui/controls";
 import { TokenTable } from "@/components/market/token-table";
 import { GradeLegend } from "@/components/market/token-mark";
+import { usePreferences } from "@/components/providers/preferences-provider";
 import { useScoredTokens } from "@/components/providers/use-scored-tokens";
-import { formatCompact, orDash } from "@/lib/format";
+import { formatMoneyCompact, orDash } from "@/lib/format";
 import { averageScore } from "@/lib/score";
 import { sectorsIn, sumKnown } from "@/lib/selectors";
 import { cn } from "@/lib/utils";
@@ -36,6 +37,8 @@ const RISK_OPTIONS = [
 export function ExplorerClient({ tokens: baseTokens }: { tokens: Token[] }) {
   const tokens = useScoredTokens(baseTokens);
   const sectors = useMemo(() => sectorsIn(tokens), [tokens]);
+  const { preferences } = usePreferences();
+  const currency = preferences.currency;
   const [query, setQuery] = useState("");
   const [tier, setTier] = useState<TierFilter>("all");
   const [risk, setRisk] = useState<RiskFilter>("all");
@@ -109,9 +112,9 @@ export function ExplorerClient({ tokens: baseTokens }: { tokens: Token[] }) {
 
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
         {[
-          { label: "Filtered market cap", value: orDash(stats.cap, (cap) => `$${formatCompact(cap)}`) },
-          { label: "24h volume", value: orDash(stats.volume, (volume) => `$${formatCompact(volume)}`) },
-          { label: "Pool liquidity", value: orDash(stats.liquidity, (liquidity) => `$${formatCompact(liquidity)}`) },
+          { label: "Filtered market cap", value: orDash(stats.cap, (cap) => formatMoneyCompact(cap, currency)) },
+          { label: "24h volume", value: orDash(stats.volume, (volume) => formatMoneyCompact(volume, currency)) },
+          { label: "Pool liquidity", value: orDash(stats.liquidity, (liquidity) => formatMoneyCompact(liquidity, currency)) },
           { label: "Average score", value: stats.avgScore !== null ? stats.avgScore.toFixed(1) : "—" },
         ].map((item) => (
           <Card key={item.label} className="p-3.5">

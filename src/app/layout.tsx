@@ -78,6 +78,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       change24h: token.metrics.change24h,
     }));
     ticker = { solPrice: market.solPrice, solChange24h: market.solChange24h };
+    const status = await provider.getStatus();
+    source = { ...source, stale: status.stale, partial: status.partial };
   } catch (error) {
     if (!(error instanceof CoinGeckoError)) throw error;
     source = { ...info, error: error.kind };

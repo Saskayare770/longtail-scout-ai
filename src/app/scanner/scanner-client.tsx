@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { PageIntro } from "@/components/ui/page-intro";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Badge, ToneDot } from "@/components/ui/badge";
@@ -13,7 +13,16 @@ import { Sparkline } from "@/components/ui/sparkline";
 import { Meter } from "@/components/ui/meter";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
-import { formatAge, formatCompactInt, formatPct, formatPrice, formatScanTime, orDash, formatCompact } from "@/lib/format";
+import {
+  formatAge,
+  formatCompactInt,
+  formatInt,
+  formatMoneyCompact,
+  formatPct,
+  formatPrice,
+  formatScanTime,
+  orDash,
+} from "@/lib/format";
 import { useScoredTokens } from "@/components/providers/use-scored-tokens";
 import { filterLongtail, sectorsIn, unverifiedChecks } from "@/lib/selectors";
 import { FACTOR_META } from "@/lib/score";
@@ -26,10 +35,19 @@ const PAGE_STEP = 100;
 
 const SORT_OPTIONS = [
   { value: "score", label: "Best score" },
-  { value: "change24h", label: "Biggest move" },
+  // Sorts by 24h change descending, so it ranks gains, not moves in either direction.
+  { value: "change24h", label: "Biggest gain" },
   { value: "liquidity", label: "Deepest pool" },
-  { value: "ageDays", label: "Oldest first" },
+  // Unknown ages sort last, so only tokens with a known age are actually ranked.
+  { value: "ageDays", label: "Oldest known pool" },
 ];
+
+/** Below Tailwind's xl breakpoint the inspector sits under the list instead of beside it. */
+const STACKED_LAYOUT_QUERY = "(max-width: 1279.98px)";
+
+function pluralTokens(count: number): string {
+  return `${formatInt(count)} token${count === 1 ? "" : "s"}`;
+}
 
 export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
   const tokens = useScoredTokens(baseTokens);
@@ -60,6 +78,28 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
     () => results.filter((token) => unverifiedChecks(token, filters).length > 0).length,
     [results, filters],
   );
+
+  // Live coins often lack age or holder data, so say how much of the list a slider can actually judge.
+  const coverage = useMemo(() => {
+    const ageKnown = tokens.filter((token) => token.metrics.ageDays !== null).length;
+    const holdersKnown = tokens.filter((token) => token.metrics.holders !== null).length;
+    // Tokens that pass today only because a checked value is missing; "Require verified data" drops them.
+    const lenient = filterLongtail(tokens, { ...filters, requireVerified: false }).length;
+    const strict = filterLongtail(tokens, { ...filters, requireVerified: true }).length;
+    return { ageKnown, holdersKnown, unverifiable: lenient - strict };
+  }, [tokens, filters]);
+
+  const inspectorRef = useRef<HTMLDivElement>(null);
+  const inspect = (tokenId: string) => {
+    setSelectedId(tokenId);
+    // Stacked layout: the inspector is below a long list, so bring it into view.
+    if (typeof window === "undefined" || !window.matchMedia(STACKED_LAYOUT_QUERY).matches) return;
+    const reduceMotion =
+      preferences.reducedMotion || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.requestAnimationFrame(() => {
+      inspectorRef.current?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+    });
+  };
 
   const toggleSector = (sector: Sector) => {
     const next = filters.sectors.includes(sector)
@@ -112,7 +152,9 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
             <div>
               <div className="flex items-baseline justify-between">
                 <span className="text-[11px] font-medium text-ink">Min liquidity</span>
-                <span className="num font-mono text-[10.5px] text-accent">${(filters.minLiquidity / 1000).toFixed(0)}k</span>
+                <span className="num font-mono text-[10.5px] text-accent">
+                  {formatMoneyCompact(filters.minLiquidity, preferences.currency)}
+                </span>
               </div>
               <div className="mt-1.5">
                 <RangeInput
@@ -142,6 +184,9 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                   accent="var(--color-cyan)"
                 />
               </div>
+              <p className="num mt-1 text-[9.5px] text-dim">
+                age known for {formatInt(coverage.ageKnown)} of {pluralTokens(tokens.length)}
+              </p>
             </div>
 
             <div>
@@ -160,6 +205,9 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                   accent="var(--color-mint)"
                 />
               </div>
+              <p className="num mt-1 text-[9.5px] text-dim">
+                holders known for {formatInt(coverage.holdersKnown)} of {pluralTokens(tokens.length)}
+              </p>
             </div>
 
             <div>
@@ -226,7 +274,13 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                 checked={filters.requireVerified}
                 onChange={(value) => updateSection("scanner", { requireVerified: value })}
                 label="Require verified data"
-                description="Hide tokens whose liquidity, age or holder count is missing. Off: they stay listed and are counted as unverified."
+                description={`Hide tokens whose liquidity, age or holder count is missing. Off: they stay listed and are counted as unverified. ${
+                  coverage.unverifiable === 0
+                    ? "With the current filters this removes no tokens."
+                    : filters.requireVerified
+                      ? `With the current filters this removes ${pluralTokens(coverage.unverifiable)}.`
+                      : `With the current filters this would remove ${pluralTokens(coverage.unverifiable)}.`
+                }`}
               />
             </div>
           </div>
@@ -295,11 +349,11 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                         active ? "bg-accent/[0.045]" : "hover:bg-glass/[0.025]",
                       )}
                     >
+                      {/* No aria-label: the row's visible text (symbol, price, change, score) is its accessible name. */}
                       <button
                         type="button"
-                        onClick={() => setSelectedId(token.id)}
+                        onClick={() => inspect(token.id)}
                         aria-pressed={active}
-                        aria-label={`Inspect ${token.symbol}`}
                         className="flex min-w-0 flex-1 items-center gap-2.5 py-2.5 pl-3.5 pr-1 text-left"
                       >
                         <TokenMark symbol={token.symbol} accent={token.accent} image={token.image} size={24} />
@@ -329,7 +383,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                         </span>
                         <span className="hidden text-right md:block">
                           <span className="num block font-mono text-[10.5px] text-muted">
-                            {orDash(token.metrics.liquidity, (liquidity) => `$${formatCompact(liquidity)}`)}
+                            {orDash(token.metrics.liquidity, (liquidity) => formatMoneyCompact(liquidity, preferences.currency))}
                           </span>
                           <span className="block text-[9.5px] text-dim">liquidity</span>
                         </span>
@@ -344,7 +398,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                         </span>
                       </button>
                       <span className="shrink-0 pr-2.5">
-                        <WatchStar tokenId={token.id} symbol={token.symbol} />
+                        <WatchStar tokenId={token.id} symbol={token.symbol} name={token.name} />
                       </span>
                     </li>
                   );
@@ -361,76 +415,82 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
           </Card>
 
           {selected ? (
-            <Card>
-              <div className="flex flex-wrap items-start justify-between gap-2 p-3.5 pb-2">
-                <div className="flex items-center gap-2.5">
-                  <TokenMark symbol={selected.symbol} accent={selected.accent} image={selected.image} size={32} />
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-[14px] font-semibold text-ink">{selected.symbol}</h3>
-                      <Badge tone="outline" size="xs">
-                        {selected.sector}
-                      </Badge>
-                      <Badge tone={selected.risk === "low" ? "mint" : selected.risk === "medium" ? "amber" : "rose"} size="xs">
-                        {selected.risk} risk
-                      </Badge>
-                    </div>
-                    <p className="mt-0.5 max-w-md text-[10.5px] leading-relaxed text-muted">{selected.description}</p>
-                  </div>
-                </div>
-                <Link
-                  href={`/token/${selected.slug}`}
-                  className="inline-flex h-7 items-center rounded-lg bg-glass/[0.05] px-2.5 text-[11px] text-ink ring-1 ring-inset ring-line-strong hover:bg-glass/[0.08] pointer-coarse:h-9 pointer-coarse:px-3.5"
-                >
-                  Open profile →
-                </Link>
-              </div>
-
-              <div className="grid gap-3 border-t border-line p-3.5 sm:grid-cols-[1fr_1.2fr]">
-                <div>
-                  <p className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-dim">
-                    Score · {gradeHint(selected.score.grade)}
-                  </p>
-                  <div className="mt-1 flex items-baseline gap-2">
-                    <span className="num text-[30px] font-semibold leading-none text-ink">{selected.score.total ?? "—"}</span>
-                    <span className="text-[10px] text-dim">/ 100</span>
-                    <ScorePill score={selected.score.total} grade={selected.score.grade} size="xs" className="ml-1" />
-                  </div>
-                  <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted">{selected.score.headline}</p>
-                  <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[9.5px] text-dim">
-                    <span>Liquidity {orDash(selected.metrics.liquidity, (liquidity) => `$${formatCompact(liquidity)}`)}</span>
-                    <span>Holders {orDash(selected.metrics.holders, formatCompactInt)}</span>
-                    <span>Turnover {orDash(selected.metrics.turnover, (turnover) => `${(turnover * 100).toFixed(1)}%`)}</span>
-                    <span>
-                      Flags {selected.metrics.safetyFlags}
-                      {selected.riskUnknown > 0 ? ` · ${selected.riskUnknown} unchecked` : ""}
-                    </span>
-                  </div>
-                  <p className="mt-2 font-mono text-[9px] text-dim">
-                    Scanned {formatScanTime(selected.score.scoredAt)} · {selected.score.coverage}% of model has data
-                    {selected.score.stale ? " · stale data" : ""}
-                  </p>
-                </div>
-                <div>
-                  <p className="mb-1.5 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-dim">
-                    Factor breakdown
-                  </p>
-                  <div className="space-y-1">
-                    {selected.score.factors.map((factor) => (
-                      <div
-                        key={factor.key}
-                        className="flex items-center gap-2"
-                        title={`${FACTOR_META[factor.key].hint}\n${factor.reason}`}
-                      >
-                        <span className="w-[6.5rem] shrink-0 truncate text-[9.5px] text-muted">{factor.label}</span>
-                        <Meter value={factor.value ?? 0} color={factorColor(factor.value)} height={4} />
-                        <span className="num w-6 text-right font-mono text-[9px] text-dim">{factor.value ?? "n/a"}</span>
+            // scroll-mt keeps the inspector clear of the sticky app header when scrolled into view.
+            <div ref={inspectorRef} className="scroll-mt-20">
+              <Card>
+                <div className="flex flex-wrap items-start justify-between gap-2 p-3.5 pb-2">
+                  <div className="flex items-center gap-2.5">
+                    <TokenMark symbol={selected.symbol} accent={selected.accent} image={selected.image} size={32} />
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-[14px] font-semibold text-ink">{selected.symbol}</h3>
+                        <Badge tone="outline" size="xs">
+                          {selected.sector}
+                        </Badge>
+                        <Badge tone={selected.risk === "low" ? "mint" : selected.risk === "medium" ? "amber" : "rose"} size="xs">
+                          {selected.risk} risk
+                        </Badge>
                       </div>
-                    ))}
+                      <p className="mt-0.5 max-w-md text-[10.5px] leading-relaxed text-muted">{selected.description}</p>
+                    </div>
+                  </div>
+                  <Link
+                    href={`/token/${selected.slug}`}
+                    className="inline-flex h-7 items-center rounded-lg bg-glass/[0.05] px-2.5 text-[11px] text-ink ring-1 ring-inset ring-line-strong hover:bg-glass/[0.08] pointer-coarse:h-9 pointer-coarse:px-3.5"
+                  >
+                    Open profile →
+                  </Link>
+                </div>
+
+                <div className="grid gap-3 border-t border-line p-3.5 sm:grid-cols-[1fr_1.2fr]">
+                  <div>
+                    <p className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-dim">
+                      Score · {gradeHint(selected.score.grade)}
+                    </p>
+                    <div className="mt-1 flex items-baseline gap-2">
+                      <span className="num text-[30px] font-semibold leading-none text-ink">{selected.score.total ?? "—"}</span>
+                      <span className="text-[10px] text-dim">/ 100</span>
+                      <ScorePill score={selected.score.total} grade={selected.score.grade} size="xs" className="ml-1" />
+                    </div>
+                    <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted">{selected.score.headline}</p>
+                    <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[9.5px] text-dim">
+                      <span>
+                        Liquidity{" "}
+                        {orDash(selected.metrics.liquidity, (liquidity) => formatMoneyCompact(liquidity, preferences.currency))}
+                      </span>
+                      <span>Holders {orDash(selected.metrics.holders, formatCompactInt)}</span>
+                      <span>Turnover {orDash(selected.metrics.turnover, (turnover) => `${(turnover * 100).toFixed(1)}%`)}</span>
+                      <span>
+                        Flags {selected.metrics.safetyFlags}
+                        {selected.riskUnknown > 0 ? ` · ${selected.riskUnknown} unchecked` : ""}
+                      </span>
+                    </div>
+                    <p className="mt-2 font-mono text-[9px] text-dim">
+                      Scanned {formatScanTime(selected.score.scoredAt)} · {selected.score.coverage}% of model has data
+                      {selected.score.stale ? " · stale data" : ""}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="mb-1.5 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-dim">
+                      Factor breakdown
+                    </p>
+                    <div className="space-y-1">
+                      {selected.score.factors.map((factor) => (
+                        <div
+                          key={factor.key}
+                          className="flex items-center gap-2"
+                          title={`${FACTOR_META[factor.key].hint}\n${factor.reason}`}
+                        >
+                          <span className="w-[6.5rem] shrink-0 truncate text-[9.5px] text-muted">{factor.label}</span>
+                          <Meter value={factor.value ?? 0} color={factorColor(factor.value)} height={4} />
+                          <span className="num w-6 text-right font-mono text-[9px] text-dim">{factor.value ?? "n/a"}</span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </div>
-              </div>
-            </Card>
+              </Card>
+            </div>
           ) : null}
         </div>
       </div>

@@ -9,6 +9,11 @@ export const metadata: Metadata = {
 
 export default async function ResearchPage() {
   const { provider } = await getDataSource();
+  if (provider.live) {
+    // Research is off on live data, so don't wait for the ~1,500-token universe only to discard it.
+    const runs = await provider.getResearchRuns();
+    return <ResearchClient runs={runs} tokens={[]} isLive />;
+  }
   const [runs, tokens] = await Promise.all([provider.getResearchRuns(), provider.getTokens()]);
-  return <ResearchClient runs={runs} tokens={provider.live ? [] : forList(tokens)} isLive={provider.live} />;
+  return <ResearchClient runs={runs} tokens={forList(tokens)} isLive={false} />;
 }

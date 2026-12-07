@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useMemo, useState, useTransition } from "react";
 import { PageIntro } from "@/components/ui/page-intro";
 import { Card } from "@/components/ui/card";
 import { Badge, ToneDot } from "@/components/ui/badge";
@@ -11,8 +12,8 @@ import { SegmentedControl } from "@/components/ui/segmented";
 import { ScorePill, TokenMark, changeTone } from "@/components/market/token-mark";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useScoredListings } from "@/components/providers/use-scored-tokens";
-import { formatCompact, formatPct, formatPrice, formatScanTime, orDash, shortAddress } from "@/lib/format";
-import type { ListingSource, NewListing } from "@/lib/types";
+import { formatMoneyCompact, formatPct, formatPrice, formatScanTime, orDash, shortAddress } from "@/lib/format";
+import type { Currency, ListingSource, NewListing } from "@/lib/types";
 import { cn, compareNullable } from "@/lib/utils";
 
 type SourceFilter = "all" | ListingSource;
@@ -39,8 +40,9 @@ function ageLabel(createdAt: string | null, asOf: string): string {
   return `${Math.floor(seconds / 86_400)}d`;
 }
 
-function usd(value: number | null): string {
-  return orDash(value, (known) => `$${formatCompact(known)}`);
+/** Compact money in the display currency; a missing value stays "—". */
+function money(value: number | null, currency: Currency): string {
+  return orDash(value, (known) => formatMoneyCompact(known, currency));
 }
 
 export function NewListingsClient({
@@ -53,6 +55,9 @@ export function NewListingsClient({
   liveAvailable: boolean;
 }) {
   const { preferences } = usePreferences();
+  const currency = preferences.currency;
+  const router = useRouter();
+  const [refreshing, startRefresh] = useTransition();
   // Scores follow the user's Settings weights, like every other screen.
   const listings = useScoredListings(baseListings);
   const [source, setSource] = useState<SourceFilter>("all");
@@ -91,13 +96,24 @@ export function NewListingsClient({
       <PageIntro
         eyebrow="New on Solana"
         title="Fresh launches, as they happen"
-        description="Brand-new Solana pools from CoinGecko's on-chain data, plus tokens that just added a profile, were boosted or taken over by their community on DexScreener. Refreshed every minute or two."
+        description="Brand-new Solana pools from CoinGecko's on-chain data, plus tokens that just added a profile, were boosted or taken over by their community on DexScreener. The feed is rebuilt every minute or two; use Refresh to load the latest."
         actions={
           <>
             <Badge tone="outline" size="sm" mono>
               <ToneDot tone={live ? "mint" : "amber"} pulse />
               {live ? `live · ${asOf ? formatScanTime(asOf) : "—"}` : "simulated dataset"}
             </Badge>
+            {live ? (
+              <Button
+                size="xs"
+                variant="secondary"
+                onClick={() => startRefresh(() => router.refresh())}
+                disabled={refreshing}
+                aria-busy={refreshing}
+              >
+                {refreshing ? "Refreshing…" : "Refresh"}
+              </Button>
+            ) : null}
             <Badge tone="outline" size="sm" mono>
               {listings.length} tokens
             </Badge>
@@ -174,7 +190,7 @@ export function NewListingsClient({
                 setHideDust(value);
                 setVisible(PAGE_STEP);
               }}
-              label={`Hide tokens under $${formatCompact(DUST_LIQUIDITY)} liquidity`}
+              label={`Hide tokens under ${formatMoneyCompact(DUST_LIQUIDITY, currency)} liquidity`}
               description="Very thin pools can't be traded without moving the price a lot. Missing liquidity counts as under."
             />
           </div>
@@ -231,18 +247,22 @@ export function NewListingsClient({
                       </td>
                       <td className="num px-2 py-2 text-right font-mono text-[11px] text-muted">{ageLabel(listing.createdAt, listing.dataAsOf)}</td>
                       <td className="num px-2 py-2 text-right font-mono text-[11px] text-ink">
-                        {orDash(listing.price, (price) => formatPrice(price, preferences.currency))}
+                        {orDash(listing.price, (price) => formatPrice(price, currency))}
                       </td>
                       {[listing.change5m, listing.change1h, listing.change24h].map((change, index) => (
                         <td key={index} className={cn("num px-2 py-2 text-right font-mono text-[11px]", changeTone(change))}>
                           {orDash(change, (value) => formatPct(value, { decimals: 1 }))}
                         </td>
                       ))}
-                      <td className="num px-2 py-2 text-right font-mono text-[11px] text-muted">{usd(listing.liquidity)}</td>
+                      <td className="num px-2 py-2 text-right font-mono text-[11px] text-muted">{money(listing.liquidity, currency)}</td>
                       <td className="num px-2 py-2 text-right font-mono text-[11px] text-muted">
-                        {listing.marketCap !== null ? usd(listing.marketCap) : listing.fdv !== null ? `${usd(listing.fdv)} FDV` : "—"}
+                        {listing.marketCap !== null
+                          ? money(listing.marketCap, currency)
+                          : listing.fdv !== null
+                            ? `${money(listing.fdv, currency)} FDV`
+                            : "—"}
                       </td>
-                      <td className="num px-2 py-2 text-right font-mono text-[11px] text-muted">{usd(listing.volume1h)}</td>
+                      <td className="num px-2 py-2 text-right font-mono text-[11px] text-muted">{money(listing.volume1h, currency)}</td>
                       <td className="num px-2 py-2 text-right font-mono text-[11px] text-muted">
                         {listing.buys1h === null && listing.sells1h === null ? "—" : `${listing.buys1h ?? "—"}/${listing.sells1h ?? "—"}`}
                       </td>

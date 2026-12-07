@@ -16,7 +16,7 @@ export async function generateMetadata({ params }: TokenPageProps): Promise<Meta
   if (!token) return { title: "Token not found" };
   return {
     title: `${token.symbol} · ${token.name}`,
-    description: `${token.symbol} ${token.score.total === null ? "not yet scored" : `longtail score ${token.score.total}/100`}. Pool depth, holder spread and AI thesis for ${token.name} on Solana.`,
+    description: `${token.symbol} ${token.score.total === null ? "not yet scored" : `longtail score ${token.score.total}/100`}. Price, pool depth, holder spread and risk indicators for ${token.name} on Solana.`,
   };
 }
 

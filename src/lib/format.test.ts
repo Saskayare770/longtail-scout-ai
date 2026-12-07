@@ -6,6 +6,7 @@ import {
   formatCompactInt,
   formatInt,
   formatMoney,
+  formatMoneyCompact,
   formatPct,
   formatPrice,
   formatRelativeTime,
@@ -51,6 +52,53 @@ describe("formatCompactInt / formatInt", () => {
     expect(formatCompactInt(1_284)).toBe("1.3K");
     expect(formatCompactInt(2_000)).toBe("2K");
     expect(formatCompactInt(986_400)).toBe("986.4K");
+  });
+
+  it("rounds values under 1,000 to an integer instead of mangling the decimals", () => {
+    // These used to come out as "247", "34" and "0523".
+    expect(formatCompactInt(24.07)).toBe("24");
+    expect(formatCompactInt(3.04)).toBe("3");
+    expect(formatCompactInt(0.0523)).toBe("0");
+    expect(formatCompactInt(986)).toBe("986");
+    expect(formatCompactInt(999.6)).toBe("1K");
+    expect(formatCompactInt(-0.2)).toBe("0");
+  });
+
+  it("compacts larger counts to one decimal without a redundant .0", () => {
+    expect(formatCompactInt(1_049)).toBe("1K");
+    expect(formatCompactInt(10_400)).toBe("10.4K");
+    expect(formatCompactInt(2_160_000)).toBe("2.2M");
+    expect(formatCompactInt(3_000_000_000)).toBe("3B");
+  });
+});
+
+describe("formatMoneyCompact", () => {
+  it("compacts in US dollars", () => {
+    expect(formatMoneyCompact(1_200_000_000, "USD")).toBe("$1.2B");
+    expect(formatMoneyCompact(412_800_000, "USD")).toBe("$412.8M");
+    expect(formatMoneyCompact(1_500, "USD")).toBe("$1.5K");
+  });
+
+  it("converts before compacting for EUR, GBP and SOL", () => {
+    // 1.2B × 0.921 = 1.1052B; 1.2B × 0.789 = 946.8M; 3.74B ÷ 182.4 ≈ 20.5M SOL.
+    expect(formatMoneyCompact(1_200_000_000, "EUR")).toBe("€1.11B");
+    expect(formatMoneyCompact(1_200_000_000, "GBP")).toBe("£946.8M");
+    expect(formatMoneyCompact(3_740_000_000, "SOL")).toBe("◎ 20.5M");
+  });
+
+  it("formats small and zero values without units", () => {
+    expect(formatMoneyCompact(0, "USD")).toBe("$0");
+    expect(formatMoneyCompact(950.5, "USD")).toBe("$950.5");
+  });
+
+  it("keeps the sign of negative values", () => {
+    expect(formatMoneyCompact(-2_400_000, "USD")).toBe("−$2.4M");
+  });
+
+  it("never emits NaN", () => {
+    for (const currency of ["USD", "EUR", "GBP", "SOL"] as const) {
+      expect(formatMoneyCompact(1e12, currency)).not.toMatch(/NaN/);
+    }
   });
 });
 

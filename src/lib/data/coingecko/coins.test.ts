@@ -223,4 +223,11 @@ describe("coinChartWindows", () => {
     expect(windows["90D"]).toHaveLength(91);
     expect(coinChartWindows(null, null, null)).toEqual({});
   });
+
+  it("takes the 24H window from the 7-day hourly series when no 1-day series is fetched", () => {
+    const hourly = series(168, 3_600_000);
+    const windows = coinChartWindows(null, hourly, null);
+    expect(windows["24H"]).toHaveLength(25);
+    expect(windows["24H"]?.at(-1)?.marketCap).toBeCloseTo(hourly.prices.at(-1)![1] as number, 10);
+  });
 });

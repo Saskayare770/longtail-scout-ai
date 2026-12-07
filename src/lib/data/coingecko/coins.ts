@@ -69,18 +69,25 @@ export function solanaMintMap(body: unknown): Record<string, string> {
 // ---------------------------------------------------------------- sectors
 
 /** CoinGecko category ids used to tag sectors, in priority order (first match wins). */
-export const SECTOR_CATEGORIES: ReadonlyArray<[string, Sector]> = [
-  ["meme-token", "Meme"],
-  ["artificial-intelligence", "AI"],
-  ["real-world-assets-rwa", "RWA"],
-  ["depin", "DePIN"],
-  ["liquid-staking-tokens", "LST"],
-  ["oracle", "Oracle"],
-  ["stablecoins", "Payments"],
-  ["gaming", "Gaming"],
-  ["non-fungible-tokens-nft", "NFT"],
-  ["decentralized-finance-defi", "DeFi"],
-  ["infrastructure", "Infra"],
+/**
+ * CoinGecko categories → sectors, with how many 250-coin pages (by market cap)
+ * to read once a day. Global categories cover every chain, so the long tail of
+ * a Solana sector sits deep in them; "solana-meme-coins" is Solana-only and
+ * read in full. The first category that lists a coin wins.
+ */
+export const SECTOR_CATEGORIES: ReadonlyArray<readonly [category: string, sector: Sector, pages: number]> = [
+  ["solana-meme-coins", "Meme", 6],
+  ["meme-token", "Meme", 2],
+  ["artificial-intelligence", "AI", 4],
+  ["real-world-assets-rwa", "RWA", 2],
+  ["depin", "DePIN", 2],
+  ["liquid-staking-tokens", "LST", 2],
+  ["oracle", "Oracle", 2],
+  ["stablecoins", "Payments", 2],
+  ["gaming", "Gaming", 2],
+  ["non-fungible-tokens-nft", "NFT", 2],
+  ["decentralized-finance-defi", "DeFi", 4],
+  ["infrastructure", "Infra", 2],
 ];
 
 /** Membership lists (one /coins/markets result per category) → { coinId: Sector }. */
@@ -291,6 +298,8 @@ export function coinChartWindows(day1: unknown, day7: unknown, day90: unknown): 
   const daily = marketChartPoints(day90, "day");
   const windows: Partial<Record<ChartGranularity, MarketPoint[]>> = {};
   if (intraday.length >= 2) windows["24H"] = everyNth(intraday, Math.max(1, Math.round(intraday.length / 48)));
+  // Without a 1-day series (saves one call per coin page), the last 24 hourly points form the 24H window.
+  else if (hourly.length >= 2) windows["24H"] = hourly.slice(-25);
   if (hourly.length >= 2) windows["7D"] = everyNth(hourly, 3);
   if (daily.length >= 2) {
     windows["30D"] = daily.slice(-31);

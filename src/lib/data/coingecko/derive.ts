@@ -236,6 +236,7 @@ export function signalsFrom(tokens: ReadonlyArray<Token>): Signal[] {
         detail: `24h volume is ${(m.turnover * 100).toFixed(0)}% of market cap.`,
         strength: Math.min(100, Math.round(50 + m.turnover * 10)),
         agoMinutes: 0,
+        asOf: token.dataAsOf,
       });
     }
     if (m.change1h !== null && Math.abs(m.change1h) >= 10) {
@@ -250,6 +251,7 @@ export function signalsFrom(tokens: ReadonlyArray<Token>): Signal[] {
             : "Hourly move of 10% or more on its most liquid trending pool.",
         strength: Math.min(100, Math.round(40 + Math.abs(m.change1h))),
         agoMinutes: 0,
+        asOf: token.dataAsOf,
       });
     }
     if (m.liquidity !== null && m.marketCap !== null && m.marketCap > 0 && m.liquidity / m.marketCap >= 0.1) {
@@ -261,17 +263,19 @@ export function signalsFrom(tokens: ReadonlyArray<Token>): Signal[] {
         detail: `Pool liquidity is ${((m.liquidity / m.marketCap) * 100).toFixed(1)}% of market cap.`,
         strength: Math.min(100, Math.round(40 + (m.liquidity / m.marketCap) * 200)),
         agoMinutes: 0,
+        asOf: token.dataAsOf,
       });
     }
     if (m.ageDays !== null && m.ageDays <= 2) {
       signals.push({
         id: `${token.id}:new`,
         tokenId: token.id,
-        kind: "accumulation",
+        kind: "young_pool",
         title: `${token.symbol} pool is ${m.ageDays === 0 ? "less than a day" : `${m.ageDays} day${m.ageDays === 1 ? "" : "s"}`} old`,
         detail: "Very young pools are volatile and thinly tested.",
         strength: 55,
         agoMinutes: 0,
+        asOf: token.dataAsOf,
       });
     }
     if (token.metrics.safetyFlags >= 1) {
@@ -283,6 +287,7 @@ export function signalsFrom(tokens: ReadonlyArray<Token>): Signal[] {
         detail: `${token.metrics.safetyFlags} confirmed risk flag${token.metrics.safetyFlags === 1 ? "" : "s"} from on-chain checks.`,
         strength: Math.min(100, 60 + token.metrics.safetyFlags * 10),
         agoMinutes: 0,
+        asOf: token.dataAsOf,
       });
     }
   }

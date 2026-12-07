@@ -12,6 +12,7 @@ import { SegmentedControl } from "@/components/ui/segmented";
 import { ScoreWeightsEditor } from "@/app/settings/score-weights-editor";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
+import { formatMoneyCompact } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Currency, Density, Sector, DataSourceId, Theme } from "@/lib/types";
 
@@ -196,12 +197,6 @@ export function SettingsClient({ sectors, source }: { sectors: Sector[]; source:
                   description="Inline 7-day trend in token tables."
                 />
                 <Switch
-                  checked={preferences.compactNumbers}
-                  onChange={(value) => update({ compactNumbers: value })}
-                  label="Compact large numbers"
-                  description="Render 1.2B instead of 1,200,000,000."
-                />
-                <Switch
                   checked={preferences.reducedMotion}
                   onChange={(value) => update({ reducedMotion: value })}
                   label="Reduce motion"
@@ -212,7 +207,10 @@ export function SettingsClient({ sectors, source }: { sectors: Sector[]; source:
 
             {active === "scanner" ? (
               <div>
-                <Field label="Minimum liquidity" hint={`$${(preferences.scanner.minLiquidity / 1000).toFixed(0)}k`}>
+                <Field
+                  label="Minimum liquidity"
+                  hint={formatMoneyCompact(preferences.scanner.minLiquidity, preferences.currency)}
+                >
                   <RangeInput
                     ariaLabel="Default minimum liquidity"
                     min={50_000}
