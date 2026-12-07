@@ -8,6 +8,11 @@ import { formatAgo } from "@/lib/format";
 import type { ResearchRun } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+/**
+ * Overview card for a run of the simulated dataset (live data has no stored
+ * runs). It is a templated demo, so it is labelled simulated and never named
+ * after a model.
+ */
 export function ResearchBrief({ run, compact }: { run: ResearchRun; compact?: boolean }) {
   const [expanded, setExpanded] = useState(false);
 
@@ -20,13 +25,13 @@ export function ResearchBrief({ run, compact }: { run: ResearchRun; compact?: bo
               <svg viewBox="0 0 16 16" className="size-3" fill="currentColor" aria-hidden>
                 <path d="M8 0.8l1.5 4.2 4.2 1.5-4.2 1.5L8 12.2 6.5 8 2.3 6.5 6.5 5z" />
               </svg>
-              AI Research Brief
+              Research brief
             </span>
           }
-          hint={`${run.model} · ${formatAgo(run.agoMinutes)} · confidence ${run.confidence.toFixed(2)}`}
+          hint={`Simulated demo, no AI model · ${formatAgo(run.agoMinutes)} · simulated confidence ${run.confidence.toFixed(2)}`}
           action={
-            <Badge tone="violet" size="xs" mono>
-              {run.status}
+            <Badge tone="amber" size="xs" mono>
+              simulated
             </Badge>
           }
         />

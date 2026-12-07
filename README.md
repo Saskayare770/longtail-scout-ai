@@ -13,7 +13,7 @@ An AI-powered Solana token discovery and market intelligence dashboard. Built fo
 - **Longtail Scanner** — persistent filters (liquidity, age, holders, score, sectors, high-risk toggle, "require verified data") with ranked candidates, an unverified count and a live score breakdown.
 - **New on Solana** — brand-new Solana pools and memecoins from CoinGecko's on-chain feed plus DexScreener's latest profiles, boosts and community takeovers, with age, 5m/1h/24h moves, liquidity, buys/sells and a link to the DexScreener chart. Paid boosts are labelled as paid.
 - **Longtail Score** — a transparent, unit-tested research score with published default weights you can change in Settings. Every factor explains itself, missing data is never counted as zero, and risk flags are shown separately (see [Architecture](#architecture)).
-- **AI Research** — structured research runs (summary, thesis, risks, sources, confidence) so the reasoning can be audited. Simulated locally in this phase.
+- **AI Research** — pick a template (risk review, compare 2–5 tokens, explain a 24h move), optionally ask a short question, and get an answer in English or Somali from Google Gemini. Every statement cites the exact data it used, unknown data is listed as unknown, and you can see everything that was sent. Not financial advice.
 - **Token Details** — logo, real price chart, score radar, recent trades, risk profile, sector peers and an About section (description, website, X, Telegram, Solscan, ATH/ATL, supply, categories).
 - **Watchlist** — star tokens, set price thresholds and keep notes. Saved in your browser.
 - **Settings** — currency (USD, EUR, GBP, SOL), display density, sparklines, reduced motion, scanner defaults, score weights, alert thresholds and AI research options.
@@ -110,7 +110,7 @@ Every push and pull request to `main` runs typecheck, lint, tests and a producti
 | `/explorer` | Token Explorer — search, tier/sector/risk filters, score floor, sortable table |
 | `/scanner` | Longtail Scanner — persistent filters, ranked candidates, live score breakdown |
 | `/new` | New on Solana — fresh pools and memecoins from CoinGecko and DexScreener (live data only) |
-| `/research` | AI Research — structured runs (simulated dataset only until an AI provider is connected) |
+| `/research` | AI Research — Gemini runs from live data (templates, optional question, English/Somali); a labelled simulated demo on the mock dataset |
 | `/token/[slug]` | Token Details — price chart, score radar, trade flow, risk profile, peers |
 | `/watchlist` | Watchlist — saved tokens, price thresholds, notes |
 | `/settings` | Settings — data source, currency, display, scanner defaults, score model, alerts, AI |
@@ -220,7 +220,7 @@ It also deploys to Vercel or any platform with Next.js support. Set `SITE_URL` (
 
 Security headers: in production every page gets a per-request nonce Content-Security-Policy (`src/proxy.ts`: scripts only from the site, logos only from the CoinGecko/DexScreener image hosts, no framing), plus HSTS, `nosniff`, a strict referrer policy, a locked-down permissions policy and `X-Frame-Options` (`next.config.ts`). `robots.txt` keeps crawlers off token pages, which cost API calls.
 
-Before going public: the token-page rate limit in `src/proxy.ts` counts per server process, so on serverless hosts also add a platform rate-limit rule (e.g. Vercel WAF) for `/token/*`, and watch CoinGecko credit use on a preview deploy first.
+Before going public: the per-visitor limits (token pages in `src/proxy.ts`, AI research in `src/lib/ai/limits.ts`) count per server process and identify visitors by `X-Forwarded-For`, so run behind a proxy that overwrites that header (Vercel does; a bare `next start` on the internet does not), add a platform rate-limit rule (e.g. Vercel WAF) for `/token/*` and `/api/research`, and watch CoinGecko credit and Gemini quota use on a preview deploy first.
 
 Pages render on demand (they read the data-source cookie), and CoinGecko responses are cached by Next's fetch cache, so traffic does not multiply API usage.
 
@@ -233,7 +233,7 @@ A research and discovery tool — it never trades, connects a wallet or signs an
 - **New listings are the riskiest corner of the market.** The New on Solana list shows market data only — mint/freeze authority, honeypot and holder checks run when you open a token, not in the list. A DexScreener "boost" is paid promotion, not a quality signal. Many new tokens go to zero.
 - **First load after a restart is slow.** CoinGecko's 250-coin pages can take 10–50 seconds; the first build waits at most ~20s, then pages are served from cache.
 - **Coverage gaps are real gaps.** About a quarter of pools report no market cap; holder data is a CoinGecko beta; mint/freeze authority and honeypot checks are often "unknown". Missing values are shown as "—", and unknown security checks keep risk at "medium" at best.
-- **AI Research is not connected.** With live data the research composer is off until an AI provider is added (phase 5); it will not present templated text as research. The simulated dataset still demonstrates the format.
+- **AI Research uses Gemini's free tier.** It needs `GEMINI_API_KEY` on the server and runs only on live data. Only public market figures and the app's own derived values are sent (never token descriptions or anything about you); on the free tier Google may use prompts to improve its products. Free quota is small, so runs are limited to 5 an hour per visitor and 300 a day per server, identical questions are answered from a 15-minute cache, and the model has no web access — it can only explain the data the app already shows.
 - **Alerts are not delivered.** Alert thresholds and watchlist price levels are saved, but nothing is monitored and no email or webhook is sent until a backend exists (phase 6).
 - **Browser-only storage.** Preferences and the watchlist live in `localStorage` — no accounts, no sync across devices, and clearing site data resets them.
 - **Fixed exchange rates.** Prices are fetched in USD; EUR/GBP/SOL conversion uses a static table, not live FX.
@@ -241,8 +241,7 @@ A research and discovery tool — it never trades, connects a wallet or signs an
 
 ## Roadmap
 
-- **Done:** live CoinGecko data across every screen, a New on Solana feed with DexScreener, configurable Longtail Score, honest missing-data handling.
-- **Phase 5:** an AI research provider fed only with verified CoinGecko data.
+- **Done:** live CoinGecko data across every screen, a New on Solana feed with DexScreener, configurable Longtail Score, honest missing-data handling, AI research with Gemini (phase 5).
 - **Phase 6:** accounts, database, server-side watchlists and delivered alerts.
 
 ## Contributing

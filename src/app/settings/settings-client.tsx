@@ -7,11 +7,14 @@ import { PageIntro } from "@/components/ui/page-intro";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Field, RangeInput, Select, Switch, TextInput } from "@/components/ui/controls";
+import { Field, RangeInput, Select, Switch } from "@/components/ui/controls";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { ScoreWeightsEditor } from "@/app/settings/score-weights-editor";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
+import { LANGUAGE_OPTIONS } from "@/components/research/composer-logic";
+import { resolveLanguage } from "@/components/research/run-guard";
+import { DEFAULT_LIMITS } from "@/lib/ai/limits";
 import { formatMoneyCompact } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Currency, Density, Sector, DataSourceId, Theme } from "@/lib/types";
@@ -325,51 +328,39 @@ export function SettingsClient({ sectors, source }: { sectors: Sector[]; source:
 
             {active === "ai" ? (
               <div>
-                <Field label="Default model">
-                  <Select
-                    ariaLabel="Default research model"
-                    value={preferences.ai.model}
-                    onChange={(value) => updateSection("ai", { model: value as typeof preferences.ai.model })}
-                    options={[
-                      { value: "scout-fast", label: "Scout Fast — quick summaries" },
-                      { value: "scout-deep", label: "Scout Deep — balanced" },
-                      { value: "scout-research", label: "Scout Research — long-form" },
-                    ]}
-                  />
-                </Field>
-                <Field label="Temperature" hint={preferences.ai.temperature.toFixed(1)}>
-                  <RangeInput
-                    ariaLabel="Default temperature"
-                    min={0}
-                    max={1}
-                    step={0.1}
-                    value={preferences.ai.temperature}
-                    onChange={(value) => updateSection("ai", { temperature: value })}
-                    accent="var(--color-violet)"
-                  />
-                </Field>
-                <Switch
-                  checked={preferences.ai.includeRisks}
-                  onChange={(value) => updateSection("ai", { includeRisks: value })}
-                  label="Include risks by default"
-                />
-                <Switch
-                  checked={preferences.ai.citeSources}
-                  onChange={(value) => updateSection("ai", { citeSources: value })}
-                  label="Cite sources by default"
-                />
-                <div className="py-2">
-                  <TextInput
-                    value={
-                      source.active === "coingecko"
-                        ? "Not connected — AI research is off for live data (phase 5)"
-                        : "Deterministic simulation — no API key required"
-                    }
-                    readOnly
-                    aria-label="AI provider"
-                    className="text-dim"
-                  />
+                <div className="py-2.5">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <h4 className="text-[12.5px] font-medium text-ink">AI provider</h4>
+                    <span className="num text-[10.5px] text-dim">
+                      {source.active === "coingecko" ? "live data on" : "simulated data on"}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+                    Gemini (Google AI Studio free tier) · <span className="font-mono text-ink">gemini-3.5-flash-lite</span> ·
+                    runs only on live data · {DEFAULT_LIMITS.perVisitorPerHour} runs/hour per visitor
+                  </p>
+                  <p className="mt-1 text-[10.5px] leading-relaxed text-dim">
+                    {source.active === "coingecko"
+                      ? "The AI research page says whether the server has an AI key configured. Every statement must cite the market data it used; answers are never simulated."
+                      : "You are on the simulated dataset, so the AI research page shows a local simulation and no model is called. Switch to live data under Data source to use the AI."}
+                  </p>
                 </div>
+                <Field label="Default answer language">
+                  <SegmentedControl
+                    options={LANGUAGE_OPTIONS}
+                    value={resolveLanguage(preferences.ai.language)}
+                    onChange={(value) => updateSection("ai", { language: value })}
+                    ariaLabel="Default answer language"
+                  />
+                  <p className="mt-1.5 text-[10.5px] leading-relaxed text-dim">
+                    Used for new research runs; each run can still pick English or Soomaali. App labels stay in English.
+                  </p>
+                </Field>
+                <p className="my-3 rounded-lg border border-amber/20 bg-amber/[0.06] px-2.5 py-1.5 text-[10.5px] leading-relaxed text-amber">
+                  Only public market data is sent. On Google&apos;s free tier, prompts may be used to improve Google&apos;s
+                  products. Your optional question is sent too, so leave out personal details. Run history stays in this
+                  browser.
+                </p>
               </div>
             ) : null}
           </div>

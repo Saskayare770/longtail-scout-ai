@@ -8,10 +8,11 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 The app shows live Solana data from the CoinGecko Pro API when a key is configured, and a labelled simulated dataset otherwise.
 
-- CoinGecko and DexScreener are called from the server only (`src/lib/data/coingecko/`, `src/lib/data/dexscreener/`). DexScreener needs no key and gets no credentials. No model APIs and no analytics yet.
+- CoinGecko and DexScreener are called from the server only (`src/lib/data/coingecko/`, `src/lib/data/dexscreener/`). DexScreener needs no key and gets no credentials. Gemini (AI research) is called from the server only, with the key in `GEMINI_API_KEY`. No analytics yet.
 - A DexScreener boost is paid promotion: always label it as paid, never as a quality signal.
 - New third-party hosts (scripts, images, fonts, APIs) must be added to the Content-Security-Policy in `src/proxy.ts`, and must not be reachable from user-controlled input.
-- No auth, accounts or database yet (phase 6). AI research needs a provider (phase 5) — open an issue first if you want to work on either.
+- No auth, accounts or database yet (phase 6) — open an issue first if you want to work on it.
+- AI research (`src/lib/ai/`) sends only the allow-listed facts from `buildFactSheet` to Gemini. Don't add creator-written text, user data or anything secret to the prompt; keep citations mandatory and validation strict; unit tests must stub `fetch`.
 - Unit tests never call the real API; use the invented fixtures in the `*.test.ts` files.
 
 ## Getting set up

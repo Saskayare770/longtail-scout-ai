@@ -34,6 +34,7 @@ The app renders on a server that calls the CoinGecko Pro API (with a secret key)
 - **quota abuse:** ways to make the server spend CoinGecko credits or DexScreener calls at scale (for example around the `/token/*` rate limit in `src/proxy.ts` or the untracked-mint lookup budget), or to make every page fail;
 - **cache poisoning:** making one visitor's request change what other visitors see;
 - **third-party content:** token names, descriptions, links and logos come from token creators via CoinGecko and DexScreener — cross-site scripting, unsafe links (anything other than https, or a link labelled as one site that leads to another) or images from hosts outside the allow-list;
+- **AI research** (`POST /api/research`, `src/lib/ai/`): leaking `GEMINI_API_KEY`, bypassing the per-visitor/daily limits, prompt injection through token names or the question that gets the model to break its rules (advice, invented facts) past validation, or getting non-public data into a prompt;
 - **the Content-Security-Policy** set in `src/proxy.ts`, and other headers in `next.config.ts`;
 - cross-site scripting or injection through `localStorage`-backed data;
 - vulnerable or malicious dependencies (CI runs `bun audit`; Dependabot proposes updates).

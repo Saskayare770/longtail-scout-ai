@@ -70,6 +70,7 @@ export function TokenDetailClient({
   rankSector,
   research,
   trades,
+  ai = null,
 }: {
   token: Token;
   /** A few sector peers (not the whole sector). */
@@ -81,6 +82,8 @@ export function TokenDetailClient({
   rankSector: Sector;
   research: ResearchRun | null;
   trades: Trade[];
+  /** Live data only: whether AI research can run on this server, and why not. */
+  ai?: { available: boolean; reason: string | null } | null;
 }) {
   const token = useScoredToken(baseToken);
   const { preferences, updateSection } = usePreferences();
@@ -356,16 +359,20 @@ export function TokenDetailClient({
                 </div>
               ) : null}
 
-              {tab === "research" && research ? (
+              {tab === "research" && token.source === "mock" && research ? (
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone="violet" size="xs" mono>
-                      {research.model}
+                    <Badge tone="amber" size="xs" mono>
+                      simulated
                     </Badge>
                     <span className="num font-mono text-[9.5px] text-dim">
-                      confidence {research.confidence.toFixed(2)} · {formatAgo(research.agoMinutes)}
+                      demo thesis, no AI model · simulated confidence {research.confidence.toFixed(2)} ·{" "}
+                      {formatAgo(research.agoMinutes)}
                     </span>
-                    <Link href="/research" className="ml-auto text-[10px] text-violet/90 hover:text-violet">
+                    <Link
+                      href="/research"
+                      className="ml-auto text-[10px] text-violet/90 hover:text-violet pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
+                    >
                       Open in research →
                     </Link>
                   </div>
@@ -397,20 +404,40 @@ export function TokenDetailClient({
                 </div>
               ) : null}
 
-              {tab === "research" && !research ? (
+              {tab === "research" && (token.source !== "mock" || !research) ? (
                 <div className="py-8 text-center">
                   {token.source === "mock" ? (
                     <>
-                      <p className="text-[12px] text-muted">No research run covers {token.symbol} yet.</p>
-                      <Link href="/research" className="mt-2 inline-block text-[10.5px] text-violet hover:underline">
-                        Run a thesis →
+                      <p className="text-[12px] text-muted">No simulated research run covers {token.symbol} yet.</p>
+                      <Link
+                        href="/research"
+                        className="mt-2 inline-block text-[10.5px] text-violet hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
+                      >
+                        Run a simulated thesis →
                       </Link>
                     </>
-                  ) : (
-                    <p className="mx-auto max-w-sm text-[11.5px] leading-relaxed text-muted">
-                      AI research is not connected yet. It needs a real AI model on the server; until then no thesis is
-                      generated for live tokens. The score breakdown and risk indicators on this page are live.
+                  ) : ai && !ai.available ? (
+                    <p className="mx-auto max-w-md text-[11.5px] leading-relaxed text-muted">
+                      AI research is unavailable on this server{ai.reason ? `: ${ai.reason}` : "."}
                     </p>
+                  ) : (
+                    <>
+                      <p className="mx-auto max-w-md text-[11.5px] leading-relaxed text-muted">
+                        AI research runs only when you ask, and past runs are kept in your browser on the AI Research page. The server sends this
+                        token&apos;s verified market data, score and risk checks to Gemini, and every statement in the
+                        answer must cite the facts it used.
+                      </p>
+                      <Link
+                        href={`/research?template=risk_review&tokens=${encodeURIComponent(token.id)}`}
+                        className="btn-brand mt-3 inline-flex min-h-8 items-center justify-center rounded-lg px-3 text-[12px] font-semibold hover:brightness-110 pointer-coarse:min-h-9"
+                      >
+                        Run an AI risk review
+                      </Link>
+                      <p className="mx-auto mt-2 max-w-md text-[10px] leading-relaxed text-dim">
+                        Opens AI research with {token.symbol} selected. Runs are limited per hour and are not financial
+                        advice.
+                      </p>
+                    </>
                   )}
                 </div>
               ) : null}

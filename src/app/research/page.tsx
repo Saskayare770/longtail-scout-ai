@@ -1,5 +1,15 @@
 import type { Metadata } from "next";
 import { ResearchClient } from "@/app/research/research-client";
+import {
+  EMPTY_PREFILL,
+  findPickerToken,
+  pickerList,
+  requestedTokenIds,
+  resolvePrefill,
+  toPickerToken,
+  type ResearchPickerToken,
+} from "@/components/research/composer-logic";
+import { researchAvailability } from "@/lib/ai/service";
 import { getDataSource } from "@/lib/data/resolve";
 import { forList } from "@/lib/data/slim";
 
@@ -7,13 +17,48 @@ export const metadata: Metadata = {
   title: "AI Research",
 };
 
-export default async function ResearchPage() {
+type SearchParams = Record<string, string | string[] | undefined>;
+
+export default async function ResearchPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const { provider } = await getDataSource();
-  if (provider.live) {
-    // Research is off on live data, so don't wait for the ~1,500-token universe only to discard it.
-    const runs = await provider.getResearchRuns();
-    return <ResearchClient runs={runs} tokens={[]} isLive />;
+  if (!provider.live) {
+    // Simulated dataset: the local demo, clearly labelled. Nothing is sent to a model.
+    const [runs, tokens] = await Promise.all([provider.getResearchRuns(), provider.getTokens()]);
+    return <ResearchClient mode="simulated" runs={runs} tokens={forList(tokens)} />;
   }
-  const [runs, tokens] = await Promise.all([provider.getResearchRuns(), provider.getTokens()]);
-  return <ResearchClient runs={runs} tokens={forList(tokens)} isLive={false} />;
+
+  const availability = await researchAvailability();
+  if (!availability.available) {
+    // No composer, so don't wait for the ~1,500-token universe only to discard it.
+    return <ResearchClient mode="live" availability={availability} tokens={[]} prefill={EMPTY_PREFILL} />;
+  }
+
+  const params = await searchParams;
+  // Only what the picker shows (id, symbol, name, logo, sector) goes to the browser.
+  let tokens: ResearchPickerToken[] = pickerList(await provider.getTokens());
+
+  // A token page outside the tracked list (e.g. a fresh mint) can still link here: look up the
+  // requested ids the list does not have. getToken validates ids before any upstream call.
+  const requested = requestedTokenIds(params.tokens);
+  // At most one lookup per page view (each can cost API calls; /research?tokens= is also rate limited in src/proxy.ts).
+  const missing = requested.filter((id) => findPickerToken(id, tokens) === null).slice(0, 1);
+  // Requested id → the id the token is listed under (a mint may resolve to a CoinGecko coin id).
+  const aliases = new Map<string, string>();
+  if (missing.length > 0) {
+    const found = await Promise.all(missing.map((id) => provider.getToken(id).catch(() => null)));
+    const extra: ResearchPickerToken[] = [];
+    found.forEach((token, index) => {
+      if (!token) return;
+      aliases.set(missing[index], token.id);
+      extra.push(toPickerToken(token));
+    });
+    if (extra.length > 0) tokens = pickerList([...extra, ...tokens]);
+  }
+
+  const prefill = resolvePrefill(
+    params.template,
+    requested.map((id) => aliases.get(id) ?? id),
+    tokens,
+  );
+  return <ResearchClient mode="live" availability={availability} tokens={tokens} prefill={prefill} />;
 }

@@ -26,11 +26,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
     channel: "in-app",
   },
   ai: {
-    model: "scout-deep",
-    depth: "standard",
-    includeRisks: true,
-    citeSources: true,
-    temperature: 0.3,
+    language: "en",
   },
   scoreWeights: { ...DEFAULT_WEIGHTS },
 };

@@ -348,12 +348,15 @@ export interface AlertPreferences {
   channel: "in-app" | "email" | "webhook";
 }
 
+/**
+ * AI research preferences. The model and its settings are fixed on the server
+ * (see src/lib/ai), so the only choice here is the default answer language;
+ * each run can still pick its own. Saved payloads from older versions may
+ * carry extra keys (model, temperature…); nothing reads them.
+ */
 export interface AiPreferences {
-  model: "scout-fast" | "scout-deep" | "scout-research";
-  depth: "brief" | "standard" | "deep";
-  includeRisks: boolean;
-  citeSources: boolean;
-  temperature: number;
+  /** Default answer language for AI research runs: English or Somali. */
+  language: "en" | "so";
 }
 
 /** Colour theme: navy/indigo dark (default) or lavender light. */

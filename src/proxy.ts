@@ -4,8 +4,8 @@ import { IMAGE_HOSTS } from "@/lib/data/coingecko/images";
 /**
  * Runs before every page request (not static files or link prefetches):
  *
- * 1. Rate limit on token pages, the only pages whose URL can trigger new
- *    upstream API calls (any Solana mint is a valid slug). Best effort: the
+ * 1. Rate limit on token pages and /research?tokens= links, the pages whose
+ *    URL can trigger new upstream API calls (any Solana mint is a valid slug). Best effort: the
  *    counter lives in this server process, so with several instances
  *    (serverless) each counts separately; a hosted deploy should also add a
  *    platform rule (e.g. Vercel WAF) on /token/*.
@@ -68,7 +68,10 @@ export function contentSecurityPolicy(nonce: string): string {
 
 export function proxy(request: NextRequest) {
   const prefetch = request.headers.get("next-router-prefetch") === "1";
-  if (!prefetch && request.nextUrl.pathname.startsWith("/token/")) {
+  const { pathname, searchParams } = request.nextUrl;
+  // Token pages, and research links that prefill tokens, can trigger upstream lookups.
+  const costly = pathname.startsWith("/token/") || (pathname === "/research" && searchParams.has("tokens"));
+  if (!prefetch && costly) {
     const retryAfter = overLimit(request);
     if (retryAfter !== null) {
       return new NextResponse("Too many token pages opened in a short time. Please wait a minute and try again.", {

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { TokenDetailClient } from "@/app/token/[slug]/token-detail-client";
+import { researchAvailability } from "@/lib/ai/service";
 import { getDataSource } from "@/lib/data/resolve";
 import { forList } from "@/lib/data/slim";
 import { compareNullable } from "@/lib/utils";
@@ -23,11 +24,12 @@ export async function generateMetadata({ params }: TokenPageProps): Promise<Meta
 export default async function TokenPage({ params }: TokenPageProps) {
   const { slug } = await params;
   const { provider } = await getDataSource();
-  const [token, tokens, runs, trades] = await Promise.all([
+  const [token, tokens, runs, trades, ai] = await Promise.all([
     provider.getToken(slug),
     provider.getTokens(),
     provider.getResearchRuns(),
     provider.getTrades(slug),
+    provider.live ? researchAvailability() : Promise.resolve(null),
   ]);
 
   if (!token) notFound();
@@ -55,6 +57,7 @@ export default async function TokenPage({ params }: TokenPageProps) {
       rankSector={sector}
       research={research}
       trades={trades}
+      ai={ai ? { available: ai.available, reason: ai.reason } : null}
     />
   );
 }
