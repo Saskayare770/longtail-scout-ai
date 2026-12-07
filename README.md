@@ -11,6 +11,7 @@ An AI-powered Solana token discovery and market intelligence dashboard. Built fo
 - **Market Overview** — KPI tiles, 30-day market-cap chart, sector rotation heatmap, live-style signal feed and an AI market brief.
 - **Token Explorer** — 1,500+ Solana coins with logos; search by name, symbol, CoinGecko id or mint address; tier, sector and risk filters, a score floor and a sortable, paginated table with 7-day sparklines.
 - **Longtail Scanner** — persistent filters (liquidity, age, holders, score, sectors, high-risk toggle, "require verified data") with ranked candidates, an unverified count and a live score breakdown.
+- **New on Solana** — brand-new Solana pools and memecoins from CoinGecko's on-chain feed plus DexScreener's latest profiles, boosts and community takeovers, with age, 5m/1h/24h moves, liquidity, buys/sells and a link to the DexScreener chart. Paid boosts are labelled as paid.
 - **Longtail Score** — a transparent, unit-tested research score with published default weights you can change in Settings. Every factor explains itself, missing data is never counted as zero, and risk flags are shown separately (see [Architecture](#architecture)).
 - **AI Research** — structured research runs (summary, thesis, risks, sources, confidence) so the reasoning can be audited. Simulated locally in this phase.
 - **Token Details** — logo, real price chart, score radar, recent trades, risk profile, sector peers and an About section (description, website, X, Telegram, Solscan, ATH/ATL, supply, categories).
@@ -107,6 +108,7 @@ Every push and pull request to `main` runs typecheck, lint, tests and a producti
 | `/` | Market Overview — KPIs, 30-day cap chart, sector rotation, signal feed, AI brief |
 | `/explorer` | Token Explorer — search, tier/sector/risk filters, score floor, sortable table |
 | `/scanner` | Longtail Scanner — persistent filters, ranked candidates, live score breakdown |
+| `/new` | New on Solana — fresh pools and memecoins from CoinGecko and DexScreener (live data only) |
 | `/research` | AI Research — structured runs (simulated dataset only until an AI provider is connected) |
 | `/token/[slug]` | Token Details — price chart, score radar, trade flow, risk profile, peers |
 | `/watchlist` | Watchlist — saved tokens, price thresholds, notes |
@@ -121,6 +123,7 @@ Desktop and mobile captures of every screen live in [`artifacts/`](artifacts/).
 | Provider | Status | Notes |
 | --- | --- | --- |
 | CoinGecko Pro API (`coingecko`) | Default when `COINGECKO_API_KEY` is set | Live Solana on-chain data, read on the server only. |
+| DexScreener public API | Used alongside CoinGecko on live data | Free, no key. New-token profiles, boosts, takeovers and pair data (price, liquidity, buys/sells, links) for new listings and mint pages. |
 | Simulated dataset (`mock`) | Fallback without a key, or chosen in Settings | Deterministic demo data, labelled "simulated" everywhere. |
 
 The UI never mixes the two: the badge in the top bar, the sidebar and the footer always show which source served the page, and every live figure carries its fetch time. If CoinGecko fails, pages show an error — they never fall back to simulated numbers silently.
@@ -138,6 +141,18 @@ The UI never mixes the two: the badge in the top bar, the sidebar and the footer
 | Token page: price chart and 7-day change | `/onchain/.../tokens/{address}/ohlcv/{day,hour}` | 5–15 min |
 | Token page: recent trades | `/onchain/networks/solana/pools/{pool}/trades` | 1 min |
 | SOL price and chart | `/simple/price`, `/coins/solana/market_chart` | 5–60 min |
+| New on Solana: brand-new pools | `/onchain/networks/solana/new_pools` (3 pages) | 2 min |
+
+**DexScreener** (`https://api.dexscreener.com`, free, no key, no credentials sent):
+
+| Data | DexScreener endpoint | Cache |
+| --- | --- | --- |
+| Tokens that just added a profile | `/token-profiles/latest/v1` | 2 min |
+| Paid boosts | `/token-boosts/latest/v1` | 2 min |
+| Community takeovers | `/community-takeovers/latest/v1` | 2 min |
+| Pair data for new listings and mint pages | `/tokens/v1/solana/{up to 30 mints}` | 2 min |
+
+DexScreener allows about 60 requests a minute on the profile/boost endpoints and 300 on pair endpoints. The new-listings feed is rebuilt at most once a minute per server and shared by all visitors, so a page view does not add requests. DexScreener data is only shown when it comes back; if it fails, the list keeps the CoinGecko pools and the DexScreener source counts show 0.
 
 The coin list is built at most once a minute per server and shared by all visitors; a cold build waits at most ~20 seconds and keeps filling the cache in the background. Expected use is roughly 5–8k credits a day — inside a 500k/month plan. Token pages only accept tracked coin ids or real Solana mints; unknown slugs return 404 without calling CoinGecko. The key is sent only in the `x-cg-pro-api-key` header to the fixed Pro API host.
 
@@ -210,6 +225,7 @@ A research and discovery tool — it never trades, connects a wallet or signs an
 
 - **Solana ecosystem as CoinGecko defines it.** The ~1,500 coins are CoinGecko's "Solana Ecosystem" category by market cap, which includes stablecoins and bridged majors (USDT, wrapped BTC/ETH); use the tier filter for the long tail.
 - **List view vs token page.** In lists, holders, token age and security checks are not loaded for coin-list tokens (they would cost thousands of calls); they show as "—" / unchecked and the scanner counts them as unverified. Opening a token loads them.
+- **New listings are the riskiest corner of the market.** The New on Solana list shows market data only — mint/freeze authority, honeypot and holder checks run when you open a token, not in the list. A DexScreener "boost" is paid promotion, not a quality signal. Many new tokens go to zero.
 - **First load after a restart is slow.** CoinGecko's 250-coin pages can take 10–50 seconds; the first build waits at most ~20s, then pages are served from cache.
 - **Coverage gaps are real gaps.** About a quarter of pools report no market cap; holder data is a CoinGecko beta; mint/freeze authority and honeypot checks are often "unknown". Missing values are shown as "—", and unknown security checks keep risk at "medium" at best.
 - **AI Research is not connected.** With live data the research composer is off until an AI provider is added (phase 5); it will not present templated text as research. The simulated dataset still demonstrates the format.
@@ -221,7 +237,7 @@ A research and discovery tool — it never trades, connects a wallet or signs an
 
 ## Roadmap
 
-- **Done:** live CoinGecko data across every screen, configurable Longtail Score, honest missing-data handling.
+- **Done:** live CoinGecko data across every screen, a New on Solana feed with DexScreener, configurable Longtail Score, honest missing-data handling.
 - **Phase 5:** an AI research provider fed only with verified CoinGecko data.
 - **Phase 6:** accounts, database, server-side watchlists and delivered alerts.
 

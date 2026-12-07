@@ -130,7 +130,7 @@ function relationshipId(resource: Json, name: string): string | null {
   return asString(data?.id);
 }
 
-function emptyRisk(): LiveRiskIndicators {
+export function emptyRisk(): LiveRiskIndicators {
   return { mintAuthority: "unknown", freezeAuthority: "unknown", honeypot: "unknown", top10HolderPct: null, gtScore: null };
 }
 

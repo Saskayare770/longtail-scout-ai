@@ -25,16 +25,29 @@ import { useScoredTokens } from "@/components/providers/use-scored-tokens";
 import { averageScore, scoreSortValue } from "@/lib/score";
 import { filterLongtail, sectorsIn, unverifiedChecks } from "@/lib/selectors";
 import { cn, compareNullable } from "@/lib/utils";
-import type { ChartGranularity, MarketSnapshot, ResearchRun, Signal, Token } from "@/lib/types";
+import type { ChartGranularity, MarketSnapshot, ResearchRun, Signal, Token, NewListing } from "@/lib/types";
 
 interface OverviewProps {
   market: MarketSnapshot;
   tokens: Token[];
   signals: Signal[];
   research: ResearchRun[];
+  /** Newest launches (live only); null when the feed could not be loaded. */
+  launches: NewListing[] | null;
+  launchCount: number | null;
+  /** Fetch time of the launch feed, so a cached feed is never shown as current. */
+  launchesAsOf: string | null;
 }
 
-export function OverviewClient({ market, tokens: baseTokens, signals, research }: OverviewProps) {
+export function OverviewClient({
+  market,
+  tokens: baseTokens,
+  signals,
+  research,
+  launches,
+  launchCount,
+  launchesAsOf,
+}: OverviewProps) {
   const tokens = useScoredTokens(baseTokens);
   const sectors = useMemo(() => sectorsIn(tokens), [tokens]);
   // Averaged over the scored tokens with the active weights (null if none could be scored).
@@ -409,14 +422,53 @@ export function OverviewClient({ market, tokens: baseTokens, signals, research }
 
         <Card>
           <div className="p-3.5">
-            <p className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-dim">New pools</p>
-            <p className="num mt-1 text-[20px] font-semibold text-ink">{orDash(market.newPools24h, formatCompactInt)}</p>
-            <p className="mt-0.5 text-[10px] text-dim">last 24h · {isMock ? "simulated" : "CoinGecko"}</p>
+            <p className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-dim">{isMock ? "New pools" : "New on Solana"}</p>
             {isMock ? (
-              <div className={cn("mt-2 flex items-center gap-1.5 text-[10px] text-lime")}>
-                <span aria-hidden>▲</span> 12.4% vs 7d average
-              </div>
-            ) : null}
+              <>
+                <p className="num mt-1 text-[20px] font-semibold text-ink">{orDash(market.newPools24h, formatCompactInt)}</p>
+                <p className="mt-0.5 text-[10px] text-dim">last 24h · simulated</p>
+                <div className={cn("mt-2 flex items-center gap-1.5 text-[10px] text-lime")}>
+                  <span aria-hidden>▲</span> 12.4% vs 7d average
+                </div>
+              </>
+            ) : launches === null ? (
+              <p className="mt-1 text-[10.5px] text-dim">Launch feed unavailable right now.</p>
+            ) : (
+              <>
+                <p className="num mt-1 text-[20px] font-semibold text-ink">{launchCount ?? 0}</p>
+                <p className="mt-0.5 text-[10px] text-dim">
+                  tokens in the launch feed · CoinGecko + DexScreener
+                  {launchesAsOf ? ` · ${formatScanTime(launchesAsOf)}` : ""}
+                </p>
+                <ul className="mt-2 space-y-1">
+                  {launches.map((listing) => (
+                    <li key={listing.address}>
+                      <Link
+                        href={`/token/${listing.address}`}
+                        className="flex items-center justify-between gap-2 text-[10.5px] hover:text-lime"
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-ink">{listing.symbol}</span>
+                          {listing.sources.includes("boosted") ? (
+                            <span title="Someone paid DexScreener to promote this token">
+                              <Badge tone="amber" size="xs">
+                                paid boost
+                              </Badge>
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className={cn("num font-mono", changeTone(listing.change1h))}>
+                          {orDash(listing.change1h, (change) => formatPct(change, { decimals: 1 }))}
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+                <Link href="/new" className="mt-2 inline-block text-[10.5px] text-muted hover:text-lime pointer-coarse:min-h-9">
+                  Open New on Solana →
+                </Link>
+              </>
+            )}
           </div>
         </Card>
       </div>

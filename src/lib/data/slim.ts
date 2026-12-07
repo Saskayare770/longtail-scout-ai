@@ -1,4 +1,4 @@
-import type { Token } from "@/lib/types";
+import type { NewListing, Token } from "@/lib/types";
 
 /**
  * Trims tokens for list pages before they are sent to the browser.
@@ -19,4 +19,17 @@ export function forList(tokens: readonly Token[]): Token[] {
       score: { ...token.score, headline: "", factors: [] },
     };
   });
+}
+
+/**
+ * Trims new listings the same way: score factors (rebuilt by
+ * `useScoredListings`), links and descriptions are not shown in lists.
+ */
+export function forListings(listings: readonly NewListing[]): NewListing[] {
+  return listings.map((listing) => ({
+    ...listing,
+    links: [],
+    description: null,
+    score: { ...listing.score, headline: "", factors: [] },
+  }));
 }

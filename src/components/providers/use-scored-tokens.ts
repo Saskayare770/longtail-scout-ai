@@ -2,8 +2,8 @@
 
 import { useMemo } from "react";
 import { usePreferences } from "@/components/providers/preferences-provider";
-import { rescoreToken } from "@/lib/score";
-import type { Token } from "@/lib/types";
+import { rescoreListing, rescoreToken } from "@/lib/score";
+import type { NewListing, Token } from "@/lib/types";
 
 /**
  * Scores tokens with the user's Longtail Score weights.
@@ -24,4 +24,11 @@ export function useScoredToken(token: Token): Token {
   const { preferences } = usePreferences();
   const weights = preferences.scoreWeights;
   return useMemo(() => rescoreToken(token, weights), [token, weights]);
+}
+
+/** New listings scored with the user's weights (same inputs and timestamps as the server). */
+export function useScoredListings(listings: NewListing[]): NewListing[] {
+  const { preferences } = usePreferences();
+  const weights = preferences.scoreWeights;
+  return useMemo(() => listings.map((listing) => rescoreListing(listing, weights)), [listings, weights]);
 }

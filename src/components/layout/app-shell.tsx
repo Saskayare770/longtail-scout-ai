@@ -15,6 +15,7 @@ const TITLES: Record<string, { title: string; sub: string }> = {
   "/": { title: "Market Overview", sub: "Long-tail intelligence across the Solana ecosystem" },
   "/explorer": { title: "Token Explorer", sub: "Every tracked asset, sortable and filterable" },
   "/scanner": { title: "Longtail Scanner", sub: "Find asymmetric setups before they trend" },
+  "/new": { title: "New on Solana", sub: "Fresh launches and memecoins from CoinGecko and DexScreener" },
   "/research": { title: "AI Research", sub: "Structured research runs with thesis, risks and sources" },
   "/watchlist": { title: "Watchlist", sub: "Your saved tokens, alerts and notes" },
   "/settings": { title: "Settings", sub: "Data source, display and scanner preferences" },

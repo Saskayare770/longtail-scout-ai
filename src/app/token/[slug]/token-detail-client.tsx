@@ -64,7 +64,12 @@ export function TokenDetailClient({
   const { preferences } = usePreferences();
   const { has } = useWatchlist();
   const [tab, setTab] = useState<Tab>("overview");
-  const [granularity, setGranularity] = useState<ChartGranularity>("30D");
+  // Brand-new tokens often have only hourly candles, so open on a window that has data.
+  const [granularity, setGranularity] = useState<ChartGranularity>(() => {
+    if (token.source === "mock") return "30D";
+    const order: ChartGranularity[] = ["30D", "7D", "24H", "90D"];
+    return order.find((window) => (token.chart?.[window]?.length ?? 0) > 1) ?? "30D";
+  });
   const [nowMs] = useState(() => Date.now());
 
   // Live tokens carry real OHLCV history; the simulated dataset draws a synthetic path.
@@ -140,7 +145,12 @@ export function TokenDetailClient({
               ) : (
                 <span>not in the tracked list</span>
               )}
-              <span>data {token.source === "mock" ? "simulated" : `CoinGecko · ${formatScanTime(token.dataAsOf)}`}</span>
+              <span>
+                data{" "}
+                {token.source === "mock"
+                  ? "simulated"
+                  : `${token.dataProvider === "dexscreener" ? "DexScreener" : "CoinGecko"} · ${formatScanTime(token.dataAsOf)}`}
+              </span>
             </p>
           </div>
         </div>
@@ -488,7 +498,9 @@ export function TokenDetailClient({
                 <p className="text-[9.5px] leading-relaxed text-amber/85">
                   {token.source === "mock"
                     ? "Simulated risk data. Verify contract authority and holder concentration before taking size."
-                    : "From CoinGecko on-chain data. Unconfirmed checks are not treated as safe — verify before taking size."}
+                    : token.dataProvider === "dexscreener"
+                      ? "CoinGecko has not indexed this token yet, so no security checks ran. Treat it as unverified."
+                      : "From CoinGecko on-chain data. Unconfirmed checks are not treated as safe — verify before taking size."}
                 </p>
               </div>
             </div>
@@ -582,10 +594,21 @@ function AboutCard({ token, profile, currency }: { token: Token; profile: TokenP
     { label: "1y change", value: orDash(profile.change1y, (pct) => formatPct(pct)) },
     { label: "Genesis", value: isoDay(profile.genesisDate) },
   ];
+  // Only facts the source actually reported; on-chain-only tokens have none of these.
+  const knownFacts = facts.filter((fact) => fact.value !== "—");
   return (
     <Card>
       <div className="p-3.5">
-        <CardHeader title={`About ${token.name}`} hint="From CoinGecko · links open in a new tab" />
+        <CardHeader
+          title={`About ${token.name}`}
+          hint={
+            profile.linksSource === "dexscreener"
+              ? profile.description
+                ? "Description from CoinGecko on-chain · links from DexScreener and Solscan"
+                : "Links from DexScreener and Solscan · open in a new tab"
+              : "From CoinGecko · links open in a new tab"
+          }
+        />
         {profile.description ? (
           <details className="group mt-2">
             <summary className="cursor-pointer list-none text-[11.5px] leading-relaxed text-muted">
@@ -594,7 +617,7 @@ function AboutCard({ token, profile, currency }: { token: Token; profile: TokenP
             </summary>
           </details>
         ) : (
-          <p className="mt-2 text-[11px] text-dim">No description on CoinGecko.</p>
+          <p className="mt-2 text-[11px] text-dim">No description available.</p>
         )}
 
         {profile.links.length > 0 ? (
@@ -613,14 +636,16 @@ function AboutCard({ token, profile, currency }: { token: Token; profile: TokenP
           </div>
         ) : null}
 
+        {knownFacts.length > 0 ? (
         <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
-          {facts.map((fact) => (
+          {knownFacts.map((fact) => (
             <div key={fact.label}>
               <dt className="text-[9px] uppercase tracking-[0.1em] text-dim">{fact.label}</dt>
               <dd className="num font-mono text-[11.5px] text-ink">{fact.value}</dd>
             </div>
           ))}
         </dl>
+        ) : null}
 
         {profile.categories.length > 0 ? (
           <div className="mt-3 flex flex-wrap gap-1">

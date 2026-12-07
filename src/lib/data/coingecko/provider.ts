@@ -31,10 +31,19 @@ import {
   snapshotFromTokenData,
   type LiveTokenSnapshot,
 } from "@/lib/data/coingecko/normalize";
+import { DexScreenerError, type DexScreenerClient } from "@/lib/data/dexscreener/client";
+import {
+  buildListings,
+  dedupeLinks,
+  dexPairsByToken,
+  dexProfilesFrom,
+  snapshotFromDexPair,
+  type DexPair,
+} from "@/lib/data/dexscreener/normalize";
 import type { DataProvider } from "@/lib/data/provider";
 import { averageScore, computeScore, riskFor } from "@/lib/score";
 import { rotationOf, sumKnown } from "@/lib/selectors";
-import type { MarketSnapshot, Sector, Token, Trade } from "@/lib/types";
+import type { MarketSnapshot, NewListing, Sector, Token, TokenLink, TokenProfile, Trade } from "@/lib/types";
 import { hashString } from "@/lib/utils";
 
 /**
@@ -515,7 +524,7 @@ async function loadCoinDetail(client: CoinGeckoClient, id: string): Promise<Toke
   };
 }
 
-const loadTokenDetail = cache(async (client: CoinGeckoClient, slug: string): Promise<Token | null> => {
+const loadTokenDetail = cache(async (client: CoinGeckoClient, dex: DexScreenerClient, slug: string): Promise<Token | null> => {
   if (isKnownMissing(slug)) return null;
 
   if (isCoinId(slug)) {
@@ -532,23 +541,214 @@ const loadTokenDetail = cache(async (client: CoinGeckoClient, slug: string): Pro
   }
 
   if (!isSolanaAddress(slug)) return null;
-  const facts = await loadOnChainFacts(client, slug);
-  if (!facts) {
-    rememberMissing(slug);
-    return null;
-  }
+  // Transient CoinGecko errors propagate (error page) instead of being cached as "not found".
+  const snapshot = await loadTokenSnapshot(client, slug);
+  if (!snapshot) return loadDexOnlyToken(dex, slug);
+  const info = await optional(
+    client.get<JsonData>(`/onchain/networks/${NETWORK}/tokens/${slug}/info`, undefined, { revalidateSeconds: TTL.info }),
+  );
+  const facts = info ? applyTokenInfo(snapshot, info.data.data) : snapshot;
   const base = `/onchain/networks/${NETWORK}/tokens/${slug}`;
-  const [daily, hourly] = await Promise.all([
+  const [daily, hourly, pair] = await Promise.all([
     optional(client.get<unknown>(`${base}/ohlcv/day`, { limit: 90 }, { revalidateSeconds: TTL.ohlcvDay })),
     optional(client.get<unknown>(`${base}/ohlcv/hour`, { limit: 168 }, { revalidateSeconds: TTL.ohlcvHour })),
+    // Optional extras: the page never waits more than 2s for DexScreener.
+    within(loadDexPair(dex, slug), 2_000),
   ]);
   const enriched = daily ? applyDailyOhlcv(facts, daily.data) : facts;
-  return { ...toToken(enriched), chart: tokenChartWindows(daily?.data, hourly?.data) };
+  const token = toToken(enriched);
+  return {
+    ...token,
+    image: token.image ?? pair?.imageUrl ?? null,
+    profile: linksOnlyProfile(
+      [
+        ...(pair?.links ?? []),
+        { label: "DexScreener", url: pair?.url ?? `https://dexscreener.com/solana/${slug}` },
+        { label: "Solscan", url: `https://solscan.io/token/${slug}` },
+      ],
+      enriched.profile.categories,
+      enriched.profile.description,
+    ),
+    chart: tokenChartWindows(daily?.data, hourly?.data),
+  };
 });
 
-async function loadTrades(client: CoinGeckoClient, slug: string): Promise<Trade[]> {
+/**
+ * A mint CoinGecko has not indexed yet (common for tokens minutes old): built
+ * from its DexScreener pair, labelled as DexScreener data, with every security
+ * check left unknown. Remembered as missing only when DexScreener answered and
+ * had no pair either.
+ */
+async function loadDexOnlyToken(dex: DexScreenerClient, mint: string): Promise<Token | null> {
+  let answered = false;
+  const pair = await within(
+    optionalDex(dex.get<unknown>(`/tokens/v1/solana/${mint}`, { revalidateSeconds: DEX.pairs })).then((response) => {
+      if (!response) return null;
+      answered = true;
+      return { pair: dexPairsByToken(response.data).get(mint) ?? null, fetchedAt: response.fetchedAt };
+    }),
+    4_000,
+  );
+  if (!pair?.pair) {
+    if (answered) rememberMissing(mint);
+    return null;
+  }
+  const token = toToken(snapshotFromDexPair(pair.pair, pair.fetchedAt));
+  return {
+    ...token,
+    dataProvider: "dexscreener",
+    riskNotes: ["CoinGecko has not indexed this token yet, so holder and security checks could not run", ...token.riskNotes],
+    profile: linksOnlyProfile(
+      [
+        ...pair.pair.links,
+        { label: "DexScreener", url: pair.pair.url ?? `https://dexscreener.com/solana/${mint}` },
+        { label: "Solscan", url: `https://solscan.io/token/${mint}` },
+      ],
+      [],
+      null,
+    ),
+    chart: {},
+  };
+}
+
+/** About-card profile for on-chain tokens: links and categories only; CoinGecko-index facts stay unknown. */
+function linksOnlyProfile(links: TokenLink[], categories: string[], description: string | null): TokenProfile {
+  return {
+    description,
+    linksSource: "dexscreener",
+    links: dedupeLinks(links, 8),
+    categories: categories.slice(0, 8),
+    ath: null,
+    athDate: null,
+    athChangePct: null,
+    atl: null,
+    atlDate: null,
+    circulatingSupply: null,
+    totalSupply: null,
+    maxSupply: null,
+    change30d: null,
+    change1y: null,
+    genesisDate: null,
+  };
+}
+
+// ---------------------------------------------------------------- DexScreener
+
+const DEX = { profiles: 120, pairs: 60, batch: 30 } as const;
+const NEW_POOL_PAGES = 3;
+
+/** Like optional(), for DexScreener: failures leave data missing instead of breaking the page. */
+async function optionalDex<T>(request: Promise<T>): Promise<T | null> {
+  try {
+    return await request;
+  } catch (error) {
+    if (error instanceof DexScreenerError) return null;
+    throw error;
+  }
+}
+
+async function loadDexPair(dex: DexScreenerClient, mint: string): Promise<DexPair | null> {
+  if (!isSolanaAddress(mint)) return null;
+  const response = await optionalDex(dex.get<unknown>(`/tokens/v1/solana/${mint}`, { revalidateSeconds: DEX.pairs }));
+  return response ? (dexPairsByToken(response.data).get(mint) ?? null) : null;
+}
+
+/**
+ * DexScreener pair data for many mints, 30 per call. Nothing is sent after
+ * `deadline`, and a batch only fills mints it asked about, keeping each
+ * token's most liquid pair across batches.
+ */
+async function loadDexPairs(dex: DexScreenerClient, addresses: readonly string[], deadline: number): Promise<Map<string, DexPair>> {
+  const pairs = new Map<string, DexPair>();
+  const valid = [...new Set(addresses)].filter(isSolanaAddress).sort();
+  await mapLimit(chunk(valid, DEX.batch), 3, async (batch) => {
+    if (deadline - Date.now() <= 0) return;
+    const asked = new Set(batch);
+    // Batches change with every feed rebuild, so caching them would only fill the Data Cache.
+    const response = await within(
+      optionalDex(dex.get<unknown>(`/tokens/v1/solana/${batch.join(",")}`, { revalidateSeconds: 0 })),
+      deadline - Date.now(),
+    );
+    if (!response) return;
+    for (const [address, pair] of dexPairsByToken(response.data)) {
+      if (!asked.has(address)) continue;
+      const known = pairs.get(address);
+      if (!known || (pair.liquidityUsd ?? -1) > (known.liquidityUsd ?? -1)) pairs.set(address, pair);
+    }
+  });
+  return pairs;
+}
+
+/** Longest the first stage (new pools + DexScreener lists) may take; the whole build ends ~9s in. */
+const LISTINGS_DEADLINE = { sources: 5_000, total: 9_000 } as const;
+
+async function buildNewListings(client: CoinGeckoClient, dex: DexScreenerClient): Promise<NewListing[]> {
+  const start = Date.now();
+  const sourcesBy = start + LISTINGS_DEADLINE.sources;
+  // Late sources count as missing; their requests keep running and warm the fetch cache.
+  const bounded = <T,>(request: Promise<T>) => within(request, sourcesBy - Date.now());
+  const [poolPages, profiles, boosts, takeovers] = await Promise.all([
+    Promise.all(
+      Array.from({ length: NEW_POOL_PAGES }, (_, index) =>
+        bounded(
+          client.get<JsonData>(`/onchain/networks/${NETWORK}/new_pools`, { include: "base_token", page: index + 1 }, { revalidateSeconds: 120 }),
+        ),
+      ),
+    ),
+    bounded(dex.get<unknown>("/token-profiles/latest/v1", { revalidateSeconds: DEX.profiles })),
+    bounded(dex.get<unknown>("/token-boosts/latest/v1", { revalidateSeconds: DEX.profiles })),
+    bounded(dex.get<unknown>("/community-takeovers/latest/v1", { revalidateSeconds: DEX.profiles })),
+  ]);
+  if (poolPages.every((page) => page === null) && !profiles && !boosts && !takeovers) {
+    throw new CoinGeckoError("upstream", "No new-listing source responded");
+  }
+  const newPools = poolPages.flatMap((page) => (page ? normalizePoolList(page.data, page.fetchedAt) : []));
+  const dexProfiles = [
+    ...dexProfilesFrom(profiles?.data, "profile"),
+    ...dexProfilesFrom(boosts?.data, "boosted"),
+    ...dexProfilesFrom(takeovers?.data, "takeover"),
+  ];
+  const fetchedAt =
+    poolPages.find((page) => page !== null)?.fetchedAt ??
+    profiles?.fetchedAt ??
+    boosts?.fetchedAt ??
+    takeovers?.fetchedAt ??
+    new Date().toISOString();
+  const pairs = await loadDexPairs(
+    dex,
+    [...newPools.map((snapshot) => snapshot.address), ...dexProfiles.map((profile) => profile.address)],
+    start + LISTINGS_DEADLINE.total,
+  );
+  return buildListings({ newPools, profiles: dexProfiles, pairs, fetchedAt });
+}
+
+let listingsMemo: { value: NewListing[]; at: number } | null = null;
+/** Served as-is for a minute, then served while a rebuild runs in the background, for at most 10 minutes. */
+const LISTINGS_FRESH_MS = 60_000;
+const LISTINGS_MAX_STALE_MS = 10 * 60_000;
+
+function refreshListings(client: CoinGeckoClient, dex: DexScreenerClient): Promise<NewListing[]> {
+  return once("new-listings", async () => {
+    const value = await buildNewListings(client, dex);
+    listingsMemo = { value, at: Date.now() };
+    return value;
+  });
+}
+
+const loadNewListings = cache(async (client: CoinGeckoClient, dex: DexScreenerClient): Promise<NewListing[]> => {
+  const age = listingsMemo ? Date.now() - listingsMemo.at : Infinity;
+  if (listingsMemo && age < LISTINGS_FRESH_MS) return listingsMemo.value;
+  if (listingsMemo && age < LISTINGS_MAX_STALE_MS) {
+    // Stale-while-revalidate: only a cold start (or a long outage) makes a visitor wait.
+    void refreshListings(client, dex).catch(() => undefined);
+    return listingsMemo.value;
+  }
+  return refreshListings(client, dex);
+});
+
+async function loadTrades(client: CoinGeckoClient, dex: DexScreenerClient, slug: string): Promise<Trade[]> {
   let mint: string | null = isSolanaAddress(slug) ? slug : null;
-  if (!mint && isCoinId(slug)) mint = (await optional(loadTokenDetail(client, slug)))?.mint || null;
+  if (!mint && isCoinId(slug)) mint = (await optional(loadTokenDetail(client, dex, slug)))?.mint || null;
   if (!mint) return [];
   const snapshot = await optional(loadTokenSnapshot(client, mint));
   const pool = snapshot?.topPool?.address;
@@ -600,17 +800,18 @@ async function loadMarket(client: CoinGeckoClient): Promise<MarketSnapshot> {
   };
 }
 
-export function createCoinGeckoProvider(client: CoinGeckoClient): DataProvider {
+export function createCoinGeckoProvider(client: CoinGeckoClient, dex: DexScreenerClient): DataProvider {
   return {
     id: "coingecko",
-    label: "CoinGecko (live)",
+    label: "CoinGecko + DexScreener (live)",
     live: true,
     getMarket: () => loadMarket(client),
     getTokens: () => loadUniverse(client),
-    getToken: (slug) => loadTokenDetail(client, slug),
+    getToken: (slug) => loadTokenDetail(client, dex, slug),
     getSignals: async () => signalsFrom(await loadUniverse(client)),
     // No AI provider yet (phase 5): never present templated text as research on live data.
     getResearchRuns: async () => [],
-    getTrades: (slug) => loadTrades(client, slug),
+    getTrades: (slug) => loadTrades(client, dex, slug),
+    getNewListings: () => loadNewListings(client, dex),
   };
 }

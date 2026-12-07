@@ -7,7 +7,7 @@ AI coding agents read this file before every change. Add anything they should al
 Independent project for an AI-powered Solana token discovery dashboard. Nothing here is shared with other projects. Never connect this repository to, merge it with, or push it to another project's repository.
 
 - **Stack:** Next.js 16.5 (App Router, Turbopack) · React 19 · TypeScript strict · Tailwind CSS 4 · Recharts 3 · custom SVG icons (no icon library) · Bun 1.4.5 as package manager (`bun.lock`).
-- **Phase:** 1–4 done; phase 3 (live CoinGecko data) complete. No AI provider (phase 5), no auth or database (phase 6).
+- **Phase:** 1–4 done; phase 3 (live CoinGecko data) complete, plus a New on Solana feed (CoinGecko new pools + DexScreener). No AI provider (phase 5), no auth or database (phase 6).
 
 ## Architecture rules
 
@@ -33,13 +33,14 @@ Independent project for an AI-powered Solana token discovery dashboard. Nothing 
 
 ## Verified
 
-- `/`, `/explorer`, `/scanner`, `/research`, `/watchlist`, `/settings`, `/token/[slug]` all render 200. Unknown slugs hit `token/[slug]/not-found.tsx` with a 404.
-- Production build passes; all 8 routes compile.
+- `/`, `/explorer`, `/scanner`, `/new`, `/research`, `/watchlist`, `/settings`, `/token/[slug]` all render 200. Unknown slugs hit `token/[slug]/not-found.tsx` with a 404.
+- Production build passes; all 9 routes compile.
 - Route checks were HTTP status + SSR HTML inspection plus a localStorage contract probe. The screenshots in `artifacts/` were captured from `next dev`.
 
 ## Decisions worth keeping
 
 - CoinGecko lives in `src/lib/data/coingecko/`. `client.ts` is `server-only`: the key comes from `COINGECKO_API_KEY` and travels only in the `x-cg-pro-api-key` header; the base URL is fixed to the Pro API (no env override). Errors are `CoinGeckoError` with a stable `kind`; 429/5xx/timeout/network retry with backoff. `normalize.ts` is pure: numbers parse to `null` when missing (never 0), FDV is never used as market cap, unknown security facts stay "unknown". Unit tests use invented fixtures — never real API calls.
+- DexScreener lives in `src/lib/data/dexscreener/`. `client.ts` is `server-only`, has a fixed host, sends no credentials and retries once. `normalize.ts` is pure: Solana mints only (`isSolanaAddress`), https links only, images only from allow-listed hosts, pair URLs only on dexscreener.com, missing numbers stay `null`. Link labels come from the URL's real host (`linkFrom`), never from upstream text; a social link pointing at the wrong host is dropped. The New on Solana feed (`loadNewListings` in the CoinGecko provider) is rebuilt at most once a minute (memo + `once`), served stale-while-revalidate for up to 10 minutes, and every stage has a deadline; the overview waits at most 2.5s for it. Mints CoinGecko has not indexed yet get a token page built from their DexScreener pair (`dataProvider: "dexscreener"`, security checks unknown). Listing scores follow the user's weights through `useScoredListings`. Paid boosts must always be labelled as paid; never present a boost as a quality signal.
 
 - `next.config.ts` sets `agentRules: false` — Next 16 was regenerating AGENTS.md on every dev boot.
 - `allowedDevOrigins` lists an optional preview host (`FREECODE_PREVIEW_HOST`, documented in `.env.example`) plus `localhost`/`127.0.0.1`. Next 16 blocks cross-origin dev resources by default, which also kills the HMR client — without this, React never hydrates in `next dev`.
@@ -71,8 +72,8 @@ unconditionally.
 
 - TypeScript: clean (`tsc --noEmit`)
 - ESLint: clean at repo root (`npx eslint .`)
-- Tests: 167 passing across score, format, selectors, CoinGecko client, normaliser, derivations and coin-list helpers
-- Build: 8 routes, all dynamic (they read the data-source cookie)
+- Tests: 191 passing across score, format, selectors, CoinGecko client, normaliser, derivations, coin-list helpers and the DexScreener client/normaliser
+- Build: 9 routes, all dynamic (they read the data-source cookie)
 - CI: `.github/workflows/ci.yml` runs typecheck, lint, test and build on every push/PR to `main`
 - Scope: no CoinGecko calls, no other project touched
 - Licence: MIT (`LICENSE`). Repo is open source; keep it that way. Don't change

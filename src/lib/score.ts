@@ -1,5 +1,6 @@
 import { formatCompact, formatPct } from "@/lib/format";
 import type {
+  NewListing,
   RiskLevel,
   ScoreBreakdown,
   ScoreFactor,
@@ -402,6 +403,22 @@ export function rescoreToken(token: Token, weights: ScoreWeights): Token {
   return {
     ...token,
     score: computeScore(token.metrics, { weights, now: token.score.scoredAt, asOf: token.score.dataAsOf }),
+  };
+}
+
+/** Score inputs of a new listing. Listings are too young for a 7-day change, so it stays unknown. */
+export function listingScoreInput(
+  listing: Pick<NewListing, "price" | "change1h" | "change24h" | "marketCap" | "volume24h" | "liquidity">,
+): ScoreInput {
+  const { price, change1h, change24h, marketCap, volume24h, liquidity } = listing;
+  return { price, change1h, change24h, change7d: null, marketCap, volume24h, liquidity };
+}
+
+/** Re-scores a new listing with custom weights, from the same inputs and timestamps as the server. */
+export function rescoreListing(listing: NewListing, weights: ScoreWeights): NewListing {
+  return {
+    ...listing,
+    score: computeScore(listingScoreInput(listing), { weights, now: listing.score.scoredAt, asOf: listing.score.dataAsOf }),
   };
 }
 

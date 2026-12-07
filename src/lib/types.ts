@@ -132,6 +132,8 @@ export interface Token {
   riskNotes: string[];
   /** Where the data came from and when it was fetched. */
   source: DataSourceId;
+  /** Live data only: set when the market figures came from DexScreener (a mint CoinGecko has not indexed yet). */
+  dataProvider?: "dexscreener";
   dataAsOf: string;
   tags: string[];
   description: string;
@@ -148,6 +150,45 @@ export type PaletteToken = Pick<Token, "id" | "slug" | "symbol" | "name" | "sect
   change24h: number | null;
 };
 
+/** Why a token appears in the "New on Solana" feed. */
+export type ListingSource = "new_pool" | "profile" | "boosted" | "takeover";
+
+/**
+ * A newly launched Solana token (CoinGecko new pools + DexScreener). Every
+ * number may be null. Security checks are not run in the feed.
+ */
+export interface NewListing {
+  /** Solana mint address; also the token page slug. */
+  address: string;
+  symbol: string;
+  name: string;
+  image: string | null;
+  /** DEX of the main pair, e.g. "pumpfun", "pumpswap", "raydium". */
+  dex: string | null;
+  /** DexScreener page for the token (https). */
+  pairUrl: string | null;
+  /** When the main pool/pair was created (ISO). */
+  createdAt: string | null;
+  price: number | null;
+  change5m: number | null;
+  change1h: number | null;
+  change24h: number | null;
+  liquidity: number | null;
+  marketCap: number | null;
+  fdv: number | null;
+  volume1h: number | null;
+  volume24h: number | null;
+  buys1h: number | null;
+  sells1h: number | null;
+  sources: ListingSource[];
+  /** Total DexScreener boosts (a paid promotion), when boosted. */
+  boostAmount: number | null;
+  links: TokenLink[];
+  description: string | null;
+  dataAsOf: string;
+  score: ScoreBreakdown;
+}
+
 export interface TokenLink {
   label: string;
   /** Always an https URL. */
@@ -158,6 +199,8 @@ export interface TokenLink {
 export interface TokenProfile {
   /** Plain text (HTML stripped). */
   description: string | null;
+  /** Where the links came from; CoinGecko when absent. */
+  linksSource?: "coingecko" | "dexscreener";
   links: TokenLink[];
   categories: string[];
   ath: number | null;

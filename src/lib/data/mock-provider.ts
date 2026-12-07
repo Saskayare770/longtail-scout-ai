@@ -30,6 +30,11 @@ export const mockProvider: DataProvider = {
     return RESEARCH_RUNS;
   },
 
+  async getNewListings() {
+    // The simulated dataset has no launch feed; never invent new tokens.
+    return [];
+  },
+
   async getTrades(tokenId: string) {
     const token = TOKEN_BY_SLUG.get(tokenId);
     if (!token || token.metrics.price === null) return [] satisfies Trade[];

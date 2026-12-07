@@ -187,6 +187,7 @@ describe("coinDetailFrom", () => {
       { label: "Website", url: "https://alpha.example/" },
       { label: "X / Twitter", url: "https://x.com/alpha_coin" },
       { label: "GitHub", url: "https://github.com/alpha/alpha" },
+      { label: "DexScreener", url: `https://dexscreener.com/solana/${MINT}` },
       { label: "Solscan", url: `https://solscan.io/token/${MINT}` },
       { label: "CoinGecko", url: "https://www.coingecko.com/en/coins/alpha-coin" },
     ]);

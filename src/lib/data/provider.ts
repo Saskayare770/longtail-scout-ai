@@ -1,5 +1,6 @@
 import type {
   MarketSnapshot,
+  NewListing,
   ResearchRun,
   Signal,
   Token,
@@ -21,4 +22,6 @@ export interface DataProvider {
   getSignals(): Promise<Signal[]>;
   getResearchRuns(): Promise<ResearchRun[]>;
   getTrades(tokenId: string): Promise<Trade[]>;
+  /** Newly launched tokens (live sources only; the simulated dataset has none). */
+  getNewListings(): Promise<NewListing[]>;
 }

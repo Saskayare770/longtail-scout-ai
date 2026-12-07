@@ -8,7 +8,8 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 The app shows live Solana data from the CoinGecko Pro API when a key is configured, and a labelled simulated dataset otherwise.
 
-- CoinGecko is called from the server only (`src/lib/data/coingecko/`). No model APIs and no analytics yet.
+- CoinGecko and DexScreener are called from the server only (`src/lib/data/coingecko/`, `src/lib/data/dexscreener/`). DexScreener needs no key and gets no credentials. No model APIs and no analytics yet.
+- A DexScreener boost is paid promotion: always label it as paid, never as a quality signal.
 - No auth, accounts or database yet (phase 6). AI research needs a provider (phase 5) — open an issue first if you want to work on either.
 - Unit tests never call the real API; use the invented fixtures in the `*.test.ts` files.
 
