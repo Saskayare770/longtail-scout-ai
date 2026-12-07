@@ -1,0 +1,67 @@
+"use client";
+
+import { useToast } from "@/components/providers/toast-provider";
+import { useWatchlist } from "@/components/providers/watchlist-provider";
+import { cn } from "@/lib/utils";
+
+export function WatchStar({
+  tokenId,
+  symbol,
+  size = "sm",
+  withLabel,
+}: {
+  tokenId: string;
+  symbol?: string;
+  size?: "sm" | "md";
+  withLabel?: boolean;
+}) {
+  const { has, toggle } = useWatchlist();
+  const { push } = useToast();
+  const active = has(tokenId);
+
+  const onClick = (event: React.MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    toggle(tokenId);
+    push({
+      title: active ? `Removed ${symbol ?? "token"} from watchlist` : `Added ${symbol ?? "token"} to watchlist`,
+      description: active ? "Alerts for this token are now off." : "You’ll see it in Watchlist and scanner highlights.",
+      tone: active ? "info" : "success",
+    });
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      aria-label={active ? `Remove ${symbol ?? "token"} from watchlist` : `Add ${symbol ?? "token"} to watchlist`}
+      title={active ? "Remove from watchlist" : "Add to watchlist"}
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-md transition-colors",
+        size === "md" ? "h-8 px-2" : "size-6 justify-center",
+        // Touch screens get a 36px hit area; the glyph and desktop layout stay put.
+        "pointer-coarse:size-9",
+        active
+          ? "text-amber hover:bg-amber/10"
+          : "text-dim hover:bg-white/[0.06] hover:text-muted",
+        withLabel && "ring-1 ring-inset ring-line",
+      )}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        className={size === "md" ? "size-3.5" : "size-3"}
+        fill={active ? "currentColor" : "none"}
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+        aria-hidden
+      >
+        <path d="M12 3.6l2.6 5.3 5.9.9-4.3 4.2 1 5.9L12 17.1l-5.2 2.8 1-5.9-4.3-4.2 5.9-.9z" />
+      </svg>
+      {withLabel ? (
+        <span className="text-[11.5px] font-medium">{active ? "Watching" : "Watch"}</span>
+      ) : null}
+    </button>
+  );
+}

@@ -1,0 +1,75 @@
+# Project notes
+
+AI coding agents read this file before every change. Add anything they should always remember about this project. Human contributors: see `CONTRIBUTING.md`.
+
+## Longtail Scout AI
+
+Independent project for an AI-powered Solana token discovery dashboard. Nothing here is shared with other projects. Never connect this repository to, merge it with, or push it to another project's repository.
+
+- **Stack:** Next.js 16.5 (App Router, Turbopack) · React 19 · TypeScript strict · Tailwind CSS 4 · Recharts 3 · custom SVG icons · Bun as package manager. No icon library is imported; `lucide-react` is listed in `package.json` but unused.
+- **Phase:** one. Mock data only. No CoinGecko calls, no auth, no database.
+
+## Architecture rules
+
+- Screens never import `@/lib/mock/*` directly. They go through `resolveProvider()` in `src/lib/data/mock-provider.ts`, which implements `DataProvider` from `src/lib/data/provider.ts`. Phase two adds a `coingecko` implementation and nothing else.
+- The Longtail Score is a pure function in `src/lib/score.ts` (`computeScore`). Weights are fixed: liquidity 25, holders 20, momentum 20, maturity 15, social 12, safety 8. Do not move scoring logic into components.
+- All mock timestamps derive from `MOCK_NOW` in `src/lib/mock/clock.ts` so SSR and client render identically.
+- Mock series use seeded PRNGs (`hashString` + `seededRandom` in `src/lib/utils.ts`). Never introduce `Math.random()` in data modules — it breaks hydration.
+- Preferences and watchlist persist to localStorage via the two providers in `src/components/providers/`. Preference changes set `data-density` / `data-reduced-motion` on `<html>`.
+- Design tokens live in `@theme` inside `src/app/globals.css`. Use `text-lime`, `bg-panel`, `border-line` etc. rather than arbitrary hex values.
+- Currency conversion uses a fixed FX table in `src/lib/currency.ts`; USD is the default.
+
+## Conventions
+
+- Numbers in tables and charts use the `num` class plus `font-mono` for alignment.
+- Every new screen needs an entry in `TITLES` in `src/components/layout/app-shell.tsx` and in `NAV_PRIMARY`/`NAV_SECONDARY` if it should be navigable.
+- Keep `npx tsc --noEmit` clean before finishing.
+
+## Verified
+
+- `/`, `/explorer`, `/scanner`, `/research`, `/watchlist`, `/settings`, `/token/[slug]` all render 200. Unknown slugs hit `token/[slug]/not-found.tsx` with a 404.
+- Production build passes; all 8 routes compile.
+- Route checks were HTTP status + SSR HTML inspection plus a localStorage contract probe. The screenshots in `artifacts/` were captured from `next dev`.
+
+## Decisions worth keeping
+
+- `next.config.ts` sets `agentRules: false` — Next 16 was regenerating AGENTS.md on every dev boot.
+- `allowedDevOrigins` lists an optional preview host (`FREECODE_PREVIEW_HOST`, documented in `.env.example`) plus `localhost`/`127.0.0.1`. Next 16 blocks cross-origin dev resources by default, which also kills the HMR client — without this, React never hydrates in `next dev`.
+- Preferences and watchlist use `useSyncExternalStore` against a module-level store + localStorage. Do not convert these back to `useEffect` + `setState`; lint rejects it and it caused hydration churn.
+- Command palette mounts only while open, so it never needs a state-reset effect.
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `bun run dev` | Dev server on port 3000 |
+| `bun run build` | Production build (also `npm run build`) |
+| `bun run test` | Vitest suite, writes `test-results/junit.xml` |
+| `bun run typecheck` | `tsc --noEmit` |
+| `npx eslint .` | Lint |
+
+## Touch targets
+
+Touch sizing uses Tailwind's `pointer-coarse:` variant, so phone/tablet targets
+grow to >=32px while desktop spacing stays exactly as designed. Any new
+interactive element smaller than 32px should get a `pointer-coarse:min-h-9`
+(or `pointer-coarse:size-9` for icon buttons) rather than being enlarged
+unconditionally.
+
+## Quality gates
+
+- TypeScript: clean (`tsc --noEmit`)
+- ESLint: clean at repo root (`npx eslint .`)
+- Tests: 92 passing across score, format, selectors
+- Build: 8 routes, 6 static + `/token/[slug]` dynamic
+- Scope: no CoinGecko calls, no other project touched
+- Licence: MIT (`LICENSE`). Repo is open source; keep it that way. Don't change
+  the licence without the owner's explicit approval.
+- Secrets: none in the repo. `.env*` is gitignored except `.env.example`, which
+  holds empty placeholders only.
+- Community docs: `README.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`,
+  `SECURITY.md`. Keep `CONTRIBUTING.md` in sync with the rules in this file.
+- Git: default branch `main`. The only remote is this project's own
+  `longtail-scout-ai` repository. Pushing and publishing need the owner's
+  explicit approval.
+

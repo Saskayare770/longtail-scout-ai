@@ -1,0 +1,86 @@
+# Contributing to Longtail Scout AI
+
+Thanks for your interest in improving Longtail Scout AI. Bug reports, fixes, docs and design polish are all welcome.
+
+By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Current scope
+
+The project is in **phase one**: a complete UI on deterministic, simulated data.
+
+- No network calls from the app — no CoinGecko, no model APIs, no analytics.
+- No auth, accounts or database.
+- Phase two adds a real `DataProvider` (CoinGecko). If you want to work on that, please open an issue first so we can agree on the shape.
+
+## Getting set up
+
+You need [Bun](https://bun.sh) 1.4.5+ (recommended) or Node.js 20.9+ with npm.
+
+```bash
+git clone https://github.com/<your-fork>/longtail-scout-ai.git
+cd longtail-scout-ai
+bun install
+bun run dev
+```
+
+The app runs at <http://localhost:3000>. No `.env` file is needed; see `.env.example` for the optional variables.
+
+## Workflow
+
+1. Open an issue for anything bigger than a small fix, so the approach can be discussed before you write code.
+2. Fork the repository and create a branch from `main` (for example `fix/scanner-sort` or `feat/csv-export`).
+3. Keep each pull request focused on one change. Separate refactors from behaviour changes.
+4. Write clear commit messages that say what changed and why.
+5. Open a pull request against `main` and fill in what changed, why, and how you tested it. Include screenshots for UI changes.
+
+## Before you open a pull request
+
+All four checks must pass:
+
+```bash
+bun run typecheck   # tsc --noEmit
+bun run lint        # eslint
+bun run test        # vitest
+bun run build       # next build
+```
+
+Add or update tests when you change logic in `src/lib/` (scoring, formatting, selectors).
+
+## Project rules
+
+These keep the app consistent and deterministic. Pull requests that break them will be asked to change.
+
+**Data and architecture**
+
+- Screens never import `@/lib/mock/*` directly. They go through `resolveProvider()` in `src/lib/data/mock-provider.ts`, which implements `DataProvider` from `src/lib/data/provider.ts`.
+- The Longtail Score is the pure function `computeScore` in `src/lib/score.ts`. Its weights are fixed (liquidity 25, holders 20, momentum 20, maturity 15, social 12, safety 8). Don't move scoring logic into components.
+- All mock timestamps derive from `MOCK_NOW` in `src/lib/mock/clock.ts`.
+- Mock series use the seeded PRNG (`hashString` + `seededRandom` in `src/lib/utils.ts`). Never use `Math.random()` in data modules — it breaks hydration.
+- Currency conversion uses the fixed FX table in `src/lib/currency.ts`. USD is the default.
+- Preferences and watchlist use `useSyncExternalStore` against a module-level store plus `localStorage` (`src/components/providers/`). Don't convert them to `useEffect` + `setState`.
+
+**UI**
+
+- Use the design tokens defined in `@theme` in `src/app/globals.css` (`text-lime`, `bg-panel`, `border-line`, …) rather than arbitrary hex values.
+- Numbers in tables and charts use the `num` class plus `font-mono` so they align.
+- Every new screen needs an entry in `TITLES` in `src/components/layout/app-shell.tsx`, and in `NAV_PRIMARY` / `NAV_SECONDARY` (`src/components/layout/nav-config.ts`) if it should appear in navigation.
+- Interactive elements smaller than 32px get `pointer-coarse:min-h-9` (or `pointer-coarse:size-9` for icon buttons) so touch targets grow without changing desktop spacing.
+
+**Secrets and data**
+
+- Never commit API keys, tokens, passwords or real `.env` files. `.env*` is gitignored; only `.env.example` with empty placeholders is tracked.
+- Don't add personal data to mock datasets, screenshots or tests.
+
+## Reporting bugs and requesting features
+
+Open a GitHub issue with:
+
+- what you expected and what happened instead,
+- steps to reproduce (route, settings, browser),
+- screenshots if the problem is visual.
+
+**Security issues are different:** please follow [SECURITY.md](SECURITY.md) and don't post them in public issues.
+
+## Licence
+
+Longtail Scout AI is released under the [MIT License](LICENSE). By submitting a contribution you agree that it is licensed under the same terms.

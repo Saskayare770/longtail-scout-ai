@@ -1,0 +1,150 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { Sidebar } from "@/components/layout/sidebar";
+import { CommandPalette } from "@/components/layout/command-palette";
+import { usePreferences } from "@/components/providers/preferences-provider";
+import { useWatchlist } from "@/components/providers/watchlist-provider";
+import { formatPct, formatPrice } from "@/lib/format";
+import { MOCK_MARKET } from "@/lib/mock/market";
+import type { Token } from "@/lib/types";
+import { cn } from "@/lib/utils";
+import { useEffect, useState } from "react";
+
+const TITLES: Record<string, { title: string; sub: string }> = {
+  "/": { title: "Market Overview", sub: "Long-tail intelligence across the Solana ecosystem" },
+  "/explorer": { title: "Token Explorer", sub: "Every tracked asset, sortable and filterable" },
+  "/scanner": { title: "Longtail Scanner", sub: "Find asymmetric setups before they trend" },
+  "/research": { title: "AI Research", sub: "Structured theses grounded in simulated on-chain data" },
+  "/watchlist": { title: "Watchlist", sub: "Your saved tokens, alerts and notes" },
+  "/settings": { title: "Settings", sub: "Data source, display and scanner preferences" },
+};
+
+export function AppShell({ children, tokens }: { children: React.ReactNode; tokens: Token[] }) {
+  const pathname = usePathname();
+  const { preferences } = usePreferences();
+  const { count } = useWatchlist();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, []);
+
+  const isTokenDetail = pathname.startsWith("/token/");
+  const meta = TITLES[pathname] ?? {
+    title: isTokenDetail ? "Token Detail" : "Longtail Scout",
+    sub: isTokenDetail ? "Full profile, score breakdown and AI thesis" : "Solana long-tail intelligence",
+  };
+
+  const marketChange = MOCK_MARKET.change24h;
+
+  return (
+    <div className="app-bg flex min-h-screen">
+      <div className="sticky top-0 hidden h-screen lg:block">
+        <Sidebar />
+      </div>
+
+      {mobileOpen ? (
+        <div className="fixed inset-0 z-[70] lg:hidden">
+          <div className="absolute inset-0 bg-void/75 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
+          <div className="relative h-full w-[248px] animate-[fade-in_0.15s_ease] shadow-2xl">
+            <Sidebar mobile onNavigate={() => setMobileOpen(false)} />
+          </div>
+        </div>
+      ) : null}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-40 border-b border-line bg-void/80 backdrop-blur-xl">
+          <div className="flex h-14 items-center gap-3 px-4 sm:px-5 lg:px-6">
+            <button
+              type="button"
+              aria-label="Open navigation"
+              onClick={() => setMobileOpen(true)}
+              className="grid size-8 place-items-center rounded-lg text-muted ring-1 ring-inset ring-line hover:text-ink lg:hidden"
+            >
+              <svg viewBox="0 0 20 20" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
+                <path d="M3 5.5h14M3 10h14M3 14.5h9" strokeLinecap="round" />
+              </svg>
+            </button>
+
+            <div className="min-w-0">
+              <h1 className="truncate text-[14px] font-semibold tracking-tight text-ink">{meta.title}</h1>
+              <p className="hidden truncate text-[11px] text-dim sm:block">{meta.sub}</p>
+            </div>
+
+            <div className="ml-auto flex items-center gap-2">
+              <div className="hidden items-center gap-3 rounded-lg border border-line bg-panel/70 px-2.5 py-1 md:flex">
+                <span className="flex items-center gap-1.5 text-[11px]">
+                  <span className="grid size-4 place-items-center rounded-full bg-[linear-gradient(145deg,#9945ff,#14f195)] text-[7px] font-bold text-black">
+                    ◎
+                  </span>
+                  <span className="num font-mono text-ink">{formatPrice(MOCK_MARKET.solPrice, "USD")}</span>
+                </span>
+                <span className={cn("num font-mono text-[10.5px]", marketChange >= 0 ? "text-lime" : "text-rose")}>
+                  {formatPct(MOCK_MARKET.solChange24h)}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                className="flex h-8 items-center gap-2 rounded-lg border border-line bg-panel/70 px-2.5 text-[11.5px] text-dim transition-colors hover:border-line-strong hover:text-muted"
+              >
+                <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="M16.5 16.5 21 21" strokeLinecap="round" />
+                </svg>
+                <span className="hidden sm:inline">Search</span>
+                <kbd className="hidden rounded border border-line bg-white/[0.04] px-1 py-px font-mono text-[9px] sm:inline">⌘K</kbd>
+              </button>
+
+              <Link
+                href="/watchlist"
+                className="relative grid size-8 place-items-center rounded-lg border border-line bg-panel/70 text-muted transition-colors hover:text-ink"
+                aria-label={`Watchlist, ${count} tokens`}
+              >
+                <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+                  <path d="M12 3.6l2.6 5.3 5.9.9-4.3 4.2 1 5.9L12 17.1l-5.2 2.8 1-5.9-4.3-4.2 5.9-.9z" strokeLinejoin="round" />
+                </svg>
+                {count > 0 ? (
+                  <span className="num absolute -right-1 -top-1 grid min-w-4 place-items-center rounded-full bg-lime px-1 text-[8.5px] font-bold text-[#0a1206]">
+                    {count}
+                  </span>
+                ) : null}
+              </Link>
+
+              <div className="flex items-center gap-1.5 rounded-lg border border-line bg-panel/70 px-2 py-1">
+                <span className="size-1.5 animate-[pulse-dot_2s_ease-in-out_infinite] rounded-full bg-amber" />
+                <span className="text-[10px] font-medium text-muted">
+                  {preferences.dataSource === "mock" ? "Mock" : "Coingecko"}
+                </span>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <main className="min-w-0 flex-1 px-4 py-4 sm:px-5 sm:py-5 lg:px-6 lg:py-6">{children}</main>
+
+        <footer className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 text-[9.5px] text-dim sm:px-5 lg:px-6">
+          <span className="font-mono uppercase tracking-[0.14em]">
+            Longtail Scout AI · v0.1 · Phase one
+          </span>
+          <span className="font-mono uppercase tracking-[0.14em]">All values simulated · CoinGecko-ready data layer</span>
+        </footer>
+      </div>
+
+      {paletteOpen ? (
+        <CommandPalette onClose={() => setPaletteOpen(false)} tokens={tokens} />
+      ) : null}
+    </div>
+  );
+}

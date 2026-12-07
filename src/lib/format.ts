@@ -1,0 +1,171 @@
+import { CURRENCY_SYMBOL, convertFromUsd, FX_RATES } from "@/lib/currency";
+import type { Currency } from "@/lib/types";
+
+interface MoneyOptions {
+  /** Drop decimals for large headline figures. */
+  compact?: boolean;
+  /** Force a sign prefix (+ / −). */
+  signed?: boolean;
+  /** Number of decimals; otherwise inferred. */
+  decimals?: number;
+  /** Use the currency symbol (false for axis labels). */
+  symbol?: boolean;
+}
+
+function trimZeros(value: string): string {
+  return value.replace(/\.0+$/, "").replace(/(\.\d*?)0+$/, "$1");
+}
+
+function compactNumber(value: number, decimals = 2): string {
+  const abs = Math.abs(value);
+  const units: Array<[number, string]> = [
+    [1e12, "T"],
+    [1e9, "B"],
+    [1e6, "M"],
+    [1e3, "K"],
+  ];
+  for (const [threshold, suffix] of units) {
+    if (abs >= threshold) {
+      const scaled = value / threshold;
+      // Keep one decimal for 100–999 so 412.8B doesn't collapse to 413B.
+      const digits = Math.abs(scaled) >= 1000 ? 0 : Math.abs(scaled) >= 100 ? 1 : decimals;
+      return `${trimZeros(scaled.toFixed(digits))}${suffix}`;
+    }
+  }
+  return trimZeros(value.toFixed(abs >= 1 ? 2 : 4));
+}
+
+function inferDecimals(value: number, currency: Currency): number {
+  if (currency === "SOL") {
+    if (Math.abs(value) >= 1000) return 0;
+    if (Math.abs(value) >= 1) return 2;
+    return 4;
+  }
+  const abs = Math.abs(value);
+  if (abs >= 1) return 2;
+  if (abs >= 0.01) return 4;
+  return 6;
+}
+
+export function formatMoney(valueUsd: number, currency: Currency, options: MoneyOptions = {}): string {
+  const converted = convertFromUsd(valueUsd, currency);
+  const symbol = options.symbol === false ? "" : CURRENCY_SYMBOL[currency];
+  const sign = options.signed && valueUsd !== 0 ? (valueUsd > 0 ? "+" : "−") : "";
+  let body: string;
+
+  if (options.compact) {
+    body = compactNumber(Math.abs(converted));
+  } else {
+    const decimals = options.decimals ?? inferDecimals(Math.abs(converted), currency);
+    body = Math.abs(converted).toLocaleString("en-US", {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    });
+  }
+
+  const separator = currency === "SOL" ? " " : "";
+  return `${sign}${symbol}${separator}${body}`;
+}
+
+/** Price with automatic precision — $0.00000412 vs $182.40. */
+export function formatPrice(valueUsd: number, currency: Currency): string {
+  const converted = convertFromUsd(valueUsd, currency);
+  if (currency === "SOL") return formatMoney(valueUsd, currency, { decimals: 4 });
+  const abs = Math.abs(converted);
+  let decimals: number;
+  if (abs >= 1000) decimals = 2;
+  else if (abs >= 1) decimals = 2;
+  else if (abs >= 0.01) decimals = 4;
+  else if (abs >= 0.0001) decimals = 6;
+  else decimals = 8;
+  return `${CURRENCY_SYMBOL[currency]}${abs.toLocaleString("en-US", {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  })}`;
+}
+
+export function formatCompact(value: number, decimals = 2): string {
+  return compactNumber(value, decimals);
+}
+
+export function formatPct(value: number, options: { signed?: boolean; decimals?: number } = {}): string {
+  const decimals = options.decimals ?? 2;
+  const sign = options.signed === false ? "" : value > 0 ? "+" : value < 0 ? "−" : "";
+  return `${sign}${Math.abs(value).toFixed(decimals)}%`;
+}
+
+export function formatInt(value: number): string {
+  return Math.round(value).toLocaleString("en-US");
+}
+
+export function formatCompactInt(value: number): string {
+  return compactNumber(value, 1).replace(".0", "");
+}
+
+export function formatSol(valueUsd: number): string {
+  return formatMoney(valueUsd, "SOL", { decimals: 2 });
+}
+
+const RELATIVE_UNITS: Array<[number, Intl.RelativeTimeFormatUnit]> = [
+  [60, "second"],
+  [60, "minute"],
+  [24, "hour"],
+  [7, "day"],
+  [4.34524, "week"],
+  [12, "month"],
+  [Number.POSITIVE_INFINITY, "year"],
+];
+
+/** Minutes → "12s ago", "4m ago", "3h ago", "2d ago". */
+export function formatAgo(minutes: number): string {
+  if (!Number.isFinite(minutes) || minutes <= 0) return "just now";
+  const seconds = Math.round(minutes * 60);
+  if (seconds < 10) return "just now";
+  if (seconds < 60) return `${seconds}s ago`;
+  if (minutes < 60) return `${Math.round(minutes)}m ago`;
+  const hours = minutes / 60;
+  if (hours < 24) return `${Math.round(hours)}h ago`;
+  const days = hours / 24;
+  if (days < 7) return `${Math.round(days)}d ago`;
+  return `${Math.round(days / 7)}w ago`;
+}
+
+export function formatAge(days: number): string {
+  if (days < 1) return "new";
+  if (days < 30) return `${Math.round(days)}d`;
+  if (days < 365) return `${Math.round(days / 30)}mo`;
+  return `${(days / 365).toFixed(1)}y`;
+}
+
+export function formatRelativeTime(iso: string, now = Date.now()): string {
+  const diffMs = now - new Date(iso).getTime();
+  const minutes = diffMs / 60000;
+  return formatAgo(minutes);
+}
+
+export function formatDate(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+export function formatShortDate(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+export function formatClock(iso: string): string {
+  return new Date(iso).toLocaleTimeString("en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function formatUsdFromCurrency(amount: number, currency: Currency): number {
+  return amount / FX_RATES[currency];
+}
+
+const relativeFormatter = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+void relativeFormatter;
+void RELATIVE_UNITS;

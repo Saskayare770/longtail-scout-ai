@@ -1,0 +1,159 @@
+import { describe, expect, it } from "vitest";
+import { filterLongtail, resample } from "@/lib/selectors";
+import { MOCK_MARKET, marketWindow } from "@/lib/mock/market";
+import { TOKENS } from "@/lib/mock/tokens";
+import type { Token } from "@/lib/types";
+
+const permissive = {
+  minLiquidity: 0,
+  maxAgeDays: 100_000,
+  minHolders: 0,
+  minScore: 0,
+  sectors: [] as string[],
+  includeHighRisk: true,
+};
+
+describe("filterLongtail", () => {
+  it("returns every token with a permissive filter set", () => {
+    expect(filterLongtail(TOKENS, permissive)).toHaveLength(TOKENS.length);
+  });
+
+  it("excludes high-risk tokens by default", () => {
+    const result = filterLongtail(TOKENS, { ...permissive, includeHighRisk: false });
+    expect(result.every((token) => token.risk !== "high")).toBe(true);
+    expect(result.length).toBeLessThan(TOKENS.length);
+  });
+
+  it("applies a liquidity floor", () => {
+    const result = filterLongtail(TOKENS, { ...permissive, minLiquidity: 1_000_000 });
+    expect(result.length).toBeGreaterThan(0);
+    expect(result.every((token) => token.metrics.liquidity >= 1_000_000)).toBe(true);
+  });
+
+  it("applies a score floor", () => {
+    const result = filterLongtail(TOKENS, { ...permissive, minScore: 80 });
+    expect(result.every((token) => token.score.total >= 80)).toBe(true);
+  });
+
+  it("applies an age ceiling", () => {
+    const result = filterLongtail(TOKENS, { ...permissive, maxAgeDays: 100 });
+    result.forEach((token) => expect(token.metrics.ageDays).toBeLessThanOrEqual(100));
+  });
+
+  it("restricts to an allow-list of sectors", () => {
+    const result = filterLongtail(TOKENS, { ...permissive, sectors: ["Meme"] });
+    expect(result.length).toBeGreaterThan(0);
+    expect(result.every((token) => token.sector === "Meme")).toBe(true);
+  });
+
+  it("combines constraints rather than OR-ing them", () => {
+    const result = filterLongtail(TOKENS, {
+      ...permissive,
+      sectors: ["Meme"],
+      minScore: 70,
+      minLiquidity: 500_000,
+    });
+    result.forEach((token) => {
+      expect(token.sector).toBe("Meme");
+      expect(token.score.total).toBeGreaterThanOrEqual(70);
+      expect(token.metrics.liquidity).toBeGreaterThanOrEqual(500_000);
+    });
+  });
+
+  it("can return an empty set", () => {
+    expect(filterLongtail(TOKENS, { ...permissive, minLiquidity: 1e12 })).toEqual([]);
+  });
+
+  it("does not mutate the source array", () => {
+    const snapshot = TOKENS.map((token: Token) => token.id);
+    filterLongtail(TOKENS, permissive);
+    expect(TOKENS.map((token) => token.id)).toEqual(snapshot);
+  });
+});
+
+describe("resample", () => {
+  it("returns the input when it already fits", () => {
+    const short = [1, 2, 3];
+    expect(resample(short, 10)).toBe(short);
+  });
+
+  it("downsamples to the requested count", () => {
+    const long = Array.from({ length: 100 }, (_, index) => index);
+    expect(resample(long, 24)).toHaveLength(24);
+  });
+
+  it("keeps the original endpoints", () => {
+    const long = Array.from({ length: 64 }, (_, index) => index * 2);
+    const result = resample(long, 8);
+    expect(result[0]).toBe(0);
+    expect(result[result.length - 1]).toBe(126);
+  });
+
+  it("stays monotonic for monotonic input", () => {
+    const long = Array.from({ length: 50 }, (_, index) => index);
+    const result = resample(long, 12);
+    for (let index = 1; index < result.length; index += 1) {
+      expect(result[index]).toBeGreaterThanOrEqual(result[index - 1]);
+    }
+  });
+});
+
+describe("mock market snapshot", () => {
+  it("ends the series on today's totals", () => {
+    const last = MOCK_MARKET.capSeries[MOCK_MARKET.capSeries.length - 1];
+    expect(last.marketCap).toBe(MOCK_MARKET.totalMarketCap);
+    expect(last.volume).toBe(MOCK_MARKET.volume24h);
+  });
+
+  it("totals the token universe", () => {
+    const summed = TOKENS.reduce((acc, token) => acc + token.metrics.marketCap, 0);
+    expect(MOCK_MARKET.totalMarketCap).toBe(summed);
+  });
+
+  it("has a strictly positive market cap everywhere", () => {
+    MOCK_MARKET.capSeries.forEach((point) => {
+      expect(point.marketCap).toBeGreaterThan(0);
+      expect(Number.isFinite(point.marketCap)).toBe(true);
+    });
+  });
+
+  it("sector shares sum to roughly 100%", () => {
+    const share = MOCK_MARKET.rotation.reduce((acc, item) => acc + item.marketShare, 0);
+    expect(share).toBeGreaterThan(99);
+    expect(share).toBeLessThan(101);
+  });
+
+  it("keeps breadth within 0–100", () => {
+    MOCK_MARKET.rotation.forEach((item) => {
+      expect(item.breadth).toBeGreaterThanOrEqual(0);
+      expect(item.breadth).toBeLessThanOrEqual(100);
+    });
+  });
+});
+
+describe("marketWindow", () => {
+  it("returns 7 points for the 7D window", () => {
+    expect(marketWindow("7D")).toHaveLength(7);
+  });
+
+  it("returns the full 30-day series for 30D", () => {
+    expect(marketWindow("30D")).toHaveLength(MOCK_MARKET.capSeries.length);
+  });
+
+  it("expands 90D beyond the stored series", () => {
+    expect(marketWindow("90D").length).toBeGreaterThan(MOCK_MARKET.capSeries.length);
+  });
+
+  it("produces 24 hourly points for 24H", () => {
+    expect(marketWindow("24H")).toHaveLength(24);
+  });
+
+  it("never returns non-finite values", () => {
+    (["24H", "7D", "30D", "90D"] as const).forEach((window) => {
+      marketWindow(window).forEach((point) => {
+        expect(Number.isFinite(point.marketCap)).toBe(true);
+        expect(Number.isFinite(point.volume)).toBe(true);
+      });
+    });
+  });
+});

@@ -1,0 +1,394 @@
+"use client";
+
+import Link from "next/link";
+import { useMemo, useState } from "react";
+import { PageIntro } from "@/components/ui/page-intro";
+import { KpiTile } from "@/components/market/kpi-tile";
+import { Card, CardHeader } from "@/components/ui/card";
+import { CapChart } from "@/components/charts/cap-chart";
+import { SectorBars } from "@/components/charts/sector-bars";
+import { SectorHeatmap } from "@/components/market/sector-heatmap";
+import { SignalFeed } from "@/components/market/signal-feed";
+import { ResearchBrief } from "@/components/market/research-brief";
+import { TokenTable } from "@/components/market/token-table";
+import { Badge, ToneDot } from "@/components/ui/badge";
+import { SegmentedControl } from "@/components/ui/segmented";
+import { ScoreRing } from "@/components/ui/meter";
+import { Sparkline } from "@/components/ui/sparkline";
+import { formatCompact, formatCompactInt, formatPct, formatPrice } from "@/lib/format";
+import { marketWindow } from "@/lib/mock/market";
+import { SECTORS } from "@/lib/mock/tokens";
+import { usePreferences } from "@/components/providers/preferences-provider";
+import { useWatchlist } from "@/components/providers/watchlist-provider";
+import { filterLongtail } from "@/lib/selectors";
+import { cn } from "@/lib/utils";
+import type { ChartGranularity, MarketSnapshot, ResearchRun, Signal, Token } from "@/lib/types";
+
+interface OverviewProps {
+  market: MarketSnapshot;
+  tokens: Token[];
+  signals: Signal[];
+  research: ResearchRun[];
+}
+
+export function OverviewClient({ market, tokens, signals, research }: OverviewProps) {
+  const { preferences } = usePreferences();
+  const { items } = useWatchlist();
+  const [granularity, setGranularity] = useState<ChartGranularity>("30D");
+  const [metric, setMetric] = useState<"cap" | "volume">("cap");
+
+  const chartData = useMemo(() => marketWindow(granularity), [granularity]);
+
+  const movers = useMemo(
+    () => [...tokens].sort((a, b) => b.metrics.change24h - a.metrics.change24h).slice(0, 4),
+    [tokens],
+  );
+  const laggards = useMemo(
+    () => [...tokens].sort((a, b) => a.metrics.change24h - b.metrics.change24h).slice(0, 3),
+    [tokens],
+  );
+
+  const scannerHighlights = useMemo(
+    () =>
+      filterLongtail(tokens, {
+        minLiquidity: preferences.scanner.minLiquidity,
+        maxAgeDays: preferences.scanner.maxAgeDays,
+        minHolders: preferences.scanner.minHolders,
+        minScore: preferences.scanner.minScore,
+        sectors: preferences.scanner.sectors,
+        includeHighRisk: preferences.scanner.includeHighRisk,
+      }).slice(0, 6),
+    [tokens, preferences.scanner],
+  );
+
+  const watchedTokens = useMemo(
+    () => items.map((item) => tokens.find((token) => token.id === item.tokenId)).filter(Boolean) as Token[],
+    [items, tokens],
+  );
+
+  const topSignals = signals.slice(0, 5);
+  const brief = research[0];
+
+  return (
+    <div className="flex flex-col gap-4">
+      <PageIntro
+        eyebrow="Market overview"
+        title="The long tail is where the asymmetry lives"
+        description={
+          <>
+            {formatCompact(market.tokensTracked)} tokens tracked across Solana. {market.newPools24h} new pools in the last
+            24 hours, {market.rotation.length} sectors in rotation.
+          </>
+        }
+        actions={
+          <>
+            <Badge tone="outline" size="sm" mono>
+              <ToneDot tone="amber" pulse />
+              simulation
+            </Badge>
+            <Link
+              href="/scanner"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-lime px-3 text-[12px] font-semibold text-[#0a1206] transition hover:brightness-105"
+            >
+              Open scanner
+              <span aria-hidden>→</span>
+            </Link>
+          </>
+        }
+      />
+
+      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+        <KpiTile
+          label="Total market cap"
+          value={`$${formatCompact(market.totalMarketCap)}`}
+          change={market.change24h}
+          changeLabel="vs 24h"
+          accent="#b6f24a"
+        />
+        <KpiTile
+          label="24h volume"
+          value={`$${formatCompact(market.volume24h)}`}
+          change={market.change7d}
+          changeLabel="7d change"
+          accent="#4cc9f0"
+        />
+        <KpiTile
+          label="Avg longtail score"
+          value={`${market.avgScore}`}
+          change={3.4}
+          changeLabel="week over week"
+          accent="#a78bfa"
+        />
+        <KpiTile
+          label="Longtail heat"
+          value={`${market.longtailHeat}`}
+          change={2.1}
+          changeLabel="greed · rising"
+          accent="#ffb545"
+          footer={
+            <div className="mt-2 flex items-center gap-1.5">
+              <div className="flex h-1 flex-1 overflow-hidden rounded-full bg-white/[0.07]">
+                <span className="h-full w-[78%] rounded-full bg-[linear-gradient(90deg,#b6f24a,#ffb545)]" />
+              </div>
+              <span className="text-[9px] text-dim">78/100</span>
+            </div>
+          }
+        />
+      </div>
+
+      <div className="grid gap-2.5 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+        <Card className="min-w-0">
+          <div className="flex flex-wrap items-start justify-between gap-2 p-3.5 pb-0">
+            <CardHeader
+              title={metric === "cap" ? "Market capitalisation" : "Traded volume"}
+              hint={`Solana long tail · ${granularity} window · simulated`}
+            />
+            <div className="flex items-center gap-1.5">
+              <SegmentedControl
+                options={[
+                  { value: "cap", label: "Cap" },
+                  { value: "volume", label: "Volume" },
+                ]}
+                value={metric}
+                onChange={setMetric}
+                size="xs"
+                ariaLabel="Chart metric"
+              />
+              <SegmentedControl
+                options={[
+                  { value: "24H", label: "24H" },
+                  { value: "7D", label: "7D" },
+                  { value: "30D", label: "30D" },
+                  { value: "90D", label: "90D" },
+                ]}
+                value={granularity}
+                onChange={setGranularity}
+                size="xs"
+                ariaLabel="Chart window"
+              />
+            </div>
+          </div>
+          <div className="px-2 pb-2 pt-1">
+            <CapChart
+              data={chartData}
+              metric={metric}
+              color={metric === "cap" ? "#b6f24a" : "#4cc9f0"}
+              height={214}
+            />
+          </div>
+          <div className="flex items-center justify-between border-t border-line px-3.5 py-2">
+            <span className="num font-mono text-[10px] text-dim">
+              SOL {formatPrice(market.solPrice, preferences.currency)}{" "}
+              <span className={market.solChange24h >= 0 ? "text-lime" : "text-rose"}>
+                {formatPct(market.solChange24h)}
+              </span>
+            </span>
+            <span className="num font-mono text-[10px] text-dim">dominance {market.solDominance}%</span>
+          </div>
+        </Card>
+
+        <div className="flex min-w-0 flex-col gap-2.5">
+          <Card>
+            <div className="p-3.5">
+              <CardHeader title="Sector rotation" hint="24h change by sector, colour = direction" />
+              <div className="mt-2.5">
+                <SectorHeatmap rotation={market.rotation} />
+              </div>
+            </div>
+          </Card>
+          <Card className="min-w-0">
+            <div className="p-3.5">
+              <CardHeader title="Sector momentum" hint="Average 24h change, top 8 sectors" />
+              <div className="mt-1">
+                <SectorBars rotation={market.rotation} height={132} />
+              </div>
+            </div>
+          </Card>
+        </div>
+      </div>
+
+      <div className="grid gap-2.5 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+        <Card className="min-w-0">
+          <div className="flex items-center justify-between p-3.5 pb-2">
+            <CardHeader title="Live scanner signals" hint="Ranked by strength · simulated feed" />
+            <div className="flex items-center gap-1.5">
+              <ToneDot tone="lime" pulse />
+              <span className="text-[9.5px] font-medium uppercase tracking-[0.12em] text-lime">live</span>
+            </div>
+          </div>
+          <SignalFeed signals={topSignals} tokens={tokens} />
+          <div className="border-t border-line px-3.5 py-2">
+            <Link
+              href="/scanner"
+              className="text-[10.5px] font-medium text-muted hover:text-lime pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
+            >
+              View all {signals.length} signals →
+            </Link>
+          </div>
+        </Card>
+
+        <div className="flex min-w-0 flex-col gap-2.5">
+          {brief ? <ResearchBrief run={brief} compact /> : null}
+          <Card>
+            <div className="p-3.5">
+              <CardHeader
+                title="Sector breadth"
+                hint="Share of tracked tokens green over 24h"
+                action={<Badge tone="outline" size="xs" mono>{SECTORS.length} sectors</Badge>}
+              />
+              <div className="mt-3 space-y-2">
+                {market.rotation.slice(0, 5).map((item) => (
+                  <div key={item.sector} className="flex items-center gap-2.5">
+                    <span className="w-14 shrink-0 truncate text-[10.5px] text-muted">{item.sector}</span>
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.06]">
+                      <div
+                        className="h-full rounded-full bg-[linear-gradient(90deg,#b6f24a,#34d399)]"
+                        style={{ width: `${item.breadth}%` }}
+                      />
+                    </div>
+                    <span className="num w-8 text-right font-mono text-[10px] text-dim">{item.breadth}%</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </Card>
+        </div>
+      </div>
+
+      <div className="grid gap-2.5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
+        <div className="flex min-w-0 flex-col gap-2.5">
+          <Card>
+            <div className="p-3.5">
+              <CardHeader title="Top movers" hint="24h price change" />
+              <ul className="mt-2 divide-y divide-line/60">
+                {movers.map((token) => (
+                  <li key={token.id}>
+                    <Link
+                      href={`/token/${token.slug}`}
+                      className="flex items-center gap-2.5 py-2 transition-opacity hover:opacity-85"
+                    >
+                      <span
+                        className="grid size-6 shrink-0 place-items-center rounded-full font-mono text-[9.5px] font-bold"
+                        style={{ backgroundColor: `${token.accent}20`, color: token.accent }}
+                      >
+                        {token.symbol.slice(0, 2)}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[11.5px] font-medium text-ink">{token.symbol}</span>
+                        <span className="block text-[9.5px] text-dim">{token.sector}</span>
+                      </span>
+                      <Sparkline
+                        data={token.sparkline}
+                        width={52}
+                        height={20}
+                        color={token.metrics.change7d >= 0 ? "#b6f24a" : "#ff5c7a"}
+                        fill={false}
+                      />
+                      <span className="num w-14 text-right font-mono text-[11px] text-lime">
+                        {formatPct(token.metrics.change24h)}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </Card>
+          <Card>
+            <div className="p-3.5">
+              <CardHeader title="Under pressure" hint="Weakest 24h performance" />
+              <ul className="mt-2 divide-y divide-line/60">
+                {laggards.map((token) => (
+                  <li key={token.id}>
+                    <Link
+                      href={`/token/${token.slug}`}
+                      className="flex items-center gap-2.5 py-2 transition-opacity hover:opacity-85"
+                    >
+                      <span
+                        className="grid size-6 shrink-0 place-items-center rounded-full font-mono text-[9.5px] font-bold"
+                        style={{ backgroundColor: `${token.accent}20`, color: token.accent }}
+                      >
+                        {token.symbol.slice(0, 2)}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[11.5px] font-medium text-ink">{token.symbol}</span>
+                        <span className="block text-[9.5px] text-dim">{token.risk} risk</span>
+                      </span>
+                      <span className="num w-14 text-right font-mono text-[11px] text-rose">
+                        {formatPct(token.metrics.change24h)}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </Card>
+        </div>
+
+        <Card className="min-w-0">
+          <div className="flex items-center justify-between p-3.5 pb-2">
+            <CardHeader title="Scanner highlights" hint="Passing your saved scanner defaults" />
+            <Link
+              href="/scanner"
+              className="text-[10.5px] text-muted hover:text-lime pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
+            >
+              Tune →
+            </Link>
+          </div>
+          <TokenTable tokens={scannerHighlights} pageSize={5} dense initialSort="score" />
+        </Card>
+      </div>
+
+      <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-4">
+        <Card className="md:col-span-2">
+          <div className="flex items-center gap-3 p-3.5">
+            <ScoreRing value={market.avgScore} size={72} stroke={5} sublabel="avg" />
+            <div className="min-w-0">
+              <p className="text-[12px] font-medium text-ink">Average longtail quality</p>
+              <p className="mt-0.5 text-[10.5px] leading-relaxed text-muted">
+                Composite score across {tokens.length} tracked assets. Above 55 historically marks a risk-on
+                regime.
+              </p>
+              <div className="mt-1.5 flex gap-2">
+                <Badge tone="lime" size="xs" mono>
+                  A-tier {tokens.filter((token) => token.score.grade === "A").length}
+                </Badge>
+                <Badge tone="rose" size="xs" mono>
+                  D-tier {tokens.filter((token) => token.score.grade === "D").length}
+                </Badge>
+              </div>
+            </div>
+          </div>
+        </Card>
+
+        <Card>
+          <div className="p-3.5">
+            <p className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-dim">Watching</p>
+            <p className="num mt-1 text-[20px] font-semibold text-ink">{watchedTokens.length}</p>
+            <p className="mt-0.5 text-[10px] text-dim">
+              {watchedTokens.length > 0
+                ? `Best: ${watchedTokens.sort((a, b) => b.score.total - a.score.total)[0]?.symbol ?? "—"}`
+                : "Star tokens to track them"}
+            </p>
+            <Link
+              href="/watchlist"
+              className="mt-2 inline-block text-[10.5px] text-lime hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
+            >
+              Review watchlist →
+            </Link>
+          </div>
+        </Card>
+
+        <Card>
+          <div className="p-3.5">
+            <p className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-dim">New pools</p>
+            <p className="num mt-1 text-[20px] font-semibold text-ink">{formatCompactInt(market.newPools24h)}</p>
+            <p className="mt-0.5 text-[10px] text-dim">last 24h · simulated</p>
+            <div className={cn("mt-2 flex items-center gap-1.5 text-[10px] text-lime")}>
+              <span aria-hidden>▲</span> 12.4% vs 7d average
+            </div>
+          </div>
+        </Card>
+      </div>
+    </div>
+  );
+}

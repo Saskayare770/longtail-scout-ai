@@ -1,0 +1,395 @@
+"use client";
+
+import Link from "next/link";
+import { useMemo, useState } from "react";
+import { PageIntro } from "@/components/ui/page-intro";
+import { Card, CardHeader } from "@/components/ui/card";
+import { Badge, ToneDot } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Switch, RangeInput, Select } from "@/components/ui/controls";
+import { TokenMark, ScorePill, gradeHint } from "@/components/market/token-mark";
+import { WatchStar } from "@/components/market/watch-star";
+import { Sparkline } from "@/components/ui/sparkline";
+import { Meter } from "@/components/ui/meter";
+import { usePreferences } from "@/components/providers/preferences-provider";
+import { useToast } from "@/components/providers/toast-provider";
+import { formatAge, formatCompactInt, formatPct, formatPrice } from "@/lib/format";
+import { filterLongtail } from "@/lib/selectors";
+import { SECTORS } from "@/lib/mock/tokens";
+import { cn } from "@/lib/utils";
+import type { Sector, Token } from "@/lib/types";
+
+type SortMode = "score" | "change24h" | "liquidity" | "ageDays";
+
+const SORT_OPTIONS = [
+  { value: "score", label: "Best score" },
+  { value: "change24h", label: "Biggest move" },
+  { value: "liquidity", label: "Deepest pool" },
+  { value: "ageDays", label: "Oldest first" },
+];
+
+export function ScannerClient({ tokens }: { tokens: Token[] }) {
+  const { preferences, updateSection } = usePreferences();
+  const { push } = useToast();
+  const [sort, setSort] = useState<SortMode>("score");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const filters = preferences.scanner;
+
+  const results = useMemo(() => {
+    const base = filterLongtail(tokens, filters);
+    const sorted = [...base].sort((a, b) => {
+      if (sort === "score") return b.score.total - a.score.total;
+      if (sort === "change24h") return b.metrics.change24h - a.metrics.change24h;
+      if (sort === "liquidity") return b.metrics.liquidity - a.metrics.liquidity;
+      return b.metrics.ageDays - a.metrics.ageDays;
+    });
+    return sorted;
+  }, [tokens, filters, sort]);
+
+  const selected = results.find((token) => token.id === selectedId) ?? results[0] ?? null;
+
+  const toggleSector = (sector: Sector) => {
+    const next = filters.sectors.includes(sector)
+      ? filters.sectors.filter((item) => item !== sector)
+      : [...filters.sectors, sector];
+    updateSection("scanner", { sectors: next });
+  };
+
+  const reset = () => {
+    updateSection("scanner", {
+      minLiquidity: 150_000,
+      maxAgeDays: 400,
+      minHolders: 2_000,
+      minScore: 45,
+      sectors: [],
+      includeHighRisk: false,
+    });
+    push({ title: "Scanner defaults restored", tone: "info" });
+  };
+
+  const longtailPool = tokens.filter((token) => token.tier === "longtail");
+
+  return (
+    <div className="flex flex-col gap-4">
+      <PageIntro
+        eyebrow="Longtail scanner"
+        title="Filter the tail before the market finds it"
+        description="These filters persist to your settings, so the scanner opens exactly how you left it. Combine pool depth, holder spread and the Longtail Score to surface setups with real exit liquidity."
+        actions={
+          <>
+            <Badge tone="lime" size="sm" mono>
+              <ToneDot tone="lime" pulse />
+              {results.length} matches
+            </Badge>
+            <Button size="sm" variant="ghost" onClick={reset}>
+              Reset filters
+            </Button>
+          </>
+        }
+      />
+
+      <div className="grid gap-2.5 xl:grid-cols-[280px_minmax(0,1fr)]">
+        <Card className="h-fit xl:sticky xl:top-[4.5rem]">
+          <div className="border-b border-line p-3.5">
+            <CardHeader title="Filter set" hint="Saved automatically to preferences" />
+          </div>
+
+          <div className="space-y-3.5 p-3.5">
+            <div>
+              <div className="flex items-baseline justify-between">
+                <span className="text-[11px] font-medium text-ink">Min liquidity</span>
+                <span className="num font-mono text-[10.5px] text-lime">${(filters.minLiquidity / 1000).toFixed(0)}k</span>
+              </div>
+              <div className="mt-1.5">
+                <RangeInput
+                  ariaLabel="Minimum liquidity"
+                  min={50_000}
+                  max={2_000_000}
+                  step={50_000}
+                  value={filters.minLiquidity}
+                  onChange={(value) => updateSection("scanner", { minLiquidity: value })}
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-baseline justify-between">
+                <span className="text-[11px] font-medium text-ink">Max token age</span>
+                <span className="num font-mono text-[10.5px] text-lime">{filters.maxAgeDays}d</span>
+              </div>
+              <div className="mt-1.5">
+                <RangeInput
+                  ariaLabel="Maximum token age in days"
+                  min={30}
+                  max={1_500}
+                  step={30}
+                  value={filters.maxAgeDays}
+                  onChange={(value) => updateSection("scanner", { maxAgeDays: value })}
+                  accent="#4cc9f0"
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-baseline justify-between">
+                <span className="text-[11px] font-medium text-ink">Min holders</span>
+                <span className="num font-mono text-[10.5px] text-lime">{formatCompactInt(filters.minHolders)}</span>
+              </div>
+              <div className="mt-1.5">
+                <RangeInput
+                  ariaLabel="Minimum holders"
+                  min={500}
+                  max={50_000}
+                  step={500}
+                  value={filters.minHolders}
+                  onChange={(value) => updateSection("scanner", { minHolders: value })}
+                  accent="#34d399"
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-baseline justify-between">
+                <span className="text-[11px] font-medium text-ink">Min score</span>
+                <span className="num font-mono text-[10.5px] text-lime">{filters.minScore}</span>
+              </div>
+              <div className="mt-1.5">
+                <RangeInput
+                  ariaLabel="Minimum longtail score"
+                  min={0}
+                  max={90}
+                  step={5}
+                  value={filters.minScore}
+                  onChange={(value) => updateSection("scanner", { minScore: value })}
+                  accent="#a78bfa"
+                />
+              </div>
+            </div>
+
+            <div className="border-t border-line pt-3">
+              <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">Sectors</p>
+              <div className="flex flex-wrap gap-1">
+                {SECTORS.map((sector) => {
+                  const active = filters.sectors.includes(sector);
+                  return (
+                    <button
+                      key={sector}
+                      type="button"
+                      onClick={() => toggleSector(sector)}
+                      aria-pressed={active}
+                      className={cn(
+                        "rounded-md px-1.5 py-0.5 text-[10px] ring-1 ring-inset transition-colors",
+                        "pointer-coarse:min-h-8 pointer-coarse:px-2.5 pointer-coarse:text-[11px]",
+                        active
+                          ? "bg-lime/12 text-lime ring-lime/30"
+                          : "bg-white/[0.03] text-dim ring-line hover:text-muted",
+                      )}
+                    >
+                      {sector}
+                    </button>
+                  );
+                })}
+              </div>
+              {filters.sectors.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => updateSection("scanner", { sectors: [] })}
+                  className="mt-1.5 text-[10px] text-dim hover:text-muted pointer-coarse:inline-flex pointer-coarse:min-h-8 pointer-coarse:items-center"
+                >
+                  Clear sector filter
+                </button>
+              ) : null}
+            </div>
+
+            <div className="border-t border-line pt-1">
+              <Switch
+                checked={filters.includeHighRisk}
+                onChange={(value) => updateSection("scanner", { includeHighRisk: value })}
+                label="Include high risk"
+                description="Shows tokens with 3+ safety flags or a score under 40."
+              />
+            </div>
+          </div>
+
+          <div className="border-t border-line bg-surface/40 px-3.5 py-2.5">
+            <div className="flex items-center justify-between text-[10px] text-dim">
+              <span>Pool covered</span>
+              <span className="num font-mono text-muted">
+                {longtailPool.filter((token) => filterLongtail([token], filters).length > 0).length}/
+                {longtailPool.length} long tail
+              </span>
+            </div>
+          </div>
+        </Card>
+
+        <div className="flex min-w-0 flex-col gap-2.5">
+          <Card>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3.5 py-2.5">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-muted">{results.length} candidates</span>
+                <span className="text-dim">·</span>
+                <span className="text-[11px] text-dim">click a row to inspect</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] text-dim">sort</span>
+                <Select
+                  ariaLabel="Sort results"
+                  value={sort}
+                  onChange={(value) => setSort(value as SortMode)}
+                  options={SORT_OPTIONS}
+                  className="w-[8.5rem]"
+                />
+              </div>
+            </div>
+
+            {results.length === 0 ? (
+              <div className="flex flex-col items-center gap-2 py-16 text-center">
+                <p className="text-[12.5px] text-muted">No tokens pass this filter set.</p>
+                <p className="text-[10.5px] text-dim">Lower the score floor or raise max age.</p>
+                <Button size="sm" variant="secondary" onClick={reset}>
+                  Reset to defaults
+                </Button>
+              </div>
+            ) : (
+              <ul className="divide-y divide-line/60">
+                {results.map((token) => {
+                  const active = selected?.id === token.id;
+                  return (
+                    <li
+                      key={token.id}
+                      className={cn(
+                        "flex w-full items-center transition-colors",
+                        active ? "bg-lime/[0.045]" : "hover:bg-white/[0.025]",
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setSelectedId(token.id)}
+                        aria-pressed={active}
+                        aria-label={`Inspect ${token.symbol}`}
+                        className="flex min-w-0 flex-1 items-center gap-2.5 py-2.5 pl-3.5 pr-1 text-left"
+                      >
+                        <TokenMark symbol={token.symbol} accent={token.accent} size={24} />
+                        <span className="min-w-0 w-[7rem] shrink-0">
+                          <span className="block truncate text-[12px] font-medium text-ink">{token.symbol}</span>
+                          <span className="block truncate text-[9.5px] text-dim">{token.sector}</span>
+                        </span>
+                        <span className="num hidden w-16 shrink-0 font-mono text-[11px] text-muted sm:block">
+                          {formatPrice(token.metrics.price, preferences.currency)}
+                        </span>
+                        <span className="hidden lg:block">
+                          <Sparkline
+                            data={token.sparkline}
+                            width={56}
+                            height={20}
+                            color={token.metrics.change7d >= 0 ? "#b6f24a" : "#ff5c7a"}
+                            fill={false}
+                          />
+                        </span>
+                        <span
+                          className={cn(
+                            "num w-14 shrink-0 text-right font-mono text-[11px]",
+                            token.metrics.change24h >= 0 ? "text-lime" : "text-rose",
+                          )}
+                        >
+                          {formatPct(token.metrics.change24h)}
+                        </span>
+                        <span className="hidden text-right md:block">
+                          <span className="num block font-mono text-[10.5px] text-muted">
+                            ${(token.metrics.liquidity / 1000).toFixed(0)}k
+                          </span>
+                          <span className="block text-[9.5px] text-dim">liquidity</span>
+                        </span>
+                        <span className="hidden text-right sm:block">
+                          <span className="num block font-mono text-[10.5px] text-muted">
+                            {formatAge(token.metrics.ageDays)}
+                          </span>
+                          <span className="block text-[9.5px] text-dim">age</span>
+                        </span>
+                        <span className="ml-auto flex shrink-0 items-center gap-1.5">
+                          <ScorePill score={token.score.total} grade={token.score.grade} />
+                        </span>
+                      </button>
+                      <span className="shrink-0 pr-2.5">
+                        <WatchStar tokenId={token.id} symbol={token.symbol} />
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Card>
+
+          {selected ? (
+            <Card>
+              <div className="flex flex-wrap items-start justify-between gap-2 p-3.5 pb-2">
+                <div className="flex items-center gap-2.5">
+                  <TokenMark symbol={selected.symbol} accent={selected.accent} size={32} />
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-[14px] font-semibold text-ink">{selected.symbol}</h3>
+                      <Badge tone="outline" size="xs">
+                        {selected.sector}
+                      </Badge>
+                      <Badge tone={selected.risk === "low" ? "lime" : selected.risk === "medium" ? "amber" : "rose"} size="xs">
+                        {selected.risk} risk
+                      </Badge>
+                    </div>
+                    <p className="mt-0.5 max-w-md text-[10.5px] leading-relaxed text-muted">{selected.description}</p>
+                  </div>
+                </div>
+                <Link
+                  href={`/token/${selected.slug}`}
+                  className="inline-flex h-7 items-center rounded-lg bg-white/[0.05] px-2.5 text-[11px] text-ink ring-1 ring-inset ring-line-strong hover:bg-white/[0.08] pointer-coarse:h-9 pointer-coarse:px-3.5"
+                >
+                  Open profile →
+                </Link>
+              </div>
+
+              <div className="grid gap-3 border-t border-line p-3.5 sm:grid-cols-[1fr_1.2fr]">
+                <div>
+                  <p className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-dim">
+                    Score · {gradeHint(selected.score.grade)}
+                  </p>
+                  <div className="mt-1 flex items-baseline gap-2">
+                    <span className="num text-[30px] font-semibold leading-none text-ink">{selected.score.total}</span>
+                    <span className="text-[10px] text-dim">/ 100</span>
+                    <ScorePill score={selected.score.total} grade={selected.score.grade} size="xs" className="ml-1" />
+                  </div>
+                  <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted">{selected.score.headline}</p>
+                  <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[9.5px] text-dim">
+                    <span>Liquidity ${(selected.metrics.liquidity / 1000).toFixed(0)}k</span>
+                    <span>Holders {formatCompactInt(selected.metrics.holders)}</span>
+                    <span>Turnover {(selected.metrics.turnover * 100).toFixed(1)}%</span>
+                    <span>Flags {selected.metrics.safetyFlags}</span>
+                  </div>
+                </div>
+                <div>
+                  <p className="mb-1.5 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-dim">
+                    Factor breakdown
+                  </p>
+                  <div className="space-y-1">
+                    {selected.score.factors.map((factor) => (
+                      <div key={factor.key} className="flex items-center gap-2">
+                        <span className="w-[6.5rem] shrink-0 truncate text-[9.5px] text-muted">{factor.label}</span>
+                        <Meter
+                          value={factor.value}
+                          color={
+                            factor.value >= 70 ? "#b6f24a" : factor.value >= 45 ? "#ffb545" : "#ff5c7a"
+                          }
+                          height={4}
+                        />
+                        <span className="num w-6 text-right font-mono text-[9px] text-dim">{factor.value}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </Card>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}

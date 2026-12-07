@@ -1,0 +1,476 @@
+"use client";
+
+import Link from "next/link";
+import { useMemo, useState } from "react";
+import { Card, CardHeader } from "@/components/ui/card";
+import { Badge, ToneDot } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented";
+import { ScoreRing, Meter } from "@/components/ui/meter";
+import { PriceChart } from "@/components/charts/price-chart";
+import { ScoreRadar } from "@/components/charts/score-radar";
+import { TokenMark, ScorePill, gradeHint } from "@/components/market/token-mark";
+import { WatchStar } from "@/components/market/watch-star";
+import { usePreferences } from "@/components/providers/preferences-provider";
+import { useWatchlist } from "@/components/providers/watchlist-provider";
+import { formatAge, formatAgo, formatCompact, formatCompactInt, formatDate, formatPct, formatPrice } from "@/lib/format";
+import { priceSeries } from "@/lib/selectors";
+import { cn } from "@/lib/utils";
+import type { ChartGranularity, Currency, ResearchRun, Token, Trade } from "@/lib/types";
+
+const TABS = [
+  { value: "overview", label: "Overview" },
+  { value: "score", label: "Score model" },
+  { value: "research", label: "AI thesis" },
+  { value: "flows", label: "Trade flow" },
+] as const;
+
+type Tab = (typeof TABS)[number]["value"];
+
+const METRIC_GRID = (token: Token, currency: Currency) => [
+  { label: "Market cap", value: `$${formatCompact(token.metrics.marketCap)}` },
+  { label: "24h volume", value: `$${formatCompact(token.metrics.volume24h)}` },
+  { label: "Pool liquidity", value: `$${formatCompact(token.metrics.liquidity)}` },
+  { label: "Holders", value: formatCompactInt(token.metrics.holders) },
+  { label: "Turnover", value: `${(token.metrics.turnover * 100).toFixed(1)}%` },
+  { label: "Token age", value: formatAge(token.metrics.ageDays) },
+  { label: "Price", value: formatPrice(token.metrics.price, currency) },
+  { label: "Safety flags", value: String(token.metrics.safetyFlags) },
+];
+
+export function TokenDetailClient({
+  token,
+  peers,
+  research,
+  trades,
+}: {
+  token: Token;
+  peers: Token[];
+  research: ResearchRun | null;
+  trades: Trade[];
+}) {
+  const { preferences } = usePreferences();
+  const { has } = useWatchlist();
+  const [tab, setTab] = useState<Tab>("overview");
+  const [granularity, setGranularity] = useState<ChartGranularity>("30D");
+  const [nowMs] = useState(() => Date.now());
+
+  const series = useMemo(() => {
+    const points =
+      granularity === "24H" ? 24 : granularity === "7D" ? 28 : granularity === "30D" ? 40 : 60;
+    return priceSeries(token, points);
+  }, [token, granularity]);
+
+  const watched = has(token.id);
+  const metrics = METRIC_GRID(token, preferences.currency);
+
+  const riskTone = token.risk === "low" ? "lime" : token.risk === "medium" ? "amber" : "rose";
+  const rank = peers.findIndex((item) => item.id === token.id) + 1;
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+        <div className="flex min-w-0 items-start gap-3">
+          <TokenMark symbol={token.symbol} accent={token.accent} size={46} name={token.name} />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-[20px] font-semibold tracking-[-0.02em] text-ink">{token.symbol}</h2>
+              <span className="truncate text-[12.5px] text-muted">{token.name}</span>
+              {token.verified ? (
+                <span title="Verified contract">
+                  <svg viewBox="0 0 16 16" className="size-3.5 text-cyan" fill="currentColor" aria-hidden>
+                    <path d="M8 0.6l2 1.5 2.5-.2.8 2.4 2.1 1.4-1 2.3.5 2.5-2.4.9L10.9 13l-2.5.7-1.6-2-2.5-.4L3.4 9 1.2 7.8l1.3-2.2L3 3.1l2.5.2z" opacity="0.9" />
+                    <path d="M5.4 8.1l1.7 1.7 3.5-3.6" stroke="#06070a" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </span>
+              ) : (
+                <Badge tone="amber" size="xs" mono>
+                  unverified
+                </Badge>
+              )}
+              <Badge tone="outline" size="xs">
+                {token.sector}
+              </Badge>
+              <Badge tone={riskTone} size="xs" mono>
+                {token.risk} risk
+              </Badge>
+            </div>
+            <div className="mt-1 flex flex-wrap items-baseline gap-2">
+              <span className="num font-mono text-[24px] font-semibold tracking-[-0.02em] text-ink">
+                {formatPrice(token.metrics.price, preferences.currency)}
+              </span>
+              <span
+                className={cn(
+                  "num font-mono text-[12px]",
+                  token.metrics.change24h >= 0 ? "text-lime" : "text-rose",
+                )}
+              >
+                {formatPct(token.metrics.change24h)} 24h
+              </span>
+              <span className="num font-mono text-[11px] text-dim">
+                1h {formatPct(token.metrics.change1h)} · 7d {formatPct(token.metrics.change7d)}
+              </span>
+            </div>
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[9.5px] text-dim">
+              <span>mint {token.mint}</span>
+              <span>{token.pool}</span>
+              <span>listed {formatDate(token.listedAt)}</span>
+              <span>rank #{rank} of {peers.length}</span>
+            </p>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <WatchStar tokenId={token.id} symbol={token.symbol} size="md" withLabel />
+          <Link
+            href="/explorer"
+            className="inline-flex h-8 items-center rounded-lg bg-white/[0.05] px-3 text-[11.5px] text-ink ring-1 ring-inset ring-line-strong hover:bg-white/[0.08]"
+          >
+            Compare
+          </Link>
+          <Link
+            href="/scanner"
+            className="inline-flex h-8 items-center rounded-lg bg-lime px-3 text-[11.5px] font-semibold text-[#0a1206] hover:brightness-105"
+          >
+            Scan similar
+          </Link>
+        </div>
+      </div>
+
+      <div className="grid gap-2.5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <div className="flex min-w-0 flex-col gap-2.5">
+          <Card>
+            <div className="flex flex-wrap items-center justify-between gap-2 p-3.5 pb-1">
+              <CardHeader
+                title="Price history"
+                hint={`${granularity} window · normalised from simulated feed`}
+              />
+              <SegmentedControl
+                options={[
+                  { value: "24H", label: "24H" },
+                  { value: "7D", label: "7D" },
+                  { value: "30D", label: "30D" },
+                  { value: "90D", label: "90D" },
+                ]}
+                value={granularity}
+                onChange={setGranularity}
+                size="xs"
+                ariaLabel="Chart window"
+              />
+            </div>
+            <div className="px-2 pb-2">
+              <PriceChart data={series} color={token.accent} currency={preferences.currency} height={252} />
+            </div>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 border-t border-line px-3.5 py-2.5 sm:grid-cols-4">
+              {metrics.slice(0, 4).map((metric) => (
+                <div key={metric.label}>
+                  <p className="text-[9px] uppercase tracking-[0.1em] text-dim">{metric.label}</p>
+                  <p className="num font-mono text-[12px] text-ink">{metric.value}</p>
+                </div>
+              ))}
+            </div>
+          </Card>
+
+          <Card>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3.5 py-2">
+              <div className="flex flex-wrap gap-0.5" role="tablist" aria-label="Token detail sections">
+                {TABS.map((item) => (
+                  <button
+                    key={item.value}
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === item.value}
+                    onClick={() => setTab(item.value)}
+                    className={cn(
+                      "rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors",
+                      "pointer-coarse:min-h-9 pointer-coarse:px-3 pointer-coarse:text-[12px]",
+                      tab === item.value
+                        ? "bg-white/[0.08] text-ink ring-1 ring-inset ring-white/10"
+                        : "text-dim hover:text-muted",
+                    )}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              <span className="font-mono text-[9px] uppercase tracking-[0.12em] text-dim">simulated</span>
+            </div>
+
+            <div className="p-3.5">
+              {tab === "overview" ? (
+                <div className="space-y-3.5">
+                  <p className="text-[11.5px] leading-relaxed text-muted">{token.description}</p>
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    {metrics.slice(4).map((metric) => (
+                      <div key={metric.label} className="rounded-lg border border-line bg-white/[0.02] p-2">
+                        <p className="text-[9px] uppercase tracking-[0.1em] text-dim">{metric.label}</p>
+                        <p className="num mt-0.5 font-mono text-[12.5px] text-ink">{metric.value}</p>
+                      </div>
+                    ))}
+                  </div>
+                  <div>
+                    <p className="mb-1.5 text-[9px] font-semibold uppercase tracking-[0.12em] text-dim">Tags</p>
+                    <div className="flex flex-wrap gap-1">
+                      {token.tags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded-md border border-line bg-white/[0.03] px-1.5 py-0.5 font-mono text-[9.5px] text-muted"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
+              {tab === "score" ? (
+                <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_170px]">
+                  <div>
+                    <p className="text-[11px] leading-relaxed text-muted">{token.score.headline}</p>
+                    <div className="mt-2.5 space-y-1.5">
+                      {token.score.factors.map((factor) => (
+                        <div key={factor.key} title={factor.hint}>
+                          <div className="flex items-baseline justify-between">
+                            <span className="text-[10.5px] text-muted">{factor.label}</span>
+                            <span className="num font-mono text-[9.5px] text-dim">
+                              {factor.value} × {factor.weight}% = {factor.contribution}
+                            </span>
+                          </div>
+                          <Meter
+                            value={factor.value}
+                            color={factor.value >= 70 ? "#b6f24a" : factor.value >= 45 ? "#ffb545" : "#ff5c7a"}
+                            height={4}
+                            className="mt-1"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex flex-col items-center justify-center rounded-lg border border-line bg-white/[0.02] p-2">
+                    <ScoreRadar factors={token.score.factors} color={token.accent} height={160} />
+                    <p className="mt-1 font-mono text-[9.5px] uppercase tracking-[0.1em] text-dim">
+                      factor footprint
+                    </p>
+                  </div>
+                </div>
+              ) : null}
+
+              {tab === "research" && research ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone="violet" size="xs" mono>
+                      {research.model}
+                    </Badge>
+                    <span className="num font-mono text-[9.5px] text-dim">
+                      confidence {research.confidence.toFixed(2)} · {formatAgo(research.agoMinutes)}
+                    </span>
+                    <Link href="/research" className="ml-auto text-[10px] text-violet/90 hover:text-violet">
+                      Open in research →
+                    </Link>
+                  </div>
+                  <p className="text-[11.5px] leading-relaxed text-[#c4bdd8]">{research.summary}</p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <p className="mb-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-lime/80">Thesis</p>
+                      <ul className="space-y-1.5">
+                        {research.thesis.map((line) => (
+                          <li key={line} className="flex gap-2 text-[10.5px] leading-relaxed text-muted">
+                            <span className="mt-[0.42rem] size-1 shrink-0 rounded-full bg-lime/70" />
+                            {line}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    <div>
+                      <p className="mb-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-rose/80">Risks</p>
+                      <ul className="space-y-1.5">
+                        {research.risks.map((line) => (
+                          <li key={line} className="flex gap-2 text-[10.5px] leading-relaxed text-muted">
+                            <span className="mt-[0.42rem] size-1 shrink-0 rounded-full bg-rose/60" />
+                            {line}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
+              {tab === "research" && !research ? (
+                <div className="py-8 text-center">
+                  <p className="text-[12px] text-muted">No research run covers {token.symbol} yet.</p>
+                  <Link href="/research" className="mt-2 inline-block text-[10.5px] text-violet hover:underline">
+                    Run a thesis →
+                  </Link>
+                </div>
+              ) : null}
+
+              {tab === "flows" ? (
+                <div className="overflow-x-auto scroll-thin">
+                  <table className="w-full min-w-[420px] text-left">
+                    <thead>
+                      <tr className="border-b border-line text-[9px] uppercase tracking-[0.1em] text-dim">
+                        <th className="pb-1.5 font-semibold">Side</th>
+                        <th className="pb-1.5 text-right font-semibold">Value</th>
+                        <th className="pb-1.5 text-right font-semibold">Price</th>
+                        <th className="pb-1.5 text-right font-semibold">Wallet</th>
+                        <th className="pb-1.5 text-right font-semibold">When</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {trades.map((trade) => (
+                        <tr key={trade.id} className="border-b border-line/50 last:border-0">
+                          <td className="py-1.5">
+                            <Badge tone={trade.side === "buy" ? "lime" : "rose"} size="xs" mono>
+                              {trade.side}
+                            </Badge>
+                          </td>
+                          <td className="num py-1.5 text-right font-mono text-[10.5px] text-ink">
+                            ${formatCompact(trade.amountUsd)}
+                          </td>
+                          <td className="num py-1.5 text-right font-mono text-[10.5px] text-muted">
+                            {formatPrice(trade.price, preferences.currency)}
+                          </td>
+                          <td className="py-1.5 text-right font-mono text-[10px] text-dim">{trade.wallet}</td>
+                          <td className="num py-1.5 text-right font-mono text-[10px] text-dim">
+                            {formatAgo(Math.max(0.1, (nowMs - new Date(trade.at).getTime()) / 60000))}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+            </div>
+          </Card>
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-2.5">
+          <Card>
+            <div className="p-3.5">
+              <CardHeader
+                title="Longtail Score"
+                hint={gradeHint(token.score.grade)}
+                action={<Badge tone="outline" size="xs" mono>{token.score.grade}</Badge>}
+              />
+              <div className="mt-2 flex items-center gap-3.5">
+                <ScoreRing
+                  value={token.score.total}
+                  size={104}
+                  stroke={7}
+                  color={token.accent}
+                  sublabel={gradeHint(token.score.grade).toLowerCase()}
+                />
+                <div className="min-w-0">
+                  <p className="text-[10.5px] leading-relaxed text-muted">{token.score.headline}</p>
+                  <div className="mt-1.5 flex items-center gap-1.5">
+                    <ScorePill score={token.score.total} grade={token.score.grade} size="xs" />
+                    <span className="text-[9.5px] text-dim">fixed weights</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </Card>
+
+          <Card>
+            <div className="p-3.5">
+              <CardHeader title="Risk profile" hint="Open warnings and distribution" />
+              <div className="mt-2.5 space-y-2">
+                <div className="flex items-center justify-between rounded-lg border border-line bg-white/[0.02] px-2.5 py-1.5">
+                  <span className="text-[10.5px] text-muted">Overall risk</span>
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1.5 text-[10.5px] font-medium capitalize",
+                      token.risk === "low" ? "text-lime" : token.risk === "medium" ? "text-amber" : "text-rose",
+                    )}
+                  >
+                    <ToneDot tone={riskTone} /> {token.risk}
+                  </span>
+                </div>
+                {[
+                  { label: "Open contract flags", value: String(token.metrics.safetyFlags) },
+                  { label: "Liquidity / cap", value: `${((token.metrics.liquidity / token.metrics.marketCap) * 100).toFixed(1)}%` },
+                  { label: "Holders per $1M cap", value: formatCompactInt(token.metrics.holders / (token.metrics.marketCap / 1_000_000)) },
+                ].map((row) => (
+                  <div key={row.label} className="flex items-center justify-between px-0.5 text-[10.5px]">
+                    <span className="text-muted">{row.label}</span>
+                    <span className="num font-mono text-ink">{row.value}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-2 rounded-lg border border-amber/20 bg-amber/[0.06] px-2.5 py-1.5">
+                <p className="text-[9.5px] leading-relaxed text-amber/85">
+                  Simulated risk data. Verify contract authority and holder concentration before taking size.
+                </p>
+              </div>
+            </div>
+          </Card>
+
+          <Card>
+            <div className="p-3.5">
+              <CardHeader
+                title="Watchlist status"
+                hint={watched ? "Tracking this token" : "Not tracked"}
+                action={<WatchStar tokenId={token.id} symbol={token.symbol} />}
+              />
+              <Button
+                size="sm"
+                variant={watched ? "secondary" : "primary"}
+                block
+                className="mt-2"
+                onClick={() => {
+                  const star = document.querySelector<HTMLButtonElement>(
+                    `[aria-label*="${token.symbol}"][aria-pressed]`,
+                  );
+                  star?.click();
+                }}
+              >
+                {watched ? "Already watching" : `Add ${token.symbol} to watchlist`}
+              </Button>
+              <Link
+                href="/watchlist"
+                className="mt-1.5 block text-center text-[10px] text-dim hover:text-muted pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:w-full pointer-coarse:items-center pointer-coarse:justify-center"
+              >
+                Manage alerts in watchlist →
+              </Link>
+            </div>
+          </Card>
+
+          <Card>
+            <div className="p-3.5">
+              <CardHeader title="Sector peers" hint={`Other ${token.sector} tokens`} />
+              <ul className="mt-2 divide-y divide-line/60">
+                {peers
+                  .filter((peer) => peer.id !== token.id)
+                  .slice(0, 5)
+                  .map((peer) => (
+                    <li key={peer.id}>
+                      <Link
+                        href={`/token/${peer.slug}`}
+                        className="flex items-center gap-2 py-1.5 hover:opacity-85 pointer-coarse:min-h-9"
+                      >
+                        <TokenMark symbol={peer.symbol} accent={peer.accent} size={18} />
+                        <span className="text-[10.5px] text-ink">{peer.symbol}</span>
+                        <span className="num ml-auto font-mono text-[10px] text-dim">
+                          {formatPrice(peer.metrics.price, preferences.currency)}
+                        </span>
+                        <span
+                          className={cn(
+                            "num w-12 text-right font-mono text-[10px]",
+                            peer.metrics.change24h >= 0 ? "text-lime" : "text-rose",
+                          )}
+                        >
+                          {formatPct(peer.metrics.change24h)}
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}
