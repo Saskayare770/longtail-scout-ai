@@ -44,6 +44,8 @@ bun run test        # vitest
 bun run build       # next build
 ```
 
+The same four checks run automatically in GitHub Actions on every pull request.
+
 Add or update tests when you change logic in `src/lib/` (scoring, formatting, selectors).
 
 ## Project rules

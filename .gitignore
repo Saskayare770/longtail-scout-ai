@@ -46,9 +46,10 @@ next-env.d.ts
 .DS_Store
 Thumbs.db
 
-# editors
+# editors and local agent state
 .idea/
 .vscode/
+.claude/
 
 # workspace/platform state (not part of the project)
 .freecode/

@@ -78,6 +78,23 @@ cp .env.example .env.local
 
 Before opening a pull request, `typecheck`, `lint`, `test` and `build` should all pass.
 
+## Testing
+
+Unit tests use [Vitest](https://vitest.dev) and live next to the code they cover (`src/lib/*.test.ts`):
+
+| Suite | Covers |
+| --- | --- |
+| `score.test.ts` | Longtail Score factors, weights, grades and risk levels |
+| `format.test.ts` | Money, percent, compact numbers, currency and relative time |
+| `selectors.test.ts` | Scanner filters, series resampling, price-chart paths, mock market snapshot |
+
+```bash
+bun run test          # run once
+bun run test:watch    # re-run on change
+```
+
+Every push and pull request to `main` runs typecheck, lint, tests and a production build in GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
+
 ## Screens
 
 | Route | Screen |
@@ -93,6 +110,15 @@ Before opening a pull request, `typecheck`, `lint`, `test` and `build` should al
 Desktop and mobile captures of every screen live in [`artifacts/`](artifacts/).
 
 ![Longtail Scanner](artifacts/03-scanner-desktop.png)
+
+## Data providers
+
+| Provider | Status | Notes |
+| --- | --- | --- |
+| Simulated dataset (`mock`) | Active | Deterministic demo data. Every figure is labelled "simulated" in the UI. |
+| CoinGecko | Not implemented | Planned for phase two. Will run server-side only, with the API key in a server environment variable — never in the browser bundle. |
+
+The UI never mixes the two: the data-source badge in the top bar always shows which provider is serving the screen.
 
 ## Architecture
 
@@ -133,6 +159,20 @@ The Longtail Score (`src/lib/score.ts`) is a pure, unit-tested function with fix
 - Mock series use seeded PRNGs, never `Math.random()`, so pages hydrate without mismatches.
 - Preferences and watchlist persist to `localStorage` only.
 - Currency conversion uses a fixed FX table so numbers stay reproducible.
+
+## Deployment
+
+Phase one is a standard Next.js app with no required environment variables, so any Node.js host works:
+
+```bash
+bun install --frozen-lockfile
+bun run build
+bun run start        # serves on port 3000; use `bun run start -- -p <port>` to change it
+```
+
+It also deploys to Vercel or any platform with Next.js support without extra configuration. Responses carry baseline security headers (`nosniff`, a strict referrer policy, a locked-down permissions policy, and clickjacking protection in production), set in `next.config.ts`.
+
+If you deploy it publicly, keep the simulated-data notices visible: the app shows demo figures, not live market data.
 
 ## Limitations
 

@@ -6,7 +6,7 @@ AI coding agents read this file before every change. Add anything they should al
 
 Independent project for an AI-powered Solana token discovery dashboard. Nothing here is shared with other projects. Never connect this repository to, merge it with, or push it to another project's repository.
 
-- **Stack:** Next.js 16.5 (App Router, Turbopack) · React 19 · TypeScript strict · Tailwind CSS 4 · Recharts 3 · custom SVG icons · Bun as package manager. No icon library is imported; `lucide-react` is listed in `package.json` but unused.
+- **Stack:** Next.js 16.5 (App Router, Turbopack) · React 19 · TypeScript strict · Tailwind CSS 4 · Recharts 3 · custom SVG icons (no icon library) · Bun 1.4.5 as package manager (`bun.lock`).
 - **Phase:** one. Mock data only. No CoinGecko calls, no auth, no database.
 
 ## Architecture rules
@@ -37,6 +37,9 @@ Independent project for an AI-powered Solana token discovery dashboard. Nothing 
 - `allowedDevOrigins` lists an optional preview host (`FREECODE_PREVIEW_HOST`, documented in `.env.example`) plus `localhost`/`127.0.0.1`. Next 16 blocks cross-origin dev resources by default, which also kills the HMR client — without this, React never hydrates in `next dev`.
 - Preferences and watchlist use `useSyncExternalStore` against a module-level store + localStorage. Do not convert these back to `useEffect` + `setState`; lint rejects it and it caused hydration churn.
 - Command palette mounts only while open, so it never needs a state-reset effect.
+- `next.config.ts` sends baseline security headers and disables `X-Powered-By`. `X-Frame-Options` / `frame-ancestors` apply in production only, because dev previews embed the app in an iframe. A full CSP waits for real providers and auth.
+- `priceSeries` (`src/lib/selectors.ts`) uses a geometric path that ends exactly at the quoted price. A linear path went negative for weekly gains above ~80% and flattened the chart.
+- Vitest config is `vitest.config.mts` (ESM), which keeps Vite's config loader warning-free.
 
 ## Commands
 
@@ -60,8 +63,9 @@ unconditionally.
 
 - TypeScript: clean (`tsc --noEmit`)
 - ESLint: clean at repo root (`npx eslint .`)
-- Tests: 92 passing across score, format, selectors
-- Build: 8 routes, 6 static + `/token/[slug]` dynamic
+- Tests: 97 passing across score, format, selectors
+- Build: 8 routes, 7 static (incl. `/_not-found`) + `/token/[slug]` dynamic
+- CI: `.github/workflows/ci.yml` runs typecheck, lint, test and build on every push/PR to `main`
 - Scope: no CoinGecko calls, no other project touched
 - Licence: MIT (`LICENSE`). Repo is open source; keep it that way. Don't change
   the licence without the owner's explicit approval.

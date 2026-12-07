@@ -36,17 +36,24 @@ export function resample(series: number[], points = 24): number[] {
   });
 }
 
-/** Derives a token-level chart from its normalised sparkline. */
+/**
+ * Derives a token-level price chart that starts at the price implied by the
+ * 7-day change and ends exactly at the quoted price. The path is geometric, so
+ * large gains never push the early part of the chart below zero (a linear path
+ * did, which flattened charts for tokens up more than ~80% on the week).
+ */
 export function priceSeries(token: Token, points = 40): MarketPoint[] {
   const anchor = token.metrics.price;
-  const spread = token.metrics.change7d / 100;
+  const growth = Math.max(1 + token.metrics.change7d / 100, 0.01);
+  const start = anchor / growth;
   return Array.from({ length: points }, (_, index) => {
-    const progress = index / (points - 1);
-    const target = anchor * (1 + spread * (progress - 1));
-    const wave = Math.sin(progress * Math.PI * 2.1 + token.symbol.length) * anchor * 0.028;
+    const progress = points > 1 ? index / (points - 1) : 1;
+    const trend = start * Math.pow(growth, progress);
+    // The wiggle fades out so the last point matches the quoted price.
+    const wave = Math.sin(progress * Math.PI * 2.1 + token.symbol.length) * trend * 0.028 * (1 - progress);
     return {
       date: `T-${points - index}`,
-      marketCap: Math.max(target + wave, anchor * 0.2),
+      marketCap: Math.max(trend + wave, 0),
       volume: 0,
     };
   });

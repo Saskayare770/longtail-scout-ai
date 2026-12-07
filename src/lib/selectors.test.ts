@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterLongtail, resample } from "@/lib/selectors";
+import { filterLongtail, priceSeries, resample } from "@/lib/selectors";
 import { MOCK_MARKET, marketWindow } from "@/lib/mock/market";
 import { TOKENS } from "@/lib/mock/tokens";
 import type { Token } from "@/lib/types";
@@ -155,5 +155,47 @@ describe("marketWindow", () => {
         expect(Number.isFinite(point.volume)).toBe(true);
       });
     });
+  });
+});
+
+describe("priceSeries", () => {
+  const withChange = (change7d: number): Token => {
+    const base = TOKENS[0];
+    return { ...base, metrics: { ...base.metrics, change7d } };
+  };
+
+  it("ends exactly at the quoted price", () => {
+    TOKENS.forEach((token) => {
+      const series = priceSeries(token, 40);
+      expect(series.at(-1)?.marketCap).toBeCloseTo(token.metrics.price, 10);
+    });
+  });
+
+  it("starts at the price implied by the 7-day change", () => {
+    const token = withChange(50);
+    const first = priceSeries(token, 40)[0].marketCap;
+    const implied = token.metrics.price / 1.5;
+    expect(Math.abs(first - implied) / implied).toBeLessThan(0.03);
+  });
+
+  it("stays positive and never flattens to a floor after a large gain", () => {
+    const series = priceSeries(withChange(189.4), 40).map((point) => point.marketCap);
+    expect(series.every((value) => value > 0)).toBe(true);
+    const distinct = new Set(series.slice(0, 20).map((value) => value.toPrecision(6)));
+    expect(distinct.size).toBe(20);
+  });
+
+  it("handles losses and flat weeks", () => {
+    [-60, -3.4, 0].forEach((change) => {
+      const series = priceSeries(withChange(change), 28);
+      expect(series).toHaveLength(28);
+      expect(series.every((point) => Number.isFinite(point.marketCap) && point.marketCap > 0)).toBe(true);
+    });
+  });
+
+  it("returns a single finite point when asked for one", () => {
+    const series = priceSeries(TOKENS[0], 1);
+    expect(series).toHaveLength(1);
+    expect(series[0].marketCap).toBeCloseTo(TOKENS[0].metrics.price, 10);
   });
 });

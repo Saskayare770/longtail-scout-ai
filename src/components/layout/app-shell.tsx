@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { Sidebar } from "@/components/layout/sidebar";
 import { CommandPalette } from "@/components/layout/command-palette";
 import { usePreferences } from "@/components/providers/preferences-provider";
+import { resolveProvider } from "@/lib/data/mock-provider";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { formatPct, formatPrice } from "@/lib/format";
 import { MOCK_MARKET } from "@/lib/mock/market";
@@ -24,6 +25,9 @@ const TITLES: Record<string, { title: string; sub: string }> = {
 export function AppShell({ children, tokens }: { children: React.ReactNode; tokens: Token[] }) {
   const pathname = usePathname();
   const { preferences } = usePreferences();
+  // The badge reflects the provider actually serving data, not the chosen
+  // setting: selecting CoinGecko before it exists must still read "Mock".
+  const dataProvider = resolveProvider(preferences);
   const { count } = useWatchlist();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -125,7 +129,7 @@ export function AppShell({ children, tokens }: { children: React.ReactNode; toke
               <div className="flex items-center gap-1.5 rounded-lg border border-line bg-panel/70 px-2 py-1">
                 <span className="size-1.5 animate-[pulse-dot_2s_ease-in-out_infinite] rounded-full bg-amber" />
                 <span className="text-[10px] font-medium text-muted">
-                  {preferences.dataSource === "mock" ? "Mock" : "Coingecko"}
+                  {dataProvider.live ? dataProvider.label : "Mock"}
                 </span>
               </div>
             </div>
