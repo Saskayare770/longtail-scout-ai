@@ -22,7 +22,9 @@ Independent project for an AI-powered Solana token discovery dashboard. Nothing 
 - All mock timestamps derive from `MOCK_NOW` in `src/lib/mock/clock.ts` so SSR and client render identically.
 - Mock series use seeded PRNGs (`hashString` + `seededRandom` in `src/lib/utils.ts`). Never introduce `Math.random()` in data modules — it breaks hydration.
 - Preferences and watchlist persist to localStorage via the two providers in `src/components/providers/`. Preference changes set `data-density` / `data-reduced-motion` on `<html>`.
-- Design tokens live in `@theme` inside `src/app/globals.css`. Use `text-lime`, `bg-panel`, `border-line` etc. rather than arbitrary hex values.
+- Design tokens live in `@theme` inside `src/app/globals.css`, with light-theme overrides on `html[data-theme="light"]` (dark navy/indigo + purple is the default; owner-approved palette, 2026-12-07). Use token classes, never arbitrary hex: `bg-brand` (solid purple fill, white text; `btn-brand` for the gradient button), `text-accent` (purple text/links), `text-mint` / `text-rose` (up / down, good / bad), `bg-glass/[0.05]` for overlays (never `bg-white/…`), `bg-panel`, `border-line`, `text-ink` / `text-muted` / `text-dim`. In SVG/Recharts props and inline styles use `var(--color-…)` strings; build SVG ids from sanitised strings, never raw colours. Both themes must stay readable.
+- The theme preference (`Preferences.theme`) is applied as `data-theme` on `<html>` by the preferences provider; a pre-paint script in `src/app/layout.tsx` reads the same localStorage key so a saved light theme never flashes dark. Keep the key in sync with `STORAGE_KEY`.
+- Animations (card `reveal`, hero `glow-orb`, `CountUp`) are decorative, use opacity/transform only, and switch off with reduced motion (OS setting or the app preference). `CountUp` renders the real value first and only animates the existing text node.
 - Currency conversion uses a fixed FX table in `src/lib/currency.ts`; USD is the default.
 
 ## Conventions

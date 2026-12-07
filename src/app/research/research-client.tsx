@@ -128,7 +128,7 @@ function RunCard({
         </div>
       </div>
 
-      <p className="px-3.5 text-[11.5px] leading-relaxed text-[#c4bdd8]">{run.summary}</p>
+      <p className="px-3.5 text-[11.5px] leading-relaxed text-ink/85">{run.summary}</p>
 
       {run.status === "complete" ? (
         <>
@@ -147,7 +147,7 @@ function RunCard({
               </div>
 
               <div>
-                <p className="mb-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-rose/80">Risks</p>
+                <p className="mb-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-rose">Risks</p>
                 <ul className="space-y-1.5">
                   {run.risks.map((line) => (
                     <li key={line} className="flex gap-2 text-[10.5px] leading-relaxed text-muted">
@@ -164,7 +164,7 @@ function RunCard({
                   {run.sources.map((source) => (
                     <div
                       key={source.label}
-                      className="rounded-md border border-line bg-white/[0.025] px-2 py-1.5"
+                      className="rounded-md border border-line bg-glass/[0.025] px-2 py-1.5"
                     >
                       <div className="flex items-center gap-1.5">
                         <span
@@ -172,12 +172,12 @@ function RunCard({
                           style={{
                             backgroundColor:
                               source.kind === "on-chain"
-                                ? "#b6f24a"
+                                ? "var(--color-brand)"
                                 : source.kind === "market"
-                                  ? "#4cc9f0"
+                                  ? "var(--color-cyan)"
                                   : source.kind === "social"
-                                    ? "#a78bfa"
-                                    : "#ffb545",
+                                    ? "var(--color-violet)"
+                                    : "var(--color-amber)",
                           }}
                         />
                         <span className="text-[10px] font-medium text-ink">{source.label}</span>
@@ -198,7 +198,7 @@ function RunCard({
               return (
                 <span
                   key={tokenId}
-                  className="inline-flex items-center gap-1 rounded-md bg-white/[0.05] px-1.5 py-0.5 text-[9.5px] text-muted ring-1 ring-inset ring-line"
+                  className="inline-flex items-center gap-1 rounded-md bg-glass/[0.05] px-1.5 py-0.5 text-[9.5px] text-muted ring-1 ring-inset ring-line"
                 >
                   <span className="size-1 rounded-full" style={{ backgroundColor: token.accent }} />
                   {token.symbol}
@@ -449,7 +449,7 @@ export function ResearchClient({
                   </div>
                   <Meter
                     value={preferences.ai.temperature * 100}
-                    color="#a78bfa"
+                    color="var(--color-violet)"
                     height={4}
                     className="mt-1"
                   />

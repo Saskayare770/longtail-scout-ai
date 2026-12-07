@@ -21,8 +21,8 @@ type SortMode = "newest" | "volume1h" | "liquidity" | "change1h" | "score";
 const PAGE_STEP = 50;
 const DUST_LIQUIDITY = 1_000;
 
-const SOURCE_META: Record<ListingSource, { label: string; tone: "lime" | "cyan" | "amber" | "violet"; title: string }> = {
-  new_pool: { label: "New pool", tone: "lime", title: "A brand-new pool on Solana (CoinGecko on-chain)" },
+const SOURCE_META: Record<ListingSource, { label: string; tone: "cyan" | "amber" | "violet" | "mint"; title: string }> = {
+  new_pool: { label: "New pool", tone: "mint", title: "A brand-new pool on Solana (CoinGecko on-chain)" },
   profile: { label: "DexScreener profile", tone: "cyan", title: "Recently added a token profile on DexScreener" },
   boosted: { label: "Boosted · paid", tone: "amber", title: "Someone paid DexScreener to promote this token" },
   takeover: { label: "Community takeover", tone: "violet", title: "Listed as a community takeover on DexScreener" },
@@ -95,7 +95,7 @@ export function NewListingsClient({
         actions={
           <>
             <Badge tone="outline" size="sm" mono>
-              <ToneDot tone={live ? "lime" : "amber"} pulse />
+              <ToneDot tone={live ? "mint" : "amber"} pulse />
               {live ? `live · ${asOf ? formatScanTime(asOf) : "—"}` : "simulated dataset"}
             </Badge>
             <Badge tone="outline" size="sm" mono>
@@ -105,7 +105,7 @@ export function NewListingsClient({
         }
       />
 
-      <div className="rounded-lg border border-rose/25 bg-rose/[0.06] px-3.5 py-2.5 text-[11px] leading-relaxed text-rose/90">
+      <div className="rounded-lg border border-rose/25 bg-rose/[0.06] px-3.5 py-2.5 text-[11px] leading-relaxed text-rose">
         <span className="font-semibold">High risk.</span> Most brand-new tokens and memecoins lose most of their value, and many are
         scams. Security checks (mint/freeze authority, honeypot, holder concentration) are not run in this list — open a token to run
         them. &quot;Boosted&quot; means someone paid DexScreener for promotion, not that the token is safe. Not financial advice.
@@ -120,7 +120,7 @@ export function NewListingsClient({
                 ? "Switch to live data in Settings to see new Solana tokens from CoinGecko and DexScreener."
                 : "Set COINGECKO_API_KEY on the server to enable live data, including this feed."}
             </p>
-            <Link href="/settings" className="mt-3 inline-block text-[11px] text-lime hover:underline">
+            <Link href="/settings" className="mt-3 inline-block text-[11px] text-accent hover:underline">
               Open Settings →
             </Link>
           </div>
@@ -202,10 +202,10 @@ export function NewListingsClient({
                 </thead>
                 <tbody>
                   {rows.slice(0, visible).map((listing) => (
-                    <tr key={listing.address} className="border-b border-line/50 last:border-0 hover:bg-white/[0.02]">
+                    <tr key={listing.address} className="border-b border-line/50 last:border-0 hover:bg-glass/[0.02]">
                       <td className="px-3.5 py-2">
                         <Link href={`/token/${listing.address}`} className="flex min-w-0 items-center gap-2.5">
-                          <TokenMark symbol={listing.symbol} accent="#a78bfa" image={listing.image} size={26} name={listing.name} />
+                          <TokenMark symbol={listing.symbol} accent="var(--color-violet)" image={listing.image} size={26} name={listing.name} />
                           <span className="min-w-0">
                             <span className="block max-w-[10rem] truncate text-[12px] font-medium text-ink">{listing.symbol}</span>
                             <span className="block max-w-[10rem] truncate text-[10px] text-dim" title={listing.address}>
@@ -255,7 +255,7 @@ export function NewListingsClient({
                             href={listing.pairUrl}
                             target="_blank"
                             rel="noopener noreferrer nofollow"
-                            className="text-[10.5px] text-muted hover:text-lime"
+                            className="text-[10.5px] text-muted hover:text-accent"
                           >
                             DexScreener ↗
                           </a>

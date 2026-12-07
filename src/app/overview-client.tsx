@@ -98,6 +98,7 @@ export function OverviewClient({
   return (
     <div className="flex flex-col gap-4">
       <PageIntro
+        glow
         eyebrow="Market overview"
         title="The long tail is where the asymmetry lives"
         description={
@@ -110,12 +111,12 @@ export function OverviewClient({
         actions={
           <>
             <Badge tone="outline" size="sm" mono>
-              <ToneDot tone={isMock ? "amber" : "lime"} pulse />
+              <ToneDot tone={isMock ? "amber" : "mint"} pulse />
               {isMock ? "simulation" : "live · CoinGecko"}
             </Badge>
             <Link
               href="/scanner"
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-lime px-3 text-[12px] font-semibold text-[#0a1206] transition hover:brightness-105"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg btn-brand px-3 text-[12px] font-semibold transition hover:brightness-105"
             >
               Open scanner
               <span aria-hidden>→</span>
@@ -130,34 +131,42 @@ export function OverviewClient({
           value={orDash(market.totalMarketCap, (cap) => `$${formatCompact(cap)}`)}
           change={market.change24h ?? undefined}
           changeLabel="vs 24h"
-          accent="#b6f24a"
+          accent="var(--color-orange)"
+          accentTo="var(--color-rose)"
+          index={0}
         />
         <KpiTile
           label="24h volume"
           value={orDash(market.volume24h, (volume) => `$${formatCompact(volume)}`)}
           change={market.change7d ?? undefined}
           changeLabel="7d change"
-          accent="#4cc9f0"
+          accent="var(--color-cyan)"
+          accentTo="var(--color-brand)"
+          index={1}
         />
         <KpiTile
           label="Avg longtail score"
           value={avgScore === null ? "—" : `${avgScore}`}
           change={isMock ? 3.4 : undefined}
           changeLabel={isMock ? "week over week" : "no history yet"}
-          accent="#a78bfa"
+          accent="var(--color-brand)"
+          accentTo="var(--color-violet)"
+          index={2}
         />
         <KpiTile
           label="Longtail heat"
           value={orDash(market.longtailHeat, (heat) => `${heat}`)}
           change={isMock ? 2.1 : undefined}
           changeLabel={isMock ? "greed · rising" : "needs a social source"}
-          accent="#ffb545"
+          accent="var(--color-amber)"
+          accentTo="var(--color-orange)"
+          index={3}
           footer={
             market.longtailHeat === null ? undefined : (
               <div className="mt-2 flex items-center gap-1.5">
-                <div className="flex h-1 flex-1 overflow-hidden rounded-full bg-white/[0.07]">
+                <div className="flex h-1 flex-1 overflow-hidden rounded-full bg-glass/[0.07]">
                   <span
-                    className="h-full rounded-full bg-[linear-gradient(90deg,#b6f24a,#ffb545)]"
+                    className="h-full rounded-full bg-[linear-gradient(90deg,var(--color-brand),var(--color-cyan))]"
                     style={{ width: `${market.longtailHeat}%` }}
                   />
                 </div>
@@ -204,7 +213,10 @@ export function OverviewClient({
             <CapChart
               data={chartData}
               metric={metric}
-              color={metric === "cap" ? "#b6f24a" : "#4cc9f0"}
+              color={metric === "cap" ? "var(--color-brand)" : "var(--color-cyan)"}
+              colorTo={metric === "cap" ? "var(--color-cyan)" : "var(--color-brand)"}
+              // Live data charts SOL itself (CoinGecko has no ecosystem-cap history), so the tooltip says so.
+              seriesLabel={metric === "cap" ? (isMock ? "Market cap" : "SOL price") : isMock ? "24h volume" : "SOL 24h volume"}
               height={214}
             />
           </div>
@@ -247,15 +259,15 @@ export function OverviewClient({
               hint={isMock ? "Ranked by strength · simulated feed" : "Derived from live CoinGecko metrics"}
             />
             <div className="flex items-center gap-1.5">
-              <ToneDot tone="lime" pulse />
-              <span className="text-[9.5px] font-medium uppercase tracking-[0.12em] text-lime">live</span>
+              <ToneDot tone="mint" pulse />
+              <span className="text-[9.5px] font-medium uppercase tracking-[0.12em] text-mint">live</span>
             </div>
           </div>
           <SignalFeed signals={topSignals} tokens={tokens} />
           <div className="border-t border-line px-3.5 py-2">
             <Link
               href="/scanner"
-              className="text-[10.5px] font-medium text-muted hover:text-lime pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
+              className="text-[10.5px] font-medium text-muted hover:text-accent pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
             >
               View all {signals.length} signals →
             </Link>
@@ -275,9 +287,9 @@ export function OverviewClient({
                 {market.rotation.slice(0, 5).map((item) => (
                   <div key={item.sector} className="flex items-center gap-2.5">
                     <span className="w-14 shrink-0 truncate text-[10.5px] text-muted">{item.sector}</span>
-                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.06]">
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-glass/[0.06]">
                       <div
-                        className="h-full rounded-full bg-[linear-gradient(90deg,#b6f24a,#34d399)]"
+                        className="h-full rounded-full bg-[linear-gradient(90deg,var(--color-brand),var(--color-mint))]"
                         style={{ width: `${item.breadth}%` }}
                       />
                     </div>
@@ -304,7 +316,7 @@ export function OverviewClient({
                     >
                       <span
                         className="grid size-6 shrink-0 place-items-center rounded-full font-mono text-[9.5px] font-bold"
-                        style={{ backgroundColor: `${token.accent}20`, color: token.accent }}
+                        style={{ backgroundColor: `color-mix(in srgb, ${token.accent} 13%, transparent)`, color: `color-mix(in srgb, ${token.accent} var(--mark-mix), var(--color-ink))` }}
                       >
                         {token.symbol.slice(0, 2)}
                       </span>
@@ -319,7 +331,7 @@ export function OverviewClient({
                         color={trendColor(token.metrics.change7d ?? token.metrics.change24h)}
                         fill={false}
                       />
-                      <span className="num w-14 text-right font-mono text-[11px] text-lime">
+                      <span className={cn("num w-14 text-right font-mono text-[11px]", changeTone(token.metrics.change24h))}>
                         {orDash(token.metrics.change24h, (change) => formatPct(change))}
                       </span>
                     </Link>
@@ -340,7 +352,7 @@ export function OverviewClient({
                     >
                       <span
                         className="grid size-6 shrink-0 place-items-center rounded-full font-mono text-[9.5px] font-bold"
-                        style={{ backgroundColor: `${token.accent}20`, color: token.accent }}
+                        style={{ backgroundColor: `color-mix(in srgb, ${token.accent} 13%, transparent)`, color: `color-mix(in srgb, ${token.accent} var(--mark-mix), var(--color-ink))` }}
                       >
                         {token.symbol.slice(0, 2)}
                       </span>
@@ -371,7 +383,7 @@ export function OverviewClient({
             />
             <Link
               href="/scanner"
-              className="text-[10.5px] text-muted hover:text-lime pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
+              className="text-[10.5px] text-muted hover:text-accent pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
             >
               Tune →
             </Link>
@@ -383,7 +395,7 @@ export function OverviewClient({
       <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-4">
         <Card className="md:col-span-2">
           <div className="flex items-center gap-3 p-3.5">
-            <ScoreRing value={avgScore} size={72} stroke={5} sublabel="avg" />
+            <ScoreRing value={avgScore} size={72} stroke={5} sublabel="avg" color="var(--color-brand)" colorTo="var(--color-cyan)" />
             <div className="min-w-0">
               <p className="text-[12px] font-medium text-ink">Average longtail quality</p>
               <p className="mt-0.5 text-[10.5px] leading-relaxed text-muted">
@@ -391,7 +403,7 @@ export function OverviewClient({
                 {isMock ? " Above 55 historically marks a risk-on regime (simulated)." : " A research indicator, not a forecast."}
               </p>
               <div className="mt-1.5 flex gap-2">
-                <Badge tone="lime" size="xs" mono>
+                <Badge tone="mint" size="xs" mono>
                   A-tier {tokens.filter((token) => token.score.grade === "A").length}
                 </Badge>
                 <Badge tone="rose" size="xs" mono>
@@ -413,7 +425,7 @@ export function OverviewClient({
             </p>
             <Link
               href="/watchlist"
-              className="mt-2 inline-block text-[10.5px] text-lime hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
+              className="mt-2 inline-block text-[10.5px] text-accent hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
             >
               Review watchlist →
             </Link>
@@ -427,7 +439,7 @@ export function OverviewClient({
               <>
                 <p className="num mt-1 text-[20px] font-semibold text-ink">{orDash(market.newPools24h, formatCompactInt)}</p>
                 <p className="mt-0.5 text-[10px] text-dim">last 24h · simulated</p>
-                <div className={cn("mt-2 flex items-center gap-1.5 text-[10px] text-lime")}>
+                <div className={cn("mt-2 flex items-center gap-1.5 text-[10px] text-mint")}>
                   <span aria-hidden>▲</span> 12.4% vs 7d average
                 </div>
               </>
@@ -445,7 +457,7 @@ export function OverviewClient({
                     <li key={listing.address}>
                       <Link
                         href={`/token/${listing.address}`}
-                        className="flex items-center justify-between gap-2 text-[10.5px] hover:text-lime"
+                        className="flex items-center justify-between gap-2 text-[10.5px] hover:text-accent"
                       >
                         <span className="flex min-w-0 items-center gap-1.5">
                           <span className="truncate text-ink">{listing.symbol}</span>
@@ -464,7 +476,7 @@ export function OverviewClient({
                     </li>
                   ))}
                 </ul>
-                <Link href="/new" className="mt-2 inline-block text-[10.5px] text-muted hover:text-lime pointer-coarse:min-h-9">
+                <Link href="/new" className="mt-2 inline-block text-[10.5px] text-muted hover:text-accent pointer-coarse:min-h-9">
                   Open New on Solana →
                 </Link>
               </>

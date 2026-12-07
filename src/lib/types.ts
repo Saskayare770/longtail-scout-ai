@@ -350,7 +350,11 @@ export interface AiPreferences {
   temperature: number;
 }
 
+/** Colour theme: navy/indigo dark (default) or lavender light. */
+export type Theme = "dark" | "light";
+
 export interface Preferences {
+  theme: Theme;
   dataSource: "mock" | "coingecko";
   currency: Currency;
   density: Density;

@@ -34,14 +34,14 @@ export function ScoreWeightsEditor({
             step={5}
             value={draft[key]}
             onChange={(value) => setDraft((current) => ({ ...current, [key]: value }))}
-            accent="#a78bfa"
+            accent="var(--color-violet)"
           />
           <p className="mt-1 text-[10px] leading-snug text-dim">{FACTOR_META[key].hint}</p>
         </Field>
       ))}
 
       <div className="flex flex-wrap items-center gap-2 py-3" aria-live="polite">
-        <Badge tone={validation.valid ? "lime" : "rose"} size="sm" mono>
+        <Badge tone={validation.valid ? "mint" : "rose"} size="sm" mono>
           total {Number(validation.total.toFixed(2))}%
         </Badge>
         {validation.valid ? (

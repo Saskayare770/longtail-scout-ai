@@ -2,6 +2,7 @@ import { DEFAULT_WEIGHTS } from "@/lib/score";
 import type { Preferences, WatchItem } from "@/lib/types";
 
 export const DEFAULT_PREFERENCES: Preferences = {
+  theme: "dark",
   dataSource: "mock",
   currency: "USD",
   density: "cozy",

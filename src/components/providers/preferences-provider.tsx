@@ -5,7 +5,8 @@ import { DEFAULT_PREFERENCES } from "@/lib/mock/defaults";
 import { resolveWeights } from "@/lib/score";
 import type { Preferences } from "@/lib/types";
 
-const STORAGE_KEY = "ltsai.preferences.v1";
+/** Also read by the pre-paint theme script in app/layout.tsx; keep the two in sync. */
+export const STORAGE_KEY = "ltsai.preferences.v1";
 
 let state: Preferences = DEFAULT_PREFERENCES;
 let hydrated = false;
@@ -24,6 +25,7 @@ function mergePreferences(saved: unknown): Preferences {
     scanner: { ...DEFAULT_PREFERENCES.scanner, ...(isObject(saved.scanner) ? saved.scanner : {}) },
     alerts: { ...DEFAULT_PREFERENCES.alerts, ...(isObject(saved.alerts) ? saved.alerts : {}) },
     ai: { ...DEFAULT_PREFERENCES.ai, ...(isObject(saved.ai) ? saved.ai : {}) },
+    theme: saved.theme === "light" ? "light" : "dark",
     // Never trust stored weights: an edited or corrupted set falls back to defaults.
     scoreWeights: resolveWeights(saved.scoreWeights),
   } as Preferences;
@@ -31,6 +33,8 @@ function mergePreferences(saved: unknown): Preferences {
 
 function applyDomChrome(preferences: Preferences) {
   const root = document.documentElement;
+  root.dataset.theme = preferences.theme;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", preferences.theme === "light" ? "#eceefa" : "#121430");
   root.dataset.density = preferences.density;
   root.dataset.reducedMotion = String(preferences.reducedMotion);
 }

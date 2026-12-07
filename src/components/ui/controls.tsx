@@ -26,7 +26,7 @@ export function RangeInput({
   max,
   step = 1,
   onChange,
-  accent = "#b6f24a",
+  accent = "var(--color-brand)",
   ariaLabel,
 }: RangeInputProps) {
   const pct = ((value - min) / (max - min)) * 100;
@@ -37,7 +37,7 @@ export function RangeInput({
         aria-hidden
         className="pointer-events-none absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 overflow-hidden rounded-full"
         style={{
-          background: `linear-gradient(90deg, ${accent} ${pct}%, rgba(255,255,255,0.09) ${pct}%)`,
+          background: `linear-gradient(90deg, ${accent} ${pct}%, color-mix(in srgb, var(--color-glass) 9%, transparent) ${pct}%)`,
         }}
       />
       <input
@@ -56,7 +56,7 @@ export function RangeInput({
           "[&::-webkit-slider-thumb]:mt-[0.3rem]",
           "[&::-moz-range-track]:h-full [&::-moz-range-track]:bg-transparent",
           "[&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2",
-          "[&::-moz-range-thumb]:border-void [&::-moz-range-thumb]:bg-lime",
+          "[&::-moz-range-thumb]:border-void [&::-moz-range-thumb]:bg-brand",
         )}
         style={{ accentColor: accent }}
       />
@@ -104,13 +104,13 @@ export function Switch({
           className={cn(
             "relative inline-flex h-[20px] w-[36px] items-center rounded-full transition-colors",
             disabled ? "cursor-not-allowed" : "cursor-pointer",
-            checked ? "bg-lime/80" : "bg-white/[0.12]",
+            checked ? "bg-brand" : "bg-glass/[0.14]",
           )}
         >
           <span
             className={cn(
               "absolute size-[15px] rounded-full shadow transition-transform",
-              checked ? "translate-x-[18px] bg-[#0a1206]" : "translate-x-[3px] bg-[#0a0c11]",
+              checked ? "translate-x-[18px] bg-white" : "translate-x-[3px] bg-panel ring-1 ring-line-strong",
             )}
           />
         </span>
@@ -150,8 +150,8 @@ export function TextInput({
   return (
     <input
       className={cn(
-        "h-8 w-full rounded-lg bg-white/[0.04] px-2.5 text-[12px] text-ink outline-none ring-1 ring-inset ring-line transition-colors placeholder:text-dim",
-        "focus:bg-white/[0.06] focus:ring-lime/40",
+        "h-8 w-full rounded-lg bg-glass/[0.04] px-2.5 text-[12px] text-ink outline-none ring-1 ring-inset ring-line transition-colors placeholder:text-dim",
+        "focus:bg-glass/[0.06] focus-visible:ring-2 focus-visible:ring-accent",
         className,
       )}
       {...props}
@@ -178,10 +178,10 @@ export function Select({
         aria-label={ariaLabel}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="h-8 w-full appearance-none rounded-lg bg-white/[0.04] pl-2.5 pr-7 text-[12px] text-ink outline-none ring-1 ring-inset ring-line transition-colors hover:bg-white/[0.06] focus:ring-lime/40"
+        className="h-8 w-full appearance-none rounded-lg bg-glass/[0.04] pl-2.5 pr-7 text-[12px] text-ink outline-none ring-1 ring-inset ring-line transition-colors hover:bg-glass/[0.06] focus-visible:ring-2 focus-visible:ring-accent"
       >
         {options.map((option) => (
-          <option key={option.value} value={option.value} className="bg-[#0d1016] text-ink">
+          <option key={option.value} value={option.value} className="bg-panel text-ink">
             {option.label}
           </option>
         ))}

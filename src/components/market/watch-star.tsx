@@ -44,7 +44,7 @@ export function WatchStar({
         "pointer-coarse:size-9",
         active
           ? "text-amber hover:bg-amber/10"
-          : "text-dim hover:bg-white/[0.06] hover:text-muted",
+          : "text-dim hover:bg-glass/[0.06] hover:text-muted",
         withLabel && "ring-1 ring-inset ring-line",
       )}
     >

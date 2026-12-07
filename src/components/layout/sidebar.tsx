@@ -5,13 +5,14 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { NAV_GROUPS, NAV_SECONDARY } from "@/components/layout/nav-config";
 import { NavIcon } from "@/components/layout/nav-icon";
+import { usePreferences } from "@/components/providers/preferences-provider";
 import { cn } from "@/lib/utils";
 
 export function Logo({ compact }: { compact?: boolean }) {
   return (
     <Link href="/" className="group flex items-center gap-2.5" aria-label="Longtail Scout AI home">
-      <span className="relative grid size-7 place-items-center rounded-[7px] bg-[linear-gradient(145deg,#d4ff7a,#8fe03a_45%,#34d399)] shadow-[0_0_18px_-4px_rgba(182,242,74,0.65)]">
-        <svg viewBox="0 0 16 16" className="size-3.5 text-[#08120a]" aria-hidden>
+      <span className="relative grid size-7 place-items-center rounded-[8px] bg-[linear-gradient(145deg,#a78bfa,#7c3aed_50%,#4c1d95)] shadow-[0_0_20px_-4px_rgba(124,58,237,0.75)] transition-transform group-hover:scale-105">
+        <svg viewBox="0 0 16 16" className="size-3.5 text-white" aria-hidden>
           <path
             d="M2.5 11.5 L6 7.2 L8.6 9.4 L13.5 3.5"
             fill="none"
@@ -26,7 +27,7 @@ export function Logo({ compact }: { compact?: boolean }) {
       {!compact ? (
         <span className="flex flex-col leading-none">
           <span className="text-[12.5px] font-semibold tracking-[0.02em] text-ink">
-            LONGTAIL <span className="text-lime">SCOUT</span>
+            LONGTAIL <span className="text-accent">SCOUT</span>
           </span>
           <span className="mt-0.5 text-[9px] font-medium uppercase tracking-[0.28em] text-dim">AI terminal</span>
         </span>
@@ -55,23 +56,32 @@ function NavLink({
       href={href}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "group relative flex h-8 items-center gap-2.5 rounded-[7px] px-2.5 text-[12px] transition-colors",
+        "group relative flex h-8 items-center gap-2.5 rounded-[9px] px-2.5 text-[12px] transition-all duration-200 focus-visible:z-10",
         active
-          ? "bg-[linear-gradient(90deg,rgba(182,242,74,0.13),rgba(182,242,74,0.02))] font-medium text-ink ring-1 ring-inset ring-lime/20"
-          : "text-muted hover:bg-white/[0.04] hover:text-ink",
+          ? "btn-brand font-medium focus-visible:outline-white focus-visible:outline-offset-[-3px]"
+          : "text-muted hover:translate-x-0.5 hover:bg-glass/[0.05] hover:text-ink",
       )}
     >
-      {active ? (
-        <span className="absolute left-0 top-1/2 h-4 w-[2px] -translate-y-1/2 rounded-full bg-lime" />
-      ) : null}
-      <NavIcon name={icon} className={active ? "text-lime" : "text-dim group-hover:text-muted"} />
+      <NavIcon name={icon} className={active ? "text-white" : "text-dim group-hover:text-accent"} />
       <span className="truncate">{label}</span>
       <span className="ml-auto flex items-center gap-1.5">
         {typeof badge === "number" && badge > 0 ? (
-          <span className="num rounded bg-white/[0.07] px-1 py-px text-[9.5px] text-muted">{badge}</span>
+          <span
+            className={cn(
+              "num rounded px-1 py-px text-[9.5px]",
+              active ? "bg-white/20 text-white" : "bg-glass/[0.07] text-muted",
+            )}
+          >
+            {badge}
+          </span>
         ) : null}
         {shortcut ? (
-          <kbd className="hidden font-mono text-[8.5px] tracking-wider text-dim/70 group-hover:text-dim lg:block">
+          <kbd
+            className={cn(
+              "hidden font-mono text-[8.5px] tracking-wider lg:block",
+              active ? "text-white/70" : "text-dim/70 group-hover:text-dim",
+            )}
+          >
             {shortcut}
           </kbd>
         ) : null}
@@ -112,7 +122,7 @@ export function Sidebar({
       <nav className="flex-1 overflow-y-auto px-2 pb-2 scroll-thin" onClick={onNavigate}>
         {NAV_GROUPS.map((group) => (
           <div key={group.label} className="mb-1">
-            <div className="px-2.5 pb-1 pt-3 text-[9px] font-semibold uppercase tracking-[0.18em] text-dim/80">
+            <div className="px-2.5 pb-1 pt-3 text-[9px] font-semibold uppercase tracking-[0.18em] text-dim">
               {group.label}
             </div>
             <div className="space-y-0.5">
@@ -148,7 +158,7 @@ export function Sidebar({
             <span
               className={cn(
                 "size-1.5 animate-[pulse-dot_2s_ease-in-out_infinite] rounded-full",
-                live ? (source.error ? "bg-rose" : "bg-lime") : "bg-amber",
+                live ? (source.error ? "bg-rose text-rose" : "bg-mint text-mint") : "bg-amber text-amber",
               )}
             />
             <span className="text-[10px] font-medium text-ink">
@@ -165,7 +175,49 @@ export function Sidebar({
                 : "Mock dataset · no API key configured"}
           </p>
         </div>
+        <ThemeToggle />
       </div>
     </aside>
+  );
+}
+
+/** Moon · switch · sun, as in the reference design. Saved with the other preferences. */
+export function ThemeToggle() {
+  const { preferences, update } = usePreferences();
+  const light = preferences.theme === "light";
+  return (
+    <div className="mt-2 flex items-center justify-between px-1.5">
+      <span className="text-[9.5px] font-medium uppercase tracking-[0.16em] text-dim">Theme</span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={light}
+        aria-label="Light theme"
+        title={light ? "Light theme is on" : "Light theme is off"}
+        onClick={() => update({ theme: light ? "dark" : "light" })}
+        className="group flex items-center gap-1.5 rounded-full px-1 py-0.5 pointer-coarse:min-h-9"
+      >
+        <svg viewBox="0 0 16 16" className={cn("size-3.5 transition-colors", light ? "text-dim" : "text-accent")} aria-hidden>
+          <path d="M13.2 10.1A5.6 5.6 0 0 1 5.9 2.8a5.6 5.6 0 1 0 7.3 7.3Z" fill="currentColor" />
+        </svg>
+        <span className="relative inline-flex h-[18px] w-[32px] items-center rounded-full bg-glass/[0.12] ring-1 ring-inset ring-line-strong transition-colors group-hover:ring-accent/40">
+          <span
+            className={cn(
+              "absolute size-[13px] rounded-full shadow transition-transform duration-300",
+              light ? "translate-x-[16px] bg-[linear-gradient(135deg,#ffb545,#ff8a3d)]" : "translate-x-[2px] btn-brand",
+            )}
+          />
+        </span>
+        <svg viewBox="0 0 16 16" className={cn("size-3.5 transition-colors", light ? "text-orange" : "text-dim")} aria-hidden>
+          <circle cx="8" cy="8" r="3" fill="currentColor" />
+          <path
+            d="M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M3.2 12.8l1.1-1.1M11.7 4.3l1.1-1.1"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeLinecap="round"
+          />
+        </svg>
+      </button>
+    </div>
   );
 }

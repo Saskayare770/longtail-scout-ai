@@ -124,7 +124,7 @@ export function CommandPalette({ onClose, tokens }: CommandPaletteProps) {
       aria-label="Command palette"
     >
       <div className="absolute inset-0 bg-void/70 backdrop-blur-[3px]" onClick={onClose} />
-      <div className="relative w-full max-w-[560px] animate-[fade-up_0.18s_ease] overflow-hidden rounded-xl border border-line-strong bg-panel shadow-[0_40px_120px_-20px_rgba(0,0,0,0.9)]">
+      <div className="relative w-full max-w-[560px] animate-[fade-up_0.18s_ease] overflow-hidden rounded-xl border border-line-strong bg-panel palette-shadow shadow-[0_40px_120px_-20px_rgba(0,0,0,0.9)]">
         <div className="flex items-center gap-2.5 border-b border-line px-3.5">
           <svg viewBox="0 0 24 24" className="size-3.5 text-dim" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
             <circle cx="11" cy="11" r="7" />
@@ -141,7 +141,7 @@ export function CommandPalette({ onClose, tokens }: CommandPaletteProps) {
             className="h-12 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-dim"
             aria-label="Search"
           />
-          <kbd className="rounded border border-line bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9px] text-dim">ESC</kbd>
+          <kbd className="rounded border border-line bg-glass/[0.04] px-1.5 py-0.5 font-mono text-[9px] text-dim">ESC</kbd>
         </div>
 
         <div className="max-h-[52vh] overflow-y-auto p-1.5 scroll-thin">
@@ -171,15 +171,15 @@ export function CommandPalette({ onClose, tokens }: CommandPaletteProps) {
                         }}
                         className={cn(
                           "flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left transition-colors",
-                          selected ? "bg-white/[0.07]" : "hover:bg-white/[0.04]",
+                          selected ? "bg-glass/[0.07]" : "hover:bg-glass/[0.04]",
                         )}
                       >
                         {item.icon ? (
-                          <NavIcon name={item.icon} className={selected ? "text-lime" : "text-dim"} />
+                          <NavIcon name={item.icon} className={selected ? "text-accent" : "text-dim"} />
                         ) : (
                           <span
                             className="grid size-5 place-items-center rounded-full text-[8px] font-bold"
-                            style={{ backgroundColor: `${item.accent}22`, color: item.accent }}
+                            style={{ backgroundColor: `color-mix(in srgb, ${item.accent} 14%, transparent)`, color: `color-mix(in srgb, ${item.accent} var(--mark-mix), var(--color-ink))` }}
                           >
                             {item.label.slice(0, 2)}
                           </span>
@@ -191,14 +191,14 @@ export function CommandPalette({ onClose, tokens }: CommandPaletteProps) {
                             <span
                               className={cn(
                                 "num font-mono text-[10.5px]",
-                                item.metaTone === "up" ? "text-lime/80" : "text-rose/80",
+                                item.metaTone === "up" ? "text-mint" : "text-rose",
                               )}
                             >
                               {item.meta}
                             </span>
                           ) : null}
                           {selected ? (
-                            <kbd className="rounded border border-line bg-white/[0.05] px-1 py-px font-mono text-[8.5px] text-dim">
+                            <kbd className="rounded border border-line bg-glass/[0.05] px-1 py-px font-mono text-[8.5px] text-dim">
                               ↵
                             </kbd>
                           ) : null}

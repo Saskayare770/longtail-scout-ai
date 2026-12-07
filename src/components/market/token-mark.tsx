@@ -26,13 +26,14 @@ export function TokenMark({
       style={{
         width: size,
         height: size,
-        backgroundColor: `${accent}1f`,
-        color: accent,
-        borderColor: `${accent}33`,
+        // color-mix works for hex accents and CSS variables alike; text leans to ink so it stays readable in both themes.
+        backgroundColor: `color-mix(in srgb, ${accent} 13%, transparent)`,
+        color: `color-mix(in srgb, ${accent} var(--mark-mix), var(--color-ink))`,
+        borderColor: `color-mix(in srgb, ${accent} 22%, transparent)`,
         fontSize: size <= 22 ? 8 : size <= 28 ? 9.5 : 11,
         letterSpacing: "-0.02em",
         fontFamily: "var(--font-jetbrains)",
-        boxShadow: `inset 0 0 0 1px ${accent}22`,
+        boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${accent} 15%, transparent)`,
       }}
       aria-hidden
       title={name}
@@ -58,10 +59,10 @@ export function TokenMark({
 }
 
 const GRADE_STYLE: Record<ScoreGrade, { bg: string; fg: string; ring: string }> = {
-  A: { bg: "rgba(182,242,74,0.16)", fg: "#c8ff70", ring: "rgba(182,242,74,0.32)" },
-  B: { bg: "rgba(52,211,153,0.14)", fg: "#5fe7b6", ring: "rgba(52,211,153,0.28)" },
-  C: { bg: "rgba(255,181,69,0.13)", fg: "#ffc670", ring: "rgba(255,181,69,0.28)" },
-  D: { bg: "rgba(255,92,122,0.13)", fg: "#ff8ba1", ring: "rgba(255,92,122,0.28)" },
+  A: { bg: "color-mix(in srgb, var(--color-mint) 16%, transparent)", fg: "var(--color-mint)", ring: "color-mix(in srgb, var(--color-mint) 32%, transparent)" },
+  B: { bg: "color-mix(in srgb, var(--color-cyan) 14%, transparent)", fg: "var(--color-cyan)", ring: "color-mix(in srgb, var(--color-cyan) 28%, transparent)" },
+  C: { bg: "color-mix(in srgb, var(--color-amber) 13%, transparent)", fg: "var(--color-amber)", ring: "color-mix(in srgb, var(--color-amber) 28%, transparent)" },
+  D: { bg: "color-mix(in srgb, var(--color-rose) 13%, transparent)", fg: "var(--color-rose)", ring: "color-mix(in srgb, var(--color-rose) 28%, transparent)" },
 };
 
 export function ScorePill({
@@ -89,12 +90,12 @@ export function ScorePill({
       title={scored ? `Longtail Score ${score}/100 · grade ${grade}` : "Not enough data to score this token"}
     >
       {scored ? score : "—"}
-      <span className="text-[9px] font-bold opacity-60">{scored ? grade : "n/a"}</span>
+      <span className="text-[9px] font-bold opacity-100">{scored ? grade : "n/a"}</span>
     </span>
   );
 }
 
-const UNSCORED_STYLE = { bg: "rgba(255,255,255,0.04)", fg: "#8b93a7", ring: "rgba(255,255,255,0.10)" };
+const UNSCORED_STYLE = { bg: "color-mix(in srgb, var(--color-glass) 4%, transparent)", fg: "var(--color-muted)", ring: "color-mix(in srgb, var(--color-glass) 10%, transparent)" };
 
 export function GradeLegend() {
   return (
@@ -117,20 +118,20 @@ export function gradeHint(grade: ScoreGrade | null): string {
   return grade === "A" ? "Strong" : grade === "B" ? "Solid" : grade === "C" ? "Watch" : "Fragile";
 }
 
-/** Meter colour for a score factor: grey when it has no data, else lime / amber / rose by strength. */
+/** Meter colour for a score factor: grey when it has no data, else mint / amber / rose by strength. */
 export function factorColor(value: number | null): string {
-  if (value === null) return "rgba(255,255,255,0.12)";
-  return value >= 70 ? "#b6f24a" : value >= 45 ? "#ffb545" : "#ff5c7a";
+  if (value === null) return "color-mix(in srgb, var(--color-glass) 12%, transparent)";
+  return value >= 70 ? "var(--color-mint)" : value >= 45 ? "var(--color-amber)" : "var(--color-rose)";
 }
 
-/** Text colour for a price change: lime up, rose down, dim when unknown. */
+/** Text colour for a price change: mint up, rose down, dim when unknown. */
 export function changeTone(change: number | null): string {
   if (change === null) return "text-dim";
-  return change >= 0 ? "text-lime" : "text-rose";
+  return change >= 0 ? "text-mint" : "text-rose";
 }
 
-/** Line colour for a trend: lime up, rose down, grey when unknown. */
+/** Line colour for a trend: mint up, rose down, grey when unknown. */
 export function trendColor(change: number | null): string {
-  if (change === null) return "#8b93a7";
-  return change >= 0 ? "#b6f24a" : "#ff5c7a";
+  if (change === null) return "var(--color-muted)";
+  return change >= 0 ? "var(--color-mint)" : "var(--color-rose)";
 }

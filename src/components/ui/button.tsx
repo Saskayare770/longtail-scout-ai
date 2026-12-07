@@ -10,10 +10,10 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
 
 const VARIANTS: Record<NonNullable<ButtonProps["variant"]>, string> = {
   primary:
-    "bg-lime text-[#0a1206] font-semibold hover:brightness-105 active:brightness-95 shadow-[0_0_0_1px_rgba(182,242,74,0.35),0_6px_18px_-8px_rgba(182,242,74,0.7)]",
+    "btn-brand font-semibold hover:brightness-110 active:brightness-95",
   secondary:
-    "bg-white/[0.05] text-ink ring-1 ring-inset ring-line-strong hover:bg-white/[0.08] hover:ring-white/20",
-  ghost: "text-muted hover:bg-white/[0.05] hover:text-ink",
+    "bg-glass/[0.05] text-ink ring-1 ring-inset ring-line-strong hover:bg-glass/[0.08] hover:ring-glass/20",
+  ghost: "text-muted hover:bg-glass/[0.05] hover:text-ink",
   danger: "bg-rose/12 text-rose ring-1 ring-inset ring-rose/30 hover:bg-rose/18",
   ai: "bg-violet/14 text-violet ring-1 ring-inset ring-violet/30 hover:bg-violet/20",
 };
@@ -62,9 +62,9 @@ export function IconButton({ label, active, size = "sm", className, ...props }: 
       aria-label={label}
       title={label}
       className={cn(
-        "grid place-items-center rounded-lg text-muted transition-colors ring-1 ring-inset ring-transparent hover:bg-white/[0.06] hover:text-ink",
+        "grid place-items-center rounded-lg text-muted transition-colors ring-1 ring-inset ring-transparent hover:bg-glass/[0.06] hover:text-ink",
         size === "sm" ? "size-7" : "size-8.5",
-        active && "bg-lime/10 text-lime ring-lime/25",
+        active && "bg-accent/10 text-accent ring-accent/25",
         className,
       )}
       {...props}

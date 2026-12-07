@@ -172,8 +172,8 @@ export function ExplorerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                 className={cn(
                   "h-8 rounded-lg px-2.5 text-[11.5px] font-medium ring-1 ring-inset transition-colors",
                   verifiedOnly
-                    ? "bg-lime/10 text-lime ring-lime/25"
-                    : "bg-white/[0.04] text-muted ring-line hover:text-ink",
+                    ? "bg-accent/10 text-accent ring-accent/25"
+                    : "bg-glass/[0.04] text-muted ring-line hover:text-ink",
                 )}
               >
                 Verified

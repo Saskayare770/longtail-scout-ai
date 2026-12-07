@@ -14,7 +14,7 @@ interface MeterProps {
 export function Meter({
   value,
   max = 100,
-  color = "#b6f24a",
+  color = "var(--color-brand)",
   className,
   trackClassName,
   height = 5,
@@ -23,7 +23,7 @@ export function Meter({
   const pct = clamp((value / max) * 100, 0, 100);
   return (
     <div
-      className={cn("w-full bg-white/[0.06]", rounded && "rounded-full", trackClassName)}
+      className={cn("w-full bg-glass/[0.06]", rounded && "rounded-full", trackClassName)}
       style={{ height }}
       role="presentation"
     >
@@ -42,7 +42,8 @@ export function ScoreRing({
   value,
   size = 96,
   stroke = 6,
-  color = "#b6f24a",
+  color = "var(--color-brand)",
+  colorTo,
   label,
   sublabel,
 }: {
@@ -51,21 +52,33 @@ export function ScoreRing({
   size?: number;
   stroke?: number;
   color?: string;
+  /** Optional second colour: the ring fades from `color` to `colorTo`. */
+  colorTo?: string;
   label?: string;
   sublabel?: string;
 }) {
   const radius = (size - stroke) / 2;
   const filled = value === null ? 0 : Math.round((clamp(value, 0, 100) / 100) * RING_SEGMENTS);
+  // Deterministic id (same props → same gradient), so server and client markup match.
+  const gradientId = `ring-${size}-${stroke}-${`${color}${colorTo ?? ""}`.replace(/[^a-z0-9]/gi, "")}`;
 
   return (
     <div className="relative inline-grid place-items-center" style={{ width: size, height: size }}>
       <svg width={size} height={size} className="-rotate-90" aria-hidden>
+        {colorTo ? (
+          <defs>
+            <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor={color} />
+              <stop offset="100%" stopColor={colorTo} />
+            </linearGradient>
+          </defs>
+        ) : null}
         <circle
           cx={size / 2}
           cy={size / 2}
           r={radius}
           fill="none"
-          stroke="rgba(255,255,255,0.07)"
+          stroke="color-mix(in srgb, var(--color-glass) 7%, transparent)"
           strokeWidth={stroke}
           strokeDasharray="4 5"
         />
@@ -74,9 +87,10 @@ export function ScoreRing({
           cy={size / 2}
           r={radius}
           fill="none"
-          stroke={color}
+          stroke={colorTo ? `url(#${gradientId})` : color}
           strokeWidth={stroke}
           strokeLinecap="round"
+          className="transition-[stroke-dasharray] duration-700 ease-out"
           strokeDasharray={`${(filled / RING_SEGMENTS) * 2 * Math.PI * radius} ${2 * Math.PI * radius}`}
           opacity={0.9}
         />

@@ -16,7 +16,7 @@ export function Sparkline({
   data,
   width = 96,
   height = 30,
-  color = "#b6f24a",
+  color = "var(--color-brand)",
   strokeWidth = 1.4,
   fill = true,
   className,
@@ -35,7 +35,7 @@ export function Sparkline({
   });
   const line = points.map(([x, y], index) => `${index === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
   const area = `${line} L${width},${height} L0,${height} Z`;
-  const gradientId = `spark-${color.replace("#", "")}-${Math.round(width)}`;
+  const gradientId = `spark-${color.replace(/[^a-z0-9]/gi, "")}-${Math.round(width)}`;
   const last = points[points.length - 1];
 
   return (

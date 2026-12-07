@@ -31,7 +31,7 @@ export function ResearchBrief({ run, compact }: { run: ResearchRun; compact?: bo
           }
         />
 
-        <p className="mt-2.5 text-[11.5px] leading-relaxed text-[#c4bdd8]">{run.summary}</p>
+        <p className="mt-2.5 text-[11.5px] leading-relaxed text-ink/85">{run.summary}</p>
 
         {expanded ? (
           <ul className="mt-2.5 space-y-1.5">
@@ -65,7 +65,7 @@ export function ResearchBrief({ run, compact }: { run: ResearchRun; compact?: bo
             <Link
               key={tokenId}
               href={`/token/${tokenId}`}
-              className="rounded bg-white/[0.05] px-1.5 py-0.5 font-mono text-[9px] uppercase text-muted hover:bg-white/[0.09] hover:text-ink pointer-coarse:inline-flex pointer-coarse:min-h-8 pointer-coarse:items-center pointer-coarse:px-2"
+              className="rounded bg-glass/[0.05] px-1.5 py-0.5 font-mono text-[9px] uppercase text-muted hover:bg-glass/[0.09] hover:text-ink pointer-coarse:inline-flex pointer-coarse:min-h-8 pointer-coarse:items-center pointer-coarse:px-2"
             >
               {tokenId}
             </Link>

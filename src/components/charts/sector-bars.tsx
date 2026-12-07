@@ -1,5 +1,7 @@
 "use client";
 
+import { useChartAnimation } from "@/components/charts/use-chart-animation";
+
 import { useMemo } from "react";
 import {
   Bar,
@@ -25,46 +27,55 @@ export function SectorBars({ rotation, height = 168 }: { rotation: SectorRotatio
     [rotation],
   );
 
+  const animate = useChartAnimation();
   return (
     <div style={{ height }} className="-ml-2 w-[calc(100%+0.5rem)]">
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} margin={{ top: 6, right: 4, bottom: 0, left: 0 }}>
-          <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} strokeDasharray="2 4" />
+          <CartesianGrid stroke="color-mix(in srgb, var(--color-glass) 5%, transparent)" vertical={false} strokeDasharray="2 4" />
           <XAxis
             dataKey="sector"
-            tick={{ fill: "#5c6478", fontSize: 9, fontFamily: "var(--font-jetbrains)" }}
+            tick={{ fill: "var(--color-dim)", fontSize: 9, fontFamily: "var(--font-jetbrains)" }}
             tickLine={false}
             axisLine={false}
             interval={0}
           />
           <YAxis
-            tick={{ fill: "#5c6478", fontSize: 9, fontFamily: "var(--font-jetbrains)" }}
+            tick={{ fill: "var(--color-dim)", fontSize: 9, fontFamily: "var(--font-jetbrains)" }}
             tickLine={false}
             axisLine={false}
             width={34}
             tickFormatter={(value: number) => `${value}%`}
           />
           <Tooltip
-            cursor={{ fill: "rgba(255,255,255,0.04)" }}
+            cursor={{ fill: "color-mix(in srgb, var(--color-glass) 4%, transparent)" }}
             content={({ active, payload }) => {
               if (!active || !payload?.length) return null;
               const item = payload[0]?.payload as { sector: string; change: number; tokens: number };
               return (
-                <div className="rounded-lg border border-line-strong bg-[#0b0e14]/95 px-2.5 py-2 shadow-2xl">
+                <div className="rounded-lg border border-line-strong bg-panel/95 px-2.5 py-2 shadow-2xl">
                   <p className="text-[11px] font-medium text-ink">{item.sector}</p>
-                  <p className="num mt-0.5 font-mono text-[11px] text-lime">{formatPct(item.change)}</p>
+                  <p className={item.change >= 0 ? "num mt-0.5 font-mono text-[11px] text-mint" : "num mt-0.5 font-mono text-[11px] text-rose"}>{formatPct(item.change)}</p>
                   <p className="text-[9.5px] text-dim">{item.tokens} tracked tokens</p>
                 </div>
               );
             }}
           />
-          <Bar dataKey="change" radius={[3, 3, 0, 0]} maxBarSize={26}>
+          <defs>
+            {data.map((item) => {
+              const color =
+                item.change >= 0 ? (SECTOR_ACCENT[item.sector as keyof typeof SECTOR_ACCENT] ?? "var(--color-brand)") : "var(--color-rose)";
+              return (
+                <linearGradient key={item.sector} id={`bar-${item.sector}`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={color} stopOpacity={item.change >= 0 ? 1 : 0.4} />
+                  <stop offset="100%" stopColor={color} stopOpacity={item.change >= 0 ? 0.35 : 0.95} />
+                </linearGradient>
+              );
+            })}
+          </defs>
+          <Bar dataKey="change" isAnimationActive={animate} radius={[5, 5, 5, 5]} maxBarSize={24} animationDuration={900} animationEasing="ease-out">
             {data.map((item) => (
-              <Cell
-                key={item.sector}
-                fill={item.change >= 0 ? SECTOR_ACCENT[item.sector as keyof typeof SECTOR_ACCENT] ?? "#b6f24a" : "#ff5c7a"}
-                fillOpacity={item.change >= 0 ? 0.85 : 0.55}
-              />
+              <Cell key={item.sector} fill={`url(#bar-${item.sector})`} />
             ))}
           </Bar>
         </BarChart>

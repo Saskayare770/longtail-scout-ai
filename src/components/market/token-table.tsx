@@ -99,7 +99,7 @@ export function TokenTable({
   if (sorted.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center gap-2 py-14 text-center">
-        <div className="grid size-9 place-items-center rounded-full bg-white/[0.04] text-dim ring-1 ring-inset ring-line">
+        <div className="grid size-9 place-items-center rounded-full bg-glass/[0.04] text-dim ring-1 ring-inset ring-line">
           <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
             <circle cx="11" cy="11" r="7" />
             <path d="M16.5 16.5 21 21" strokeLinecap="round" />
@@ -143,7 +143,7 @@ export function TokenTable({
                         className={cn(
                           "inline-flex items-center gap-1 transition-colors hover:text-muted",
                           "pointer-coarse:min-h-9 pointer-coarse:px-1",
-                          sortKey === column.key && "text-lime",
+                          sortKey === column.key && "text-accent",
                         )}
                       >
                         {column.label}
@@ -163,7 +163,7 @@ export function TokenTable({
             {visible.map((token) => (
               <tr
                 key={token.id}
-                className="group border-b border-line/60 transition-colors last:border-0 hover:bg-white/[0.028]"
+                className="group border-b border-line/60 transition-colors last:border-0 hover:bg-glass/[0.028]"
               >
                 <td className="py-2 pl-3.5 pr-2.5">
                   <Link href={`/token/${token.slug}`} className="flex items-center gap-2.5">
@@ -179,8 +179,8 @@ export function TokenTable({
                             aria-label={token.source === "mock" ? "Unverified" : "Not listed on CoinGecko's coin index"}
                           >
                             <path d="M8 1.8 14.2 13H1.8z" opacity="0.85" />
-                            <path d="M8 6v3.2" stroke="#0a0c11" strokeWidth="1.3" strokeLinecap="round" />
-                            <circle cx="8" cy="11.2" r="0.7" fill="#0a0c11" />
+                            <path d="M8 6v3.2" stroke="var(--color-panel)" strokeWidth="1.3" strokeLinecap="round" />
+                            <circle cx="8" cy="11.2" r="0.7" fill="var(--color-panel)" />
                           </svg>
                         ) : null}
                       </span>
@@ -194,7 +194,7 @@ export function TokenTable({
                 <td
                   className={cn(
                     "num px-2.5 py-2 text-right font-mono text-[11.5px]",
-                    token.metrics.change24h === null ? "text-dim" : token.metrics.change24h >= 0 ? "text-lime" : "text-rose",
+                    token.metrics.change24h === null ? "text-dim" : token.metrics.change24h >= 0 ? "text-mint" : "text-rose",
                   )}
                 >
                   {orDash(token.metrics.change24h, (change) => formatPct(change))}
@@ -205,7 +205,7 @@ export function TokenTable({
                       data={token.sparkline}
                       width={72}
                       height={22}
-                      color={(token.metrics.change7d ?? token.metrics.change24h ?? 0) >= 0 ? "#b6f24a" : "#ff5c7a"}
+                      color={(token.metrics.change7d ?? token.metrics.change24h ?? 0) >= 0 ? "var(--color-mint)" : "var(--color-rose)"}
                       strokeWidth={1.2}
                     />
                   ) : preferences.showSparklines ? (

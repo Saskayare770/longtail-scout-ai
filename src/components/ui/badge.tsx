@@ -1,11 +1,12 @@
 import { cn } from "@/lib/utils";
 
-type Tone = "neutral" | "lime" | "mint" | "rose" | "amber" | "violet" | "cyan" | "outline";
+/** accent = brand purple; mint = up / good; rose = down / bad; amber = caution. */
+type Tone = "neutral" | "accent" | "mint" | "rose" | "amber" | "violet" | "cyan" | "outline";
 type Size = "xs" | "sm" | "md";
 
 const TONE_CLASS: Record<Tone, string> = {
-  neutral: "bg-white/[0.06] text-muted ring-white/10",
-  lime: "bg-lime/10 text-lime ring-lime/25",
+  neutral: "bg-glass/[0.06] text-muted ring-glass/10",
+  accent: "bg-accent/12 text-accent ring-accent/25",
   mint: "bg-mint/10 text-mint ring-mint/25",
   rose: "bg-rose/10 text-rose ring-rose/25",
   amber: "bg-amber/10 text-amber ring-amber/25",
@@ -41,25 +42,24 @@ export function Badge({ tone = "neutral", size = "sm", mono, className, ...props
   );
 }
 
-export function ToneDot({ tone = "lime", pulse }: { tone?: Tone; pulse?: boolean }) {
-  const color =
-    tone === "lime"
-      ? "#b6f24a"
-      : tone === "rose"
-        ? "#ff5c7a"
-        : tone === "amber"
-          ? "#ffb545"
-          : tone === "violet"
-            ? "#a78bfa"
-            : tone === "cyan"
-              ? "#4cc9f0"
-              : tone === "mint"
-                ? "#34d399"
-                : "#8b93a7";
+const DOT_COLOR: Record<Tone, string> = {
+  neutral: "var(--color-muted)",
+  outline: "var(--color-muted)",
+  accent: "var(--color-accent)",
+  mint: "var(--color-mint)",
+  rose: "var(--color-rose)",
+  amber: "var(--color-amber)",
+  violet: "var(--color-violet)",
+  cyan: "var(--color-cyan)",
+};
+
+export function ToneDot({ tone = "mint", pulse }: { tone?: Tone; pulse?: boolean }) {
+  const color = DOT_COLOR[tone];
   return (
     <span
       className={cn("inline-block size-1.5 rounded-full", pulse && "animate-[pulse-dot_2s_ease-in-out_infinite]")}
-      style={{ backgroundColor: color }}
+      // `color` drives the pulse ring (currentColor in the keyframes).
+      style={{ backgroundColor: color, color }}
     />
   );
 }
@@ -70,7 +70,7 @@ export function Delta({ value, className, size = "sm" }: { value: number; classN
     <span
       className={cn(
         "num inline-flex items-center gap-1 font-medium",
-        positive ? "text-lime" : "text-rose",
+        positive ? "text-mint" : "text-rose",
         size === "xs" ? "text-[10.5px]" : size === "md" ? "text-sm" : "text-[11.5px]",
         className,
       )}

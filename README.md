@@ -17,6 +17,7 @@ An AI-powered Solana token discovery and market intelligence dashboard. Built fo
 - **Token Details** — logo, real price chart, score radar, recent trades, risk profile, sector peers and an About section (description, website, X, Telegram, Solscan, ATH/ATL, supply, categories).
 - **Watchlist** — star tokens, set price thresholds and keep notes. Saved in your browser.
 - **Settings** — currency (USD, EUR, GBP, SOL), display density, sparklines, reduced motion, scanner defaults, score weights, alert thresholds and AI research options.
+- **Dark and light themes** — navy/indigo with a purple accent, or a lavender light theme; switch with the moon/sun toggle in the sidebar or in Settings. Gradient charts, a glowing hero and subtle entrance animations that switch off with reduced motion.
 - **Command palette** — `⌘K` / `Ctrl+K` to jump to any screen or token.
 - **Responsive** — desktop sidebar, mobile drawer, and larger touch targets on touch devices.
 - **Deterministic** — a fixed mock clock and seeded data mean server and client render identically, every time.

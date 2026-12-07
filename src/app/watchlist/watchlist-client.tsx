@@ -59,7 +59,7 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
             </Badge>
             <Link
               href="/scanner"
-              className="inline-flex h-8 items-center rounded-lg bg-lime px-3 text-[11.5px] font-semibold text-[#0a1206] hover:brightness-105"
+              className="inline-flex h-8 items-center rounded-lg btn-brand px-3 text-[11.5px] font-semibold hover:brightness-105"
             >
               Find more
             </Link>
@@ -97,7 +97,7 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
         {!ready ? (
           <div className="space-y-2 p-3.5">
             {Array.from({ length: 4 }).map((_, index) => (
-              <div key={index} className="h-14 animate-pulse rounded-lg bg-white/[0.03]" />
+              <div key={index} className="h-14 animate-pulse rounded-lg bg-glass/[0.03]" />
             ))}
           </div>
         ) : rows.length === 0 ? (
@@ -108,7 +108,7 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
             <p className="text-[10.5px] text-dim">Use the star on any token row to add it here.</p>
             <Link
               href="/explorer"
-              className="mt-1 inline-flex h-8 items-center rounded-lg bg-white/[0.05] px-3 text-[11.5px] text-ink ring-1 ring-inset ring-line-strong hover:bg-white/[0.08]"
+              className="mt-1 inline-flex h-8 items-center rounded-lg bg-glass/[0.05] px-3 text-[11.5px] text-ink ring-1 ring-inset ring-line-strong hover:bg-glass/[0.08]"
             >
               Open token explorer
             </Link>
@@ -167,7 +167,7 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
                           }
                           placeholder="above"
                           aria-label={`Alert above price for ${token.symbol}`}
-                          className="num h-6 w-16 rounded-md bg-white/[0.04] px-1.5 font-mono text-[10px] text-ink outline-none ring-1 ring-inset ring-line focus:ring-lime/40 pointer-coarse:h-9 pointer-coarse:w-[4.5rem] pointer-coarse:text-[11px]"
+                          className="num h-6 w-16 rounded-md bg-glass/[0.04] px-1.5 font-mono text-[10px] text-ink outline-none ring-1 ring-inset ring-line focus:ring-accent/40 pointer-coarse:h-9 pointer-coarse:w-[4.5rem] pointer-coarse:text-[11px]"
                         />
                       </label>
                       <label className="flex items-center gap-1">
@@ -183,7 +183,7 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
                           }
                           placeholder="below"
                           aria-label={`Alert below price for ${token.symbol}`}
-                          className="num h-6 w-16 rounded-md bg-white/[0.04] px-1.5 font-mono text-[10px] text-ink outline-none ring-1 ring-inset ring-line focus:ring-lime/40 pointer-coarse:h-9 pointer-coarse:w-[4.5rem] pointer-coarse:text-[11px]"
+                          className="num h-6 w-16 rounded-md bg-glass/[0.04] px-1.5 font-mono text-[10px] text-ink outline-none ring-1 ring-inset ring-line focus:ring-accent/40 pointer-coarse:h-9 pointer-coarse:w-[4.5rem] pointer-coarse:text-[11px]"
                         />
                       </label>
                       <Button
@@ -209,11 +209,11 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
                       onChange={(event) => updateItem(token.id, { note: event.target.value })}
                       placeholder="Add a note — why are you watching this?"
                       aria-label={`Note for ${token.symbol}`}
-                      className="h-7 min-w-0 flex-1 rounded-md bg-white/[0.03] px-2 text-[10.5px] text-ink outline-none ring-1 ring-inset ring-line placeholder:text-dim focus:ring-lime/35 pointer-coarse:h-10 pointer-coarse:text-[11.5px]"
+                      className="h-7 min-w-0 flex-1 rounded-md bg-glass/[0.03] px-2 text-[10.5px] text-ink outline-none ring-1 ring-inset ring-line placeholder:text-dim focus:ring-accent/35 pointer-coarse:h-10 pointer-coarse:text-[11.5px]"
                     />
                     <span className="font-mono text-[9px] text-dim">added {formatDate(item.addedAt)}</span>
                     {aboveHit ? (
-                      <Badge tone="lime" size="xs" mono>
+                      <Badge tone="mint" size="xs" mono>
                         above threshold
                       </Badge>
                     ) : null}

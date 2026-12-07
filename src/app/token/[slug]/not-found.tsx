@@ -11,13 +11,13 @@ export default function TokenNotFound() {
       <div className="mt-1 flex gap-2">
         <Link
           href="/explorer"
-          className="inline-flex h-8 items-center rounded-lg bg-lime px-3 text-[11.5px] font-semibold text-[#0a1206] hover:brightness-105"
+          className="inline-flex h-8 items-center rounded-lg btn-brand px-3 text-[11.5px] font-semibold hover:brightness-105"
         >
           Browse explorer
         </Link>
         <Link
           href="/scanner"
-          className="inline-flex h-8 items-center rounded-lg bg-white/[0.05] px-3 text-[11.5px] text-ink ring-1 ring-inset ring-line-strong hover:bg-white/[0.08]"
+          className="inline-flex h-8 items-center rounded-lg bg-glass/[0.05] px-3 text-[11.5px] text-ink ring-1 ring-inset ring-line-strong hover:bg-glass/[0.08]"
         >
           Open scanner
         </Link>

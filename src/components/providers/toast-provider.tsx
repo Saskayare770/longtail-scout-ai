@@ -60,7 +60,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 className="size-1.5 shrink-0 rounded-full"
                 style={{
                   backgroundColor:
-                    toast.tone === "success" ? "#b6f24a" : toast.tone === "warning" ? "#ffb545" : "#4cc9f0",
+                    toast.tone === "success" ? "var(--color-mint)" : toast.tone === "warning" ? "var(--color-amber)" : "var(--color-cyan)",
                 }}
               />
               <span className="text-[13px] font-medium text-ink">{toast.title}</span>

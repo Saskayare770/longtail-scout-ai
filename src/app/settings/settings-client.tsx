@@ -13,7 +13,7 @@ import { ScoreWeightsEditor } from "@/app/settings/score-weights-editor";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { cn } from "@/lib/utils";
-import type { Currency, Density, Sector, DataSourceId } from "@/lib/types";
+import type { Currency, Density, Sector, DataSourceId, Theme } from "@/lib/types";
 
 const SECTIONS = [
   { id: "data", label: "Data source" },
@@ -90,8 +90,8 @@ export function SettingsClient({ sectors, source }: { sectors: Sector[]; source:
                 className={cn(
                   "flex h-8 w-full items-center rounded-md px-2.5 text-left text-[11.5px] transition-colors",
                   active === section.id
-                    ? "bg-lime/10 font-medium text-lime ring-1 ring-inset ring-lime/20"
-                    : "text-muted hover:bg-white/[0.04] hover:text-ink",
+                    ? "bg-accent/10 font-medium text-accent ring-1 ring-inset ring-accent/20"
+                    : "text-muted hover:bg-glass/[0.04] hover:text-ink",
                 )}
               >
                 {section.label}
@@ -167,6 +167,17 @@ export function SettingsClient({ sectors, source }: { sectors: Sector[]; source:
 
             {active === "display" ? (
               <div>
+                <Field label="Theme">
+                  <SegmentedControl
+                    options={[
+                      { value: "dark", label: "Dark" },
+                      { value: "light", label: "Light" },
+                    ]}
+                    value={preferences.theme}
+                    onChange={(value) => update({ theme: value as Theme })}
+                    ariaLabel="Theme"
+                  />
+                </Field>
                 <Field label="Row density">
                   <SegmentedControl
                     options={[
@@ -219,7 +230,7 @@ export function SettingsClient({ sectors, source }: { sectors: Sector[]; source:
                     step={5}
                     value={preferences.scanner.minScore}
                     onChange={(value) => updateSection("scanner", { minScore: value })}
-                    accent="#a78bfa"
+                    accent="var(--color-violet)"
                   />
                 </Field>
                 <Field label="Sector allow-list" hint="empty = all">
@@ -235,7 +246,7 @@ export function SettingsClient({ sectors, source }: { sectors: Sector[]; source:
                           className={cn(
                             "rounded-md px-1.5 py-0.5 text-[10px] ring-1 ring-inset transition-colors",
                             "pointer-coarse:min-h-8 pointer-coarse:px-2.5 pointer-coarse:text-[11px]",
-                            on ? "bg-lime/12 text-lime ring-lime/30" : "bg-white/[0.03] text-dim ring-line hover:text-muted",
+                            on ? "bg-accent/12 text-accent ring-accent/30" : "bg-glass/[0.03] text-dim ring-line hover:text-muted",
                           )}
                         >
                           {sector}
@@ -276,7 +287,7 @@ export function SettingsClient({ sectors, source }: { sectors: Sector[]; source:
 
             {active === "alerts" ? (
               <div>
-                <p className="mt-3 rounded-lg border border-amber/20 bg-amber/[0.06] px-2.5 py-1.5 text-[10px] leading-relaxed text-amber/85">
+                <p className="mt-3 rounded-lg border border-amber/20 bg-amber/[0.06] px-2.5 py-1.5 text-[10px] leading-relaxed text-amber">
                   Alert rules are saved in this browser but not delivered yet: sending alerts needs a background job and
                   an account backend (phase 6). Nothing is monitored while you are away.
                 </p>
@@ -294,7 +305,7 @@ export function SettingsClient({ sectors, source }: { sectors: Sector[]; source:
                     step={5}
                     value={preferences.alerts.scoreThreshold}
                     onChange={(value) => updateSection("alerts", { scoreThreshold: value })}
-                    accent="#ffb545"
+                    accent="var(--color-amber)"
                   />
                 </Field>
                 <Field label="Delivery channel">
@@ -336,7 +347,7 @@ export function SettingsClient({ sectors, source }: { sectors: Sector[]; source:
                     step={0.1}
                     value={preferences.ai.temperature}
                     onChange={(value) => updateSection("ai", { temperature: value })}
-                    accent="#a78bfa"
+                    accent="var(--color-violet)"
                   />
                 </Field>
                 <Switch

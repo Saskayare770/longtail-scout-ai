@@ -10,6 +10,14 @@ import { getDataSource } from "@/lib/data/resolve";
 import type { SourceInfo } from "@/lib/data/source";
 import type { PaletteToken } from "@/lib/types";
 
+/**
+ * Runs before first paint so a saved light theme never flashes dark and the
+ * in-app reduced-motion setting already applies to the first entrance
+ * animations. It reads the preferences key (see STORAGE_KEY in
+ * preferences-provider.tsx) and only sets data attributes and theme-color.
+ */
+const THEME_SCRIPT = `try{var p=JSON.parse(localStorage.getItem("ltsai.preferences.v1")||"{}")||{};var d=document.documentElement.dataset;var light=p.theme==="light";d.theme=light?"light":"dark";d.reducedMotion=String(p.reducedMotion===true);d.density=p.density==="compact"?"compact":"cozy";var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content",light?"#eceefa":"#121430")}catch(e){}`;
+
 const inter = Inter({
   subsets: ["latin"],
   variable: "--font-inter",
@@ -37,7 +45,7 @@ export const metadata: Metadata = {
         url:
           "data:image/svg+xml," +
           encodeURIComponent(
-            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#b6f24a"/><path d="M6 23 L12 14.4 L17.2 18.8 L26 8" fill="none" stroke="#0a1206" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="26" cy="8" r="2.6" fill="#0a1206"/></svg>',
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a78bfa"/><stop offset="1" stop-color="#5b21b6"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#g)"/><path d="M6 23 L12 14.4 L17.2 18.8 L26 8" fill="none" stroke="#ffffff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="26" cy="8" r="2.6" fill="#ffffff"/></svg>',
           ),
       },
     ],
@@ -45,8 +53,8 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#06070a",
-  colorScheme: "dark",
+  themeColor: "#121430",
+  colorScheme: "dark light",
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
@@ -75,7 +83,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     source = { ...info, error: error.kind };
   }
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrains.variable}`} suppressHydrationWarning>
+    <html lang="en" data-theme="dark" className={`${inter.variable} ${jetbrains.variable}`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body className="min-h-screen antialiased">
         <PreferencesProvider>
           <WatchlistProvider>

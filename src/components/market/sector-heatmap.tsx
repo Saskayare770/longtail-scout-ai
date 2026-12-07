@@ -12,31 +12,30 @@ export function SectorHeatmap({ rotation }: { rotation: SectorRotation[] }) {
       {rotation.map((item) => {
         const intensity = Math.min(1, Math.abs(item.change24h) / maxAbs);
         const positive = item.change24h >= 0;
-        const accent = SECTOR_ACCENT[item.sector] ?? "#b6f24a";
+        const accent = SECTOR_ACCENT[item.sector] ?? "var(--color-brand)";
         return (
           <div
             key={item.sector}
             className="group relative overflow-hidden rounded-lg px-2 py-2 ring-1 ring-inset transition-transform hover:scale-[1.015]"
             style={{
               backgroundColor: positive
-                ? `color-mix(in oklab, ${accent} ${10 + intensity * 30}%, transparent)`
-                : `color-mix(in oklab, #ff5c7a ${8 + intensity * 26}%, transparent)`,
+                ? `color-mix(in oklab, ${accent} ${8 + intensity * 16}%, transparent)`
+                : `color-mix(in oklab, var(--color-rose) ${8 + intensity * 16}%, transparent)`,
               borderColor: "transparent",
             }}
           >
             <div className="flex items-center justify-between">
               <span className="truncate text-[10.5px] font-semibold text-ink/90">{item.sector}</span>
-              <span className="num font-mono text-[9px] text-ink/60">{item.marketShare.toFixed(0)}%</span>
+              <span className="num font-mono text-[9px] text-ink/80">{item.marketShare.toFixed(0)}%</span>
             </div>
             <div
               className={cn(
-                "num mt-1 font-mono text-[12px] font-medium",
-                positive ? "text-lime" : "text-rose",
+                "num mt-1 font-mono text-[12px] font-medium text-ink",
               )}
             >
               {formatPct(item.change24h)}
             </div>
-            <div className="num mt-0.5 font-mono text-[9.5px] text-ink/45">
+            <div className="num mt-0.5 font-mono text-[9.5px] text-ink/80">
               breadth {item.breadth}% · {item.tokens} tokens
             </div>
           </div>

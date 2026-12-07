@@ -91,8 +91,8 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
         description="These filters persist to your settings, so the scanner opens exactly how you left it. Combine pool depth, holder spread and the Longtail Score to surface setups with real exit liquidity."
         actions={
           <>
-            <Badge tone="lime" size="sm" mono>
-              <ToneDot tone="lime" pulse />
+            <Badge tone="mint" size="sm" mono>
+              <ToneDot tone="mint" pulse />
               {results.length} matches
             </Badge>
             <Button size="sm" variant="ghost" onClick={reset}>
@@ -112,7 +112,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
             <div>
               <div className="flex items-baseline justify-between">
                 <span className="text-[11px] font-medium text-ink">Min liquidity</span>
-                <span className="num font-mono text-[10.5px] text-lime">${(filters.minLiquidity / 1000).toFixed(0)}k</span>
+                <span className="num font-mono text-[10.5px] text-accent">${(filters.minLiquidity / 1000).toFixed(0)}k</span>
               </div>
               <div className="mt-1.5">
                 <RangeInput
@@ -129,7 +129,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
             <div>
               <div className="flex items-baseline justify-between">
                 <span className="text-[11px] font-medium text-ink">Max token age</span>
-                <span className="num font-mono text-[10.5px] text-lime">{filters.maxAgeDays}d</span>
+                <span className="num font-mono text-[10.5px] text-accent">{filters.maxAgeDays}d</span>
               </div>
               <div className="mt-1.5">
                 <RangeInput
@@ -139,7 +139,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                   step={30}
                   value={filters.maxAgeDays}
                   onChange={(value) => updateSection("scanner", { maxAgeDays: value })}
-                  accent="#4cc9f0"
+                  accent="var(--color-cyan)"
                 />
               </div>
             </div>
@@ -147,7 +147,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
             <div>
               <div className="flex items-baseline justify-between">
                 <span className="text-[11px] font-medium text-ink">Min holders</span>
-                <span className="num font-mono text-[10.5px] text-lime">{formatCompactInt(filters.minHolders)}</span>
+                <span className="num font-mono text-[10.5px] text-accent">{formatCompactInt(filters.minHolders)}</span>
               </div>
               <div className="mt-1.5">
                 <RangeInput
@@ -157,7 +157,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                   step={500}
                   value={filters.minHolders}
                   onChange={(value) => updateSection("scanner", { minHolders: value })}
-                  accent="#34d399"
+                  accent="var(--color-mint)"
                 />
               </div>
             </div>
@@ -165,7 +165,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
             <div>
               <div className="flex items-baseline justify-between">
                 <span className="text-[11px] font-medium text-ink">Min score</span>
-                <span className="num font-mono text-[10.5px] text-lime">{filters.minScore}</span>
+                <span className="num font-mono text-[10.5px] text-accent">{filters.minScore}</span>
               </div>
               <div className="mt-1.5">
                 <RangeInput
@@ -175,7 +175,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                   step={5}
                   value={filters.minScore}
                   onChange={(value) => updateSection("scanner", { minScore: value })}
-                  accent="#a78bfa"
+                  accent="var(--color-violet)"
                 />
               </div>
             </div>
@@ -195,8 +195,8 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                         "rounded-md px-1.5 py-0.5 text-[10px] ring-1 ring-inset transition-colors",
                         "pointer-coarse:min-h-8 pointer-coarse:px-2.5 pointer-coarse:text-[11px]",
                         active
-                          ? "bg-lime/12 text-lime ring-lime/30"
-                          : "bg-white/[0.03] text-dim ring-line hover:text-muted",
+                          ? "bg-accent/12 text-accent ring-accent/30"
+                          : "bg-glass/[0.03] text-dim ring-line hover:text-muted",
                       )}
                     >
                       {sector}
@@ -292,7 +292,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                       key={token.id}
                       className={cn(
                         "flex w-full items-center transition-colors",
-                        active ? "bg-lime/[0.045]" : "hover:bg-white/[0.025]",
+                        active ? "bg-accent/[0.045]" : "hover:bg-glass/[0.025]",
                       )}
                     >
                       <button
@@ -371,7 +371,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                       <Badge tone="outline" size="xs">
                         {selected.sector}
                       </Badge>
-                      <Badge tone={selected.risk === "low" ? "lime" : selected.risk === "medium" ? "amber" : "rose"} size="xs">
+                      <Badge tone={selected.risk === "low" ? "mint" : selected.risk === "medium" ? "amber" : "rose"} size="xs">
                         {selected.risk} risk
                       </Badge>
                     </div>
@@ -380,7 +380,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                 </div>
                 <Link
                   href={`/token/${selected.slug}`}
-                  className="inline-flex h-7 items-center rounded-lg bg-white/[0.05] px-2.5 text-[11px] text-ink ring-1 ring-inset ring-line-strong hover:bg-white/[0.08] pointer-coarse:h-9 pointer-coarse:px-3.5"
+                  className="inline-flex h-7 items-center rounded-lg bg-glass/[0.05] px-2.5 text-[11px] text-ink ring-1 ring-inset ring-line-strong hover:bg-glass/[0.08] pointer-coarse:h-9 pointer-coarse:px-3.5"
                 >
                   Open profile →
                 </Link>

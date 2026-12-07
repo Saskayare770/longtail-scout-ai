@@ -6,8 +6,8 @@ import { formatAgo } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Signal, SignalKind, Token } from "@/lib/types";
 
-const KIND_META: Record<SignalKind, { label: string; tone: "lime" | "mint" | "amber" | "cyan" | "rose" }> = {
-  breakout: { label: "Breakout", tone: "lime" },
+const KIND_META: Record<SignalKind, { label: string; tone: "mint" | "amber" | "cyan" | "rose" | "violet" }> = {
+  breakout: { label: "Breakout", tone: "violet" },
   accumulation: { label: "Accumulation", tone: "cyan" },
   liquidity: { label: "Liquidity", tone: "mint" },
   warning: { label: "Warning", tone: "rose" },
@@ -36,14 +36,14 @@ export function SignalFeed({
           <li key={signal.id}>
             <Link
               href={token ? `/token/${token.slug}` : "/scanner"}
-              className="group flex items-start gap-3 px-3.5 py-2.5 transition-colors hover:bg-white/[0.026]"
+              className="group flex items-start gap-3 px-3.5 py-2.5 transition-colors hover:bg-glass/[0.026]"
             >
-              <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-md bg-white/[0.04] ring-1 ring-inset ring-line">
+              <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-md bg-glass/[0.04] ring-1 ring-inset ring-line">
                 <ToneDot tone={meta.tone} pulse={signal.strength >= 85} />
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <p className="truncate text-[12px] font-medium text-ink group-hover:text-lime">
+                  <p className="truncate text-[12px] font-medium text-ink group-hover:text-accent">
                     {signal.title}
                   </p>
                   <span className="num ml-auto shrink-0 font-mono text-[10px] text-dim">
@@ -78,10 +78,10 @@ export function SignalFeedSkeleton({ rows = 5 }: { rows?: number }) {
     <ul className="divide-y divide-line/70">
       {Array.from({ length: rows }).map((_, index) => (
         <li key={index} className="flex items-center gap-3 px-3.5 py-3">
-          <span className="size-7 animate-pulse rounded-md bg-white/[0.04]" />
+          <span className="size-7 animate-pulse rounded-md bg-glass/[0.04]" />
           <span className="flex-1 space-y-1.5">
-            <span className="block h-2 w-1/2 animate-pulse rounded bg-white/[0.05]" />
-            <span className="block h-2 w-3/4 animate-pulse rounded bg-white/[0.03]" />
+            <span className="block h-2 w-1/2 animate-pulse rounded bg-glass/[0.05]" />
+            <span className="block h-2 w-3/4 animate-pulse rounded bg-glass/[0.03]" />
           </span>
         </li>
       ))}
@@ -92,7 +92,7 @@ export function SignalFeedSkeleton({ rows = 5 }: { rows?: number }) {
 export function severityClass(kind: SignalKind): string {
   return cn(
     kind === "warning" && "text-rose",
-    kind === "breakout" && "text-lime",
+    kind === "breakout" && "text-violet",
     kind === "accumulation" && "text-cyan",
     kind === "liquidity" && "text-mint",
   );

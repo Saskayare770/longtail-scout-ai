@@ -83,7 +83,7 @@ export function TokenDetailClient({
   const watched = has(token.id);
   const metrics = METRIC_GRID(token, preferences.currency);
 
-  const riskTone = token.risk === "low" ? "lime" : token.risk === "medium" ? "amber" : "rose";
+  const riskTone = token.risk === "low" ? "mint" : token.risk === "medium" ? "amber" : "rose";
 
   return (
     <div className="flex flex-col gap-4">
@@ -98,7 +98,7 @@ export function TokenDetailClient({
                 <span title={token.source === "mock" ? "Verified contract (simulated)" : "Listed on CoinGecko's coin index"}>
                   <svg viewBox="0 0 16 16" className="size-3.5 text-cyan" fill="currentColor" aria-hidden>
                     <path d="M8 0.6l2 1.5 2.5-.2.8 2.4 2.1 1.4-1 2.3.5 2.5-2.4.9L10.9 13l-2.5.7-1.6-2-2.5-.4L3.4 9 1.2 7.8l1.3-2.2L3 3.1l2.5.2z" opacity="0.9" />
-                    <path d="M5.4 8.1l1.7 1.7 3.5-3.6" stroke="#06070a" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+                    <path d="M5.4 8.1l1.7 1.7 3.5-3.6" stroke="var(--color-panel)" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                 </span>
               ) : (
@@ -159,13 +159,13 @@ export function TokenDetailClient({
           <WatchStar tokenId={token.id} symbol={token.symbol} size="md" withLabel />
           <Link
             href="/explorer"
-            className="inline-flex h-8 items-center rounded-lg bg-white/[0.05] px-3 text-[11.5px] text-ink ring-1 ring-inset ring-line-strong hover:bg-white/[0.08]"
+            className="inline-flex h-8 items-center rounded-lg bg-glass/[0.05] px-3 text-[11.5px] text-ink ring-1 ring-inset ring-line-strong hover:bg-glass/[0.08]"
           >
             Compare
           </Link>
           <Link
             href="/scanner"
-            className="inline-flex h-8 items-center rounded-lg bg-lime px-3 text-[11.5px] font-semibold text-[#0a1206] hover:brightness-105"
+            className="inline-flex h-8 items-center rounded-lg btn-brand px-3 text-[11.5px] font-semibold hover:brightness-105"
           >
             Scan similar
           </Link>
@@ -226,7 +226,7 @@ export function TokenDetailClient({
                       "rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors",
                       "pointer-coarse:min-h-9 pointer-coarse:px-3 pointer-coarse:text-[12px]",
                       tab === item.value
-                        ? "bg-white/[0.08] text-ink ring-1 ring-inset ring-white/10"
+                        ? "bg-glass/[0.08] text-ink ring-1 ring-inset ring-glass/10"
                         : "text-dim hover:text-muted",
                     )}
                   >
@@ -245,7 +245,7 @@ export function TokenDetailClient({
                   <p className="text-[11.5px] leading-relaxed text-muted">{token.description}</p>
                   <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                     {metrics.slice(4).map((metric) => (
-                      <div key={metric.label} className="rounded-lg border border-line bg-white/[0.02] p-2">
+                      <div key={metric.label} className="rounded-lg border border-line bg-glass/[0.02] p-2">
                         <p className="text-[9px] uppercase tracking-[0.1em] text-dim">{metric.label}</p>
                         <p className="num mt-0.5 font-mono text-[12.5px] text-ink">{metric.value}</p>
                       </div>
@@ -257,7 +257,7 @@ export function TokenDetailClient({
                       {token.tags.map((tag) => (
                         <span
                           key={tag}
-                          className="rounded-md border border-line bg-white/[0.03] px-1.5 py-0.5 font-mono text-[9.5px] text-muted"
+                          className="rounded-md border border-line bg-glass/[0.03] px-1.5 py-0.5 font-mono text-[9.5px] text-muted"
                         >
                           {tag}
                         </span>
@@ -297,7 +297,7 @@ export function TokenDetailClient({
                       recommendation. Risk flags are shown separately and do not change the score.
                     </p>
                   </div>
-                  <div className="flex flex-col items-center justify-center rounded-lg border border-line bg-white/[0.02] p-2">
+                  <div className="flex flex-col items-center justify-center rounded-lg border border-line bg-glass/[0.02] p-2">
                     <ScoreRadar factors={token.score.factors} color={token.accent} height={160} />
                     <p className="mt-1 font-mono text-[9.5px] uppercase tracking-[0.1em] text-dim">
                       factor footprint
@@ -319,21 +319,21 @@ export function TokenDetailClient({
                       Open in research →
                     </Link>
                   </div>
-                  <p className="text-[11.5px] leading-relaxed text-[#c4bdd8]">{research.summary}</p>
+                  <p className="text-[11.5px] leading-relaxed text-ink/85">{research.summary}</p>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div>
-                      <p className="mb-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-lime/80">Thesis</p>
+                      <p className="mb-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-accent/80">Thesis</p>
                       <ul className="space-y-1.5">
                         {research.thesis.map((line) => (
                           <li key={line} className="flex gap-2 text-[10.5px] leading-relaxed text-muted">
-                            <span className="mt-[0.42rem] size-1 shrink-0 rounded-full bg-lime/70" />
+                            <span className="mt-[0.42rem] size-1 shrink-0 rounded-full bg-accent/70" />
                             {line}
                           </li>
                         ))}
                       </ul>
                     </div>
                     <div>
-                      <p className="mb-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-rose/80">Risks</p>
+                      <p className="mb-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-rose">Risks</p>
                       <ul className="space-y-1.5">
                         {research.risks.map((line) => (
                           <li key={line} className="flex gap-2 text-[10.5px] leading-relaxed text-muted">
@@ -388,7 +388,7 @@ export function TokenDetailClient({
                       {trades.map((trade) => (
                         <tr key={trade.id} className="border-b border-line/50 last:border-0">
                           <td className="py-1.5">
-                            <Badge tone={trade.side === "buy" ? "lime" : "rose"} size="xs" mono>
+                            <Badge tone={trade.side === "buy" ? "mint" : "rose"} size="xs" mono>
                               {trade.side}
                             </Badge>
                           </td>
@@ -449,12 +449,12 @@ export function TokenDetailClient({
             <div className="p-3.5">
               <CardHeader title="Risk profile" hint="Open warnings and distribution" />
               <div className="mt-2.5 space-y-2">
-                <div className="flex items-center justify-between rounded-lg border border-line bg-white/[0.02] px-2.5 py-1.5">
+                <div className="flex items-center justify-between rounded-lg border border-line bg-glass/[0.02] px-2.5 py-1.5">
                   <span className="text-[10.5px] text-muted">Overall risk</span>
                   <span
                     className={cn(
                       "inline-flex items-center gap-1.5 text-[10.5px] font-medium capitalize",
-                      token.risk === "low" ? "text-lime" : token.risk === "medium" ? "text-amber" : "text-rose",
+                      token.risk === "low" ? "text-mint" : token.risk === "medium" ? "text-amber" : "text-rose",
                     )}
                   >
                     <ToneDot tone={riskTone} /> {token.risk}
@@ -495,7 +495,7 @@ export function TokenDetailClient({
                 </ul>
               ) : null}
               <div className="mt-2 rounded-lg border border-amber/20 bg-amber/[0.06] px-2.5 py-1.5">
-                <p className="text-[9.5px] leading-relaxed text-amber/85">
+                <p className="text-[9.5px] leading-relaxed text-amber">
                   {token.source === "mock"
                     ? "Simulated risk data. Verify contract authority and holder concentration before taking size."
                     : token.dataProvider === "dexscreener"
@@ -613,7 +613,7 @@ function AboutCard({ token, profile, currency }: { token: Token; profile: TokenP
           <details className="group mt-2">
             <summary className="cursor-pointer list-none text-[11.5px] leading-relaxed text-muted">
               <span className="line-clamp-3 group-open:line-clamp-none">{profile.description}</span>
-              <span className="mt-1 inline-block text-[10px] text-lime group-open:hidden">Read more</span>
+              <span className="mt-1 inline-block text-[10px] text-accent group-open:hidden">Read more</span>
             </summary>
           </details>
         ) : (
@@ -628,7 +628,7 @@ function AboutCard({ token, profile, currency }: { token: Token; profile: TokenP
                 href={link.url}
                 target="_blank"
                 rel="noopener noreferrer nofollow"
-                className="inline-flex h-7 items-center rounded-lg bg-white/[0.04] px-2.5 text-[11px] text-ink ring-1 ring-inset ring-line hover:bg-white/[0.08] pointer-coarse:h-9"
+                className="inline-flex h-7 items-center rounded-lg bg-glass/[0.04] px-2.5 text-[11px] text-ink ring-1 ring-inset ring-line hover:bg-glass/[0.08] pointer-coarse:h-9"
               >
                 {link.label} ↗
               </a>
@@ -650,7 +650,7 @@ function AboutCard({ token, profile, currency }: { token: Token; profile: TokenP
         {profile.categories.length > 0 ? (
           <div className="mt-3 flex flex-wrap gap-1">
             {profile.categories.map((category) => (
-              <span key={category} className="rounded-md bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-muted ring-1 ring-inset ring-line">
+              <span key={category} className="rounded-md bg-glass/[0.04] px-1.5 py-0.5 text-[10px] text-muted ring-1 ring-inset ring-line">
                 {category}
               </span>
             ))}

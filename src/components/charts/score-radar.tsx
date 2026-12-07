@@ -1,12 +1,14 @@
 "use client";
 
+import { useChartAnimation } from "@/components/charts/use-chart-animation";
+
 import { useMemo } from "react";
 import { PolarAngleAxis, PolarGrid, Radar, RadarChart, ResponsiveContainer } from "recharts";
 import type { ScoreFactor } from "@/lib/types";
 
 export function ScoreRadar({
   factors,
-  color = "#b6f24a",
+  color = "var(--color-brand)",
   height = 190,
 }: {
   factors: ScoreFactor[];
@@ -26,14 +28,15 @@ export function ScoreRadar({
     [factors],
   );
 
+  const animate = useChartAnimation();
   return (
     <div style={{ height }} className="w-full">
       <ResponsiveContainer width="100%" height="100%">
         <RadarChart data={data} outerRadius="72%">
-          <PolarGrid stroke="rgba(255,255,255,0.08)" radialLines />
+          <PolarGrid stroke="color-mix(in srgb, var(--color-glass) 8%, transparent)" radialLines />
           <PolarAngleAxis
             dataKey="factor"
-            tick={{ fill: "#8b93a7", fontSize: 9, fontFamily: "var(--font-jetbrains)" }}
+            tick={{ fill: "var(--color-muted)", fontSize: 9, fontFamily: "var(--font-jetbrains)" }}
           />
           <Radar
             dataKey="value"
@@ -42,7 +45,7 @@ export function ScoreRadar({
             fill={color}
             fillOpacity={0.14}
             dot={{ r: 2, fill: color, strokeWidth: 0 }}
-            isAnimationActive
+            isAnimationActive={animate}
             animationDuration={700}
           />
         </RadarChart>

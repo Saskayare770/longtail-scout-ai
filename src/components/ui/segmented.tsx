@@ -24,7 +24,7 @@ export function SegmentedControl<T extends string>({
       role="tablist"
       aria-label={ariaLabel}
       className={cn(
-        "inline-flex items-center gap-0.5 rounded-lg bg-white/[0.035] p-0.5 ring-1 ring-inset ring-line",
+        "inline-flex items-center gap-0.5 rounded-lg bg-glass/[0.035] p-0.5 ring-1 ring-inset ring-line",
         className,
       )}
     >
@@ -44,7 +44,7 @@ export function SegmentedControl<T extends string>({
               size === "xs" ? "min-h-6 px-2 py-1 text-[10.5px]" : "min-h-7 px-2.5 py-1 text-[11.5px]",
               "pointer-coarse:min-h-9 pointer-coarse:px-3",
               selected
-                ? "bg-white/[0.09] text-ink shadow-sm ring-1 ring-inset ring-white/10"
+                ? "bg-glass/[0.09] text-ink shadow-sm ring-1 ring-inset ring-glass/10"
                 : "text-dim hover:text-muted",
             )}
           >

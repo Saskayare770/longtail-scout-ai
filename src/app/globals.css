@@ -1,37 +1,113 @@
 @import "tailwindcss";
 
+/*
+ * Design tokens. Dark (navy/indigo + purple) is the default; light values are
+ * set on html[data-theme="light"]. Components use the token classes
+ * (bg-panel, text-ink, text-accent, bg-brand, text-mint …) so both themes work.
+ *
+ * brand  — solid purple for fills (buttons, active nav, bars); white text on it.
+ * accent — purple that is readable as text/lines on the current surface.
+ * mint / rose — up / down (gains / losses), good / bad status.
+ * glass  — overlay tint: white on dark, indigo on light (bg-glass/[0.04] …).
+ */
 @theme {
-  --color-void: #06070a;
-  --color-surface: #0a0c11;
-  --color-panel: #0d1016;
-  --color-raised: #12161f;
-  --color-line: #1c212c;
-  --color-line-strong: #2b3242;
-  --color-ink: #e8ecf4;
-  --color-muted: #8b93a7;
-  --color-dim: #5c6478;
-  --color-lime: #b6f24a;
+  --color-void: #121430;
+  --color-surface: #171a38;
+  --color-panel: #1d2044;
+  --color-raised: #252950;
+  --color-line: #2a2e58;
+  --color-line-strong: #3a3f72;
+  --color-ink: #eef0ff;
+  --color-muted: #a3a8cf;
+  --color-dim: #9095c2;
+  --color-brand: #7c3aed;
+  --color-on-brand: #ffffff;
+  --color-accent: #b4a0ff;
+  --color-glass: #ffffff;
   --color-mint: #34d399;
   --color-rose: #ff5c7a;
   --color-amber: #ffb545;
+  --color-orange: #ff8a3d;
   --color-violet: #a78bfa;
   --color-cyan: #4cc9f0;
 
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --radius-card: 14px;
+  --radius-card: 16px;
 
-  --animate-fade-up: fade-up 0.45s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+  --animate-fade-up: fade-up 0.55s cubic-bezier(0.2, 0.7, 0.3, 1) both;
   --animate-fade-in: fade-in 0.3s ease both;
   --animate-shimmer: shimmer 1.6s linear infinite;
   --animate-pulse-dot: pulse-dot 2s ease-in-out infinite;
+  --animate-glow-pulse: glow-pulse 6s ease-in-out infinite;
+  --animate-orb-spin: orb-spin 60s linear infinite;
+  --animate-float: float 7s ease-in-out infinite;
 }
 
+html[data-theme="light"] {
+  --color-void: #eceefa;
+  --color-surface: #f6f7fe;
+  --color-panel: #ffffff;
+  --color-raised: #f2f3fc;
+  --color-line: #e1e4f3;
+  --color-line-strong: #c9cfea;
+  --color-ink: #1b1e3d;
+  --color-muted: #4b5180;
+  --color-dim: #5f6490;
+  --color-brand: #7c3aed;
+  --color-on-brand: #ffffff;
+  --color-accent: #6d28d9;
+  --color-glass: #2a2f6b;
+  /* Status colours are darker here so they stay ≥ 4.5:1 on white and on their own 10–16% tints. */
+  --color-mint: #065f46;
+  --color-rose: #be123c;
+  --color-amber: #92400e;
+  --color-orange: #c2410c;
+  --color-violet: #6d28d9;
+  --color-cyan: #155e75;
+
+  --sector-other: #5b6190;
+  --sector-defi: #6d28d9;
+  --sector-meme: #c2410c;
+  --sector-ai: #a21caf;
+  --sector-infra: #0369a1;
+  --sector-rwa: #047857;
+  --sector-gaming: #be185d;
+  --sector-lst: #be123c;
+  --sector-depin: #0f766e;
+  --sector-oracle: #a16207;
+  --sector-payments: #4d7c0f;
+  --sector-nft: #7e22ce;
+  --mark-mix: 42%;
+}
+
+/*
+ * Sector colours (token marks, sector charts, token-page charts) and how much
+ * of the sector colour token initials keep before mixing toward ink. Dark
+ * values here; light values above. Plain variables, not Tailwind theme colours.
+ */
+:root {
+  --sector-other: #8a90b8;
+  --sector-defi: #8b5cf6;
+  --sector-meme: #ff8a3d;
+  --sector-ai: #e879f9;
+  --sector-infra: #38bdf8;
+  --sector-rwa: #34d399;
+  --sector-gaming: #f472b6;
+  --sector-lst: #f43f5e;
+  --sector-depin: #2dd4bf;
+  --sector-oracle: #facc15;
+  --sector-payments: #a3e635;
+  --sector-nft: #c4b5fd;
+  --mark-mix: 78%;
+}
+
+/* Opacity + transform only: cheap to composite even with many large cards. */
 @keyframes fade-up {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(10px);
   }
   to {
     opacity: 1;
@@ -57,15 +133,44 @@
   }
 }
 
+/* The dot sets `color`; the ring follows it. */
 @keyframes pulse-dot {
   0%,
   100% {
     opacity: 1;
-    box-shadow: 0 0 0 0 rgb(182 242 74 / 0.5);
+    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 50%, transparent);
   }
   50% {
     opacity: 0.6;
-    box-shadow: 0 0 0 4px rgb(182 242 74 / 0);
+    box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 0%, transparent);
+  }
+}
+
+@keyframes glow-pulse {
+  0%,
+  100% {
+    opacity: 0.85;
+    transform: translateX(-50%) scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: translateX(-50%) scale(1.04);
+  }
+}
+
+@keyframes orb-spin {
+  to {
+    background-position: 600px 0;
+  }
+}
+
+@keyframes float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
   }
 }
 
@@ -80,6 +185,10 @@
     scrollbar-width: thin;
   }
 
+  html[data-theme="light"] {
+    color-scheme: light;
+  }
+
   body {
     background-color: var(--color-void);
     color: var(--color-ink);
@@ -89,12 +198,12 @@
   }
 
   ::selection {
-    background: rgb(182 242 74 / 0.22);
-    color: #fff;
+    background: color-mix(in srgb, var(--color-brand) 30%, transparent);
+    color: var(--color-ink);
   }
 
   :focus-visible {
-    outline: 2px solid rgb(182 242 74 / 0.55);
+    outline: 2px solid var(--color-accent);
     outline-offset: 2px;
   }
 
@@ -107,31 +216,101 @@
 }
 
 @layer components {
+  /* Page background: navy with a soft purple glow from the top, like a rising planet. */
   .app-bg {
     background-image:
-      radial-gradient(80% 55% at 12% -12%, rgb(120 160 255 / 0.07), transparent 62%),
-      radial-gradient(55% 45% at 92% -6%, rgb(182 242 74 / 0.05), transparent 60%),
-      linear-gradient(180deg, #080a0e 0%, #06070a 40%);
+      radial-gradient(70% 45% at 50% -14%, color-mix(in srgb, var(--color-brand) 26%, transparent), transparent 70%),
+      radial-gradient(40% 32% at 100% 0%, color-mix(in srgb, var(--color-cyan) 7%, transparent), transparent 70%),
+      radial-gradient(45% 40% at 0% 100%, color-mix(in srgb, var(--color-brand) 8%, transparent), transparent 70%);
+    background-color: var(--color-void);
   }
 
   .card {
     border-radius: var(--radius-card);
     border: 1px solid var(--color-line);
     background:
-      linear-gradient(180deg, rgb(255 255 255 / 0.025), transparent 45%),
+      linear-gradient(180deg, color-mix(in srgb, var(--color-glass) 3%, transparent), transparent 45%),
       var(--color-panel);
+  }
+
+  /* :where keeps this at class specificity, so .card-hover:hover still wins. */
+  :where(html[data-theme="light"]) .card {
+    box-shadow:
+      0 1px 2px rgb(27 30 61 / 0.04),
+      0 10px 28px -16px rgb(27 30 61 / 0.14);
   }
 
   .card-hover {
     transition:
-      border-color 0.18s ease,
-      transform 0.18s ease,
-      background-color 0.18s ease;
+      border-color 0.2s ease,
+      transform 0.2s ease,
+      box-shadow 0.25s ease,
+      background-color 0.2s ease;
   }
 
   .card-hover:hover {
-    border-color: var(--color-line-strong);
+    border-color: color-mix(in srgb, var(--color-brand) 45%, var(--color-line));
     background-color: var(--color-raised);
+    box-shadow: 0 14px 36px -18px color-mix(in srgb, var(--color-brand) 55%, transparent);
+    transform: translateY(-1px);
+  }
+
+  /* Primary action: purple gradient with a soft glow. */
+  .btn-brand {
+    background-image: linear-gradient(135deg, #8b5cf6, #6d28d9);
+    color: var(--color-on-brand);
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--color-brand) 55%, transparent),
+      0 8px 22px -10px color-mix(in srgb, var(--color-brand) 80%, transparent);
+  }
+
+  .text-gradient {
+    background-image: linear-gradient(100deg, var(--color-ink) 0%, var(--color-accent) 55%, var(--color-cyan) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  /* Decorative glowing planet (Overview hero). Purely visual; aria-hidden where used. */
+  .glow-orb {
+    position: absolute;
+    left: 50%;
+    top: 58%;
+    width: 760px;
+    height: 760px;
+    border-radius: 9999px;
+    pointer-events: none;
+    background:
+      radial-gradient(circle at 50% 50%, transparent 64%, color-mix(in srgb, var(--color-brand) 55%, transparent) 69%, transparent 72%),
+      radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--color-brand) 32%, transparent), transparent 62%);
+    filter: blur(0.5px);
+    transform: translateX(-50%);
+    animation: var(--animate-glow-pulse);
+  }
+
+  .glow-orb::after {
+    content: "";
+    position: absolute;
+    inset: 6%;
+    border-radius: 9999px;
+    background-image: radial-gradient(circle, color-mix(in srgb, var(--color-accent) 55%, transparent) 1px, transparent 1.6px);
+    background-size: 14px 14px;
+    -webkit-mask-image: radial-gradient(circle at 50% 18%, #000 0%, transparent 58%);
+    mask-image: radial-gradient(circle at 50% 18%, #000 0%, transparent 58%);
+    opacity: 0.55;
+    animation: var(--animate-orb-spin);
+  }
+
+  /* Staggered entrance for grids of cards: set --i on each child. */
+  /* backwards (not both): hidden during the delay, then transform is released so hover lifts still work. */
+  .reveal {
+    animation: var(--animate-fade-up);
+    animation-fill-mode: backwards;
+    animation-delay: calc(var(--i, 0) * 70ms);
+  }
+
+  html[data-theme="light"] .palette-shadow {
+    box-shadow: 0 40px 120px -20px rgb(27 30 61 / 0.22);
   }
 
   .num {
@@ -141,8 +320,8 @@
 
   .grid-lines {
     background-image:
-      linear-gradient(to right, rgb(255 255 255 / 0.028) 1px, transparent 1px),
-      linear-gradient(to bottom, rgb(255 255 255 / 0.028) 1px, transparent 1px);
+      linear-gradient(to right, color-mix(in srgb, var(--color-glass) 3%, transparent) 1px, transparent 1px),
+      linear-gradient(to bottom, color-mix(in srgb, var(--color-glass) 3%, transparent) 1px, transparent 1px);
     background-size: 44px 44px;
   }
 
@@ -154,9 +333,9 @@
   .shimmer {
     background-image: linear-gradient(
       90deg,
-      rgb(255 255 255 / 0.02) 0%,
-      rgb(255 255 255 / 0.06) 50%,
-      rgb(255 255 255 / 0.02) 100%
+      color-mix(in srgb, var(--color-glass) 2%, transparent) 0%,
+      color-mix(in srgb, var(--color-glass) 7%, transparent) 50%,
+      color-mix(in srgb, var(--color-glass) 2%, transparent) 100%
     );
     background-size: 200% 100%;
     animation: var(--animate-shimmer);
@@ -173,7 +352,9 @@
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+    animation-delay: 0s !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
   }
 }
 
@@ -190,5 +371,7 @@ html[data-reduced-motion="true"] *::before,
 html[data-reduced-motion="true"] *::after {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
+  animation-delay: 0s !important;
   transition-duration: 0.01ms !important;
+  transition-delay: 0s !important;
 }

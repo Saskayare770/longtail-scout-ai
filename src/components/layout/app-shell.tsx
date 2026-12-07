@@ -113,7 +113,7 @@ export function AppShell({
                 </span>
                 {ticker.solChange24h === null ? null : (
                   <span
-                    className={cn("num font-mono text-[10.5px]", ticker.solChange24h >= 0 ? "text-lime" : "text-rose")}
+                    className={cn("num font-mono text-[10.5px]", ticker.solChange24h >= 0 ? "text-mint" : "text-rose")}
                   >
                     {formatPct(ticker.solChange24h)}
                   </span>
@@ -130,7 +130,7 @@ export function AppShell({
                   <path d="M16.5 16.5 21 21" strokeLinecap="round" />
                 </svg>
                 <span className="hidden sm:inline">Search</span>
-                <kbd className="hidden rounded border border-line bg-white/[0.04] px-1 py-px font-mono text-[9px] sm:inline">⌘K</kbd>
+                <kbd className="hidden rounded border border-line bg-glass/[0.04] px-1 py-px font-mono text-[9px] sm:inline">⌘K</kbd>
               </button>
 
               <Link
@@ -142,7 +142,7 @@ export function AppShell({
                   <path d="M12 3.6l2.6 5.3 5.9.9-4.3 4.2 1 5.9L12 17.1l-5.2 2.8 1-5.9-4.3-4.2 5.9-.9z" strokeLinejoin="round" />
                 </svg>
                 {count > 0 ? (
-                  <span className="num absolute -right-1 -top-1 grid min-w-4 place-items-center rounded-full bg-lime px-1 text-[8.5px] font-bold text-[#0a1206]">
+                  <span className="num absolute -right-1 -top-1 grid min-w-4 place-items-center rounded-full btn-brand px-1 text-[8.5px] font-bold">
                     {count}
                   </span>
                 ) : null}
@@ -156,7 +156,7 @@ export function AppShell({
                 <span
                   className={cn(
                     "size-1.5 animate-[pulse-dot_2s_ease-in-out_infinite] rounded-full",
-                    live ? (source.error ? "bg-rose" : "bg-lime") : "bg-amber",
+                    live ? (source.error ? "bg-rose text-rose" : "bg-mint text-mint") : "bg-amber text-amber",
                   )}
                 />
                 <span className="text-[10px] font-medium text-muted">{live ? (source.error ? "Live · error" : "Live") : "Mock"}</span>

@@ -65,7 +65,7 @@ These keep the app consistent and deterministic. Pull requests that break them w
 
 **UI**
 
-- Use the design tokens defined in `@theme` in `src/app/globals.css` (`text-lime`, `bg-panel`, `border-line`, …) rather than arbitrary hex values.
+- Use the design tokens defined in `@theme` in `src/app/globals.css` (`bg-brand`, `text-accent`, `text-mint`, `bg-glass/[0.05]`, `bg-panel`, `border-line`, …) rather than arbitrary hex values, and check new UI in both the dark and the light theme.
 - Numbers in tables and charts use the `num` class plus `font-mono` so they align.
 - Every new screen needs an entry in `TITLES` in `src/components/layout/app-shell.tsx`, and in `NAV_PRIMARY` / `NAV_SECONDARY` (`src/components/layout/nav-config.ts`) if it should appear in navigation.
 - Interactive elements smaller than 32px get `pointer-coarse:min-h-9` (or `pointer-coarse:size-9` for icon buttons) so touch targets grow without changing desktop spacing.

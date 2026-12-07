@@ -433,17 +433,18 @@ export function averageScore(tokens: ReadonlyArray<Pick<Token, "score">>): numbe
   return totals.length === 0 ? null : totals.reduce((sum, total) => sum + total, 0) / totals.length;
 }
 
+/** Sector colours as CSS variables (globals.css), so each theme gets readable shades. */
 export const SECTOR_ACCENT: Record<Sector, string> = {
-  Other: "#8b93a7",
-  DeFi: "#b6f24a",
-  Meme: "#ffb545",
-  AI: "#a78bfa",
-  Infra: "#4cc9f0",
-  RWA: "#34d399",
-  Gaming: "#ff8fb1",
-  LST: "#ff5c7a",
-  DePIN: "#7dd3fc",
-  Oracle: "#facc15",
-  Payments: "#5eead4",
-  NFT: "#c084fc",
+  Other: "var(--sector-other)",
+  DeFi: "var(--sector-defi)",
+  Meme: "var(--sector-meme)",
+  AI: "var(--sector-ai)",
+  Infra: "var(--sector-infra)",
+  RWA: "var(--sector-rwa)",
+  Gaming: "var(--sector-gaming)",
+  LST: "var(--sector-lst)",
+  DePIN: "var(--sector-depin)",
+  Oracle: "var(--sector-oracle)",
+  Payments: "var(--sector-payments)",
+  NFT: "var(--sector-nft)",
 };

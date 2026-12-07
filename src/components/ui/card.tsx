@@ -9,11 +9,11 @@ export function Card({ className, tone = "default", interactive, ...props }: Car
   return (
     <div
       className={cn(
-        "card relative overflow-hidden",
+        "card reveal relative overflow-hidden",
         tone === "raised" && "bg-raised",
         tone === "quiet" && "bg-surface/60",
         tone === "ai" &&
-          "border-violet/25 bg-[linear-gradient(155deg,rgba(167,139,250,0.10),rgba(13,16,22,0.9)_58%)]",
+          "border-violet/25 bg-[linear-gradient(155deg,color-mix(in_srgb,var(--color-violet)_14%,transparent),var(--color-panel)_58%)]",
         interactive && "card-hover",
         className,
       )}
