@@ -26,15 +26,35 @@ export class DatabaseUnavailableError extends Error {
 let ready: Promise<Client> | null = null;
 let failedAt = 0;
 
+/**
+ * Remote database settings. LIBSQL_URL / LIBSQL_AUTH_TOKEN are the app's own
+ * names; TURSO_DATABASE_URL / TURSO_AUTH_TOKEN are what the Turso integration
+ * on Vercel sets, so connecting a Turso database there needs no renaming.
+ */
+export function remoteDatabaseSettings(env: Record<string, string | undefined> = process.env): { url: string; authToken?: string } | null {
+  const url = env.LIBSQL_URL?.trim() || env.TURSO_DATABASE_URL?.trim();
+  if (!url) return null;
+  const authToken = env.LIBSQL_AUTH_TOKEN?.trim() || env.TURSO_AUTH_TOKEN?.trim() || undefined;
+  return { url, authToken };
+}
+
+/** Serverless hosts have a read-only filesystem: the local file fallback can't work there. */
+function onServerlessHost(): boolean {
+  return Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY);
+}
+
 async function open(): Promise<Client> {
-  const remote = process.env.LIBSQL_URL?.trim();
-  let url = remote;
+  const remote = remoteDatabaseSettings();
+  if (!remote && onServerlessHost()) {
+    throw new Error("No database configured: set LIBSQL_URL/LIBSQL_AUTH_TOKEN or connect a Turso database (TURSO_DATABASE_URL/TURSO_AUTH_TOKEN)");
+  }
+  let url = remote?.url;
   if (!url) {
     const dir = path.join(process.cwd(), "data");
     mkdirSync(dir, { recursive: true });
     url = `file:${path.join(dir, "app.db").replace(/\\/g, "/")}`;
   }
-  const client = createClient({ url, authToken: process.env.LIBSQL_AUTH_TOKEN?.trim() || undefined });
+  const client = createClient({ url, authToken: remote?.authToken });
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
