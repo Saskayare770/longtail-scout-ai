@@ -113,7 +113,7 @@ unconditionally.
 
 - TypeScript: clean (`tsc --noEmit`)
 - ESLint: clean at repo root (`npx eslint .`)
-- Tests: 635 passing (57 files) across score, format, selectors, data clients and normalisers, live FX, AI research (Gemini, Groq, provider order, validation), navigation, research UI, accounts (store, crypto, sync, wallet discovery and links), alerts (rules, subscriptions, prices, store, push, worker, routes, client feed) and telemetry
+- Tests: 643 passing (59 files) across score, format, selectors, data clients and normalisers, live FX, AI research (Gemini, Groq, provider order, validation), navigation, research UI, accounts (store, crypto, sync, wallet discovery and links), alerts (rules, subscriptions, prices, store, push, worker, routes, client feed) and telemetry
 - Build: all routes dynamic (they read the data-source and session cookies)
 - CI: `.github/workflows/ci.yml` runs typecheck, lint, test and build on every push/PR to `main`
 - Scope: no CoinGecko calls, no other project touched

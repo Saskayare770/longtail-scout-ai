@@ -139,6 +139,12 @@ describe("plainText", () => {
   it("strips tags and decodes common entities", () => {
     expect(plainText('Alpha is <a href="https://x">great</a> &amp; fast.<br/>\r\n  New&nbsp;line')).toBe("Alpha is great & fast. New line");
   });
+
+  it("decodes each entity once (an escaped entity stays literal text)", () => {
+    expect(plainText("Use &amp;lt;b&amp;gt; for bold")).toBe("Use &lt;b&gt; for bold");
+    expect(plainText("&amp;amp; stays one level")).toBe("&amp; stays one level");
+    expect(plainText("1 &lt; 2 &amp;&amp; 3 &gt; 2")).toBe("1 < 2 && 3 > 2");
+  });
 });
 
 describe("coinDetailFrom", () => {

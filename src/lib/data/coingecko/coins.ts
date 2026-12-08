@@ -186,16 +186,20 @@ export function tokenFromMarketCoin(row: unknown, context: MarketCoinContext): T
 
 // ---------------------------------------------------------------- coin detail
 
-/** Plain text from CoinGecko's HTML descriptions. */
+/**
+ * Plain text from CoinGecko's HTML descriptions. `&amp;` is decoded last, so
+ * an escaped entity such as "&amp;lt;" stays the literal text "&lt;" instead of
+ * being unescaped twice into "<". (The result is always rendered as text.)
+ */
 export function plainText(html: string): string {
   return html
     .replace(/<[^>]*>/g, " ")
     .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ")
     .trim();
 }
