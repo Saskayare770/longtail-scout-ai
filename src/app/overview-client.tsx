@@ -37,6 +37,8 @@ interface OverviewProps {
   launchCount: number | null;
   /** Fetch time of the launch feed, so a cached feed is never shown as current. */
   launchesAsOf: string | null;
+  /** Freshness of live data (ignored on the simulated dataset). */
+  freshness: { stale: boolean; partial: boolean };
 }
 
 export function OverviewClient({
@@ -47,6 +49,7 @@ export function OverviewClient({
   launches,
   launchCount,
   launchesAsOf,
+  freshness,
 }: OverviewProps) {
   const tokens = useScoredTokens(baseTokens);
   const sectors = useMemo(() => sectorsIn(tokens), [tokens]);
@@ -61,11 +64,18 @@ export function OverviewClient({
   const [metric, setMetric] = useState<"cap" | "volume">("cap");
 
   const isMock = market.source === "mock";
+  // Never plain "live" when the last rebuild failed or some sources are missing (AGENTS.md).
+  const degraded = !isMock && (freshness.stale || freshness.partial);
+  const sourceLabel = isMock ? "simulation" : freshness.stale ? "live · delayed" : freshness.partial ? "live · partial" : "live";
   // Simulated data builds its windows locally; live data arrives pre-sampled from the provider.
   const chartData = useMemo(
     () => (isMock ? marketWindow(granularity) : (market.capWindows?.[granularity] ?? [])),
     [isMock, market.capWindows, granularity],
   );
+  // The live series label names USD, but the chart shows the display currency.
+  const chartSeries = isMock
+    ? market.capSeriesLabel
+    : `${metric === "cap" ? "SOL price" : "SOL 24h volume"} (${preferences.currency})`;
 
   const movers = useMemo(
     () => tokens.filter((token) => token.metrics.change24h !== null).sort((a, b) => compareNullable(a.metrics.change24h, b.metrics.change24h)).slice(0, 4),
@@ -111,8 +121,8 @@ export function OverviewClient({
         actions={
           <>
             <Badge tone="outline" size="sm" mono>
-              <ToneDot tone={isMock ? "amber" : "mint"} pulse />
-              {isMock ? "simulation" : "live"}
+              <ToneDot tone={isMock || degraded ? "amber" : "mint"} pulse />
+              {sourceLabel}
             </Badge>
             <Link
               href="/scanner"
@@ -182,12 +192,13 @@ export function OverviewClient({
           <div className="flex flex-wrap items-start justify-between gap-2 p-3.5 pb-0">
             <CardHeader
               title={metric === "cap" ? (isMock ? "Market capitalisation" : "SOL price") : "Traded volume"}
-              hint={`${market.capSeriesLabel} · ${granularity} window · ${isMock ? "simulated" : "live"}`}
+              hint={`${chartSeries} · ${granularity} window · ${isMock ? "simulated" : "live"}`}
             />
             <div className="flex items-center gap-1.5">
               <SegmentedControl
                 options={[
-                  { value: "cap", label: "Cap" },
+                  // Live data has no ecosystem-cap history: this series is the SOL price, so the option says so.
+                  { value: "cap", label: isMock ? "Cap" : "Price" },
                   { value: "volume", label: "Volume" },
                 ]}
                 value={metric}
@@ -212,6 +223,8 @@ export function OverviewClient({
           <div className="px-2 pb-2 pt-1">
             <CapChart
               data={chartData}
+              currency={preferences.currency}
+              valueKind={metric === "cap" && !isMock ? "price" : "money"}
               metric={metric}
               color={metric === "cap" ? "var(--color-brand)" : "var(--color-cyan)"}
               colorTo={metric === "cap" ? "var(--color-cyan)" : "var(--color-brand)"}
@@ -259,9 +272,9 @@ export function OverviewClient({
               hint={isMock ? "Ranked by strength · simulated feed" : "Derived from live market metrics"}
             />
             <div className="flex items-center gap-1.5">
-              <ToneDot tone={isMock ? "amber" : "mint"} pulse={!isMock} />
-              <span className={cn("text-[9.5px] font-medium uppercase tracking-[0.12em]", isMock ? "text-amber" : "text-mint")}>
-                {isMock ? "simulated" : "live"}
+              <ToneDot tone={isMock || degraded ? "amber" : "mint"} pulse={!isMock} />
+              <span className={cn("text-[9.5px] font-medium uppercase tracking-[0.12em]", isMock || degraded ? "text-amber" : "text-mint")}>
+                {isMock ? "simulated" : sourceLabel}
               </span>
             </div>
           </div>
@@ -362,7 +375,7 @@ export function OverviewClient({
                         <span className="block text-[11.5px] font-medium text-ink">{token.symbol}</span>
                         <span className="block text-[9.5px] text-dim">{token.risk} risk</span>
                       </span>
-                      <span className="num w-14 text-right font-mono text-[11px] text-rose">
+                      <span className={cn("num w-14 text-right font-mono text-[11px]", changeTone(token.metrics.change24h))}>
                         {orDash(token.metrics.change24h, (change) => formatPct(change))}
                       </span>
                     </Link>

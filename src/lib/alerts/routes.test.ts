@@ -23,6 +23,7 @@ import { DELETE as unsubscribe, POST as subscribe } from "@/app/api/me/push/rout
 import { POST as testPush } from "@/app/api/me/push/test/route";
 import { GET as pushKey } from "@/app/api/push/key/route";
 import { listSubscriptions, saveEvaluation } from "@/lib/alerts/store";
+import { sha256Hex } from "@/lib/auth/crypto";
 import { createSession, signInWith } from "@/lib/auth/store";
 import { migrate } from "@/lib/db/schema";
 
@@ -111,7 +112,11 @@ describe("/api/me/push", () => {
     const ok = await subscribe(request("POST", "/api/me/push", { subscription: device, label: "Laptop" }));
     expect(ok.status).toBe(200);
     expect(await ok.json()).toEqual({ ok: true });
-    expect(await listSubscriptions(client(), alice)).toMatchObject([{ endpoint: device.endpoint, label: "Laptop" }]);
+    const { publicKey } = (await (await pushKey()).json()) as { publicKey: string };
+    // Bound to the session that registered it and to the server key in use.
+    expect(await listSubscriptions(client(), alice)).toMatchObject([
+      { endpoint: device.endpoint, label: "Laptop", sessionId: sha256Hex(state.cookie ?? ""), vapidKey: publicKey },
+    ]);
 
     const bob = await signIn("bob@example.com");
     expect((await unsubscribe(request("DELETE", "/api/me/push", { endpoint: device.endpoint }))).status).toBe(200);
@@ -141,15 +146,38 @@ describe("/api/me/push", () => {
     expect(options).toMatchObject({ TTL: 3600, urgency: "normal" });
   });
 
-  it("signing out everywhere stops notifications on every device; a normal sign-out does not", async () => {
+  it("refuses a device that subscribed with an old server key, so the browser subscribes again", async () => {
     const alice = await signIn("alice@example.com");
-    await subscribe(request("POST", "/api/me/push", { subscription: subscription("one") }));
-    await subscribe(request("POST", "/api/me/push", { subscription: subscription("two") }));
+    const { publicKey } = (await (await pushKey()).json()) as { publicKey: string };
+    const stale = createECDH("prime256v1");
+    stale.generateKeys();
+    const refused = await subscribe(request("POST", "/api/me/push", { subscription: subscription(), applicationServerKey: stale.getPublicKey().toString("base64url") }));
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: "This device subscribed with an old server key. Turn notifications on again.", code: "stale_key" });
+    expect(await listSubscriptions(client(), alice)).toHaveLength(0);
+    expect((await subscribe(request("POST", "/api/me/push", { subscription: subscription(), applicationServerKey: publicKey }))).status).toBe(200);
+    expect(await listSubscriptions(client(), alice)).toHaveLength(1);
+  });
+
+  it("a sign-out stops this device's notifications only; signing out everywhere stops them on every device", async () => {
+    const alice = await signIn("alice@example.com");
+    const laptopCookie = state.cookie;
+    await subscribe(request("POST", "/api/me/push", { subscription: subscription("laptop") }));
+    state.cookie = (await createSession(client(), alice)).token;
+    await subscribe(request("POST", "/api/me/push", { subscription: subscription("phone") }));
+    state.cookie = (await createSession(client(), alice)).token;
+    await subscribe(request("POST", "/api/me/push", { subscription: subscription("tablet") }));
+    const endpoints = async () => (await listSubscriptions(client(), alice)).map((row) => row.endpoint.split("/").at(-1)).sort();
+    expect(await endpoints()).toEqual(["laptop", "phone", "tablet"]);
+
+    // Sign out on the laptop: its device goes, the others keep theirs.
+    state.cookie = laptopCookie;
     expect((await logout(request("POST", "/api/auth/logout", {}))).status).toBe(200);
-    expect(await listSubscriptions(client(), alice)).toHaveLength(2);
+    expect(await endpoints()).toEqual(["phone", "tablet"]);
+
     state.cookie = (await createSession(client(), alice)).token;
     expect((await logout(request("POST", "/api/auth/logout", { everywhere: true }))).status).toBe(200);
-    expect(await listSubscriptions(client(), alice)).toHaveLength(0);
+    expect(await endpoints()).toEqual([]);
   });
 });
 
@@ -162,7 +190,7 @@ describe("/api/me/alerts", () => {
       await saveEvaluation(
         client(),
         alice,
-        { fired: [{ tokenId: "bonk", kind: "price_above", title, body: "b", url: "/token/bonk", price: 2, threshold: 1, tag: "t" }], changes: [] },
+        { fired: [{ tokenId: "bonk", kind: "price_above", title, body: "b", url: "/token/bonk", price: 2, threshold: 1, direction: "up", tag: "t" }], changes: [] },
         [],
         now + index,
       );
@@ -181,6 +209,7 @@ describe("/api/me/alerts", () => {
       url: "/token/bonk",
       price: 2,
       threshold: 1,
+      direction: "up",
       createdAt: new Date(now + 2).toISOString(),
       read: false,
     });
@@ -212,6 +241,6 @@ describe("GET /api/cron/alerts", () => {
     expect((await cronAlerts(request("GET", "/api/cron/alerts", undefined, { authorization: `Bearer ${secret}x` }))).status).toBe(401);
     const ok = await cronAlerts(request("GET", "/api/cron/alerts", undefined, { authorization: `Bearer ${secret}` }));
     expect(ok.status).toBe(200);
-    expect(await ok.json()).toEqual({ users: 0, tokens: 0, fired: 0, pushed: 0, skipped: "not_live" });
+    expect(await ok.json()).toEqual({ users: 0, tokens: 0, fired: 0, pushed: 0, unconfirmed: 0, capped: 0, failedBatches: 0, deferred: 0, skipped: "not_live" });
   });
 });

@@ -2,8 +2,9 @@ import type { Currency } from "@/lib/types";
 
 /**
  * Simulated FX table. The USD→SOL rate mirrors the mock SOL price so the
- * dashboard stays internally consistent. Used for the simulated dataset and
- * whenever live rates are unavailable; never presented as live.
+ * dashboard stays internally consistent. Used for the simulated dataset; on
+ * live data only its EUR/GBP stand in while live rates are unavailable (see
+ * `FxFallback` in `src/lib/data/fx.ts`). Never presented as live.
  */
 export const FX_RATES: Record<Currency, number> = {
   USD: 1,
@@ -40,9 +41,16 @@ const CURRENCIES: readonly Currency[] = ["USD", "EUR", "GBP", "SOL"];
 const FIXED: FxTable = { rates: FX_RATES, asOf: null, live: false };
 
 /**
- * Rates in use. Set by `FxRatesProvider` during render, before any screen
- * renders, from the value the server resolved, so SSR and hydration convert
- * with the same numbers. Falls back to the fixed table.
+ * Rates in use for conversions. Module state is per JavaScript realm: in the
+ * browser that is one visitor, but on the server it is shared by every
+ * concurrent SSR request. So `FxRatesProvider` writes it only in the browser
+ * (during render, before any screen renders, from the value the server
+ * resolved), and the server keeps the fixed table. That is safe because SSR
+ * only ever formats USD (the preferences provider's server snapshot is the
+ * USD default; the saved currency applies after hydration), and USD converts
+ * at 1 in every table, so SSR and hydration still produce the same figures.
+ * Labels about the rates (live, approximate, simulated) must read the
+ * snapshot from `useFxSnapshot()` (React context), never `currentFx()`.
  */
 let active: FxTable = FIXED;
 
@@ -77,7 +85,11 @@ export function setFxRates(table: FxTable | null | undefined): void {
   active = next;
 }
 
-/** Whether conversions currently use live rates, and when they were observed. */
+/**
+ * Whether conversions in this realm currently use live rates, and when they
+ * were observed. Browser-side diagnostics only: on the server this is always
+ * the fixed table, so a rendered label must use `useFxSnapshot()` instead.
+ */
 export function currentFx(): { asOf: string | null; live: boolean } {
   return { asOf: active.asOf, live: active.live };
 }

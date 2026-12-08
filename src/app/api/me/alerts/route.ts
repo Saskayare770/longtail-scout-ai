@@ -12,8 +12,9 @@ const DEFAULT_LIMIT = 50;
 
 /**
  * GET /api/me/alerts?limit=50 → { events: [{ id, tokenId, kind, title, body,
- * url, price, threshold, createdAt, read }], unread } — the caller's in-app
- * alert list, newest first (limit 1–100).
+ * url, price, threshold, direction, createdAt, read }], unread } — the
+ * caller's in-app alert list, newest first (limit 1–100). `direction` is
+ * "up" (price_above, upward 24h move) or "down" (price_below, downward move).
  */
 export async function GET(request: NextRequest) {
   const user = await getCurrentUser();

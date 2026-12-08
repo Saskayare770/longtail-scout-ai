@@ -63,7 +63,10 @@ export const metadata: Metadata = {
     apple: [{ url: "/apple-icon", sizes: "180x180", type: "image/png" }],
   },
   // Installed on a phone's home screen, it opens like an app (needed for alerts on iPhone).
-  appleWebApp: { capable: true, title: "Longtail Scout", statusBarStyle: "black-translucent" },
+  // "black" gives the status bar its own opaque black strip with white text, readable over both the
+  // dark and the light theme ("black-translucent" put white clock text over the light header). The
+  // header still pads by env(safe-area-inset-top), which is 0 here, in case the style changes again.
+  appleWebApp: { capable: true, title: "Longtail Scout", statusBarStyle: "black" },
 };
 
 export const viewport: Viewport = {

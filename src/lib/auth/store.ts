@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Client } from "@libsql/client";
+import type { Client, InStatement } from "@libsql/client";
 import { hashLoginCode, randomToken, safeEqualHex, sha256Hex } from "@/lib/auth/crypto";
 import type { SessionUser } from "@/lib/auth/types";
 
@@ -156,7 +156,7 @@ export async function userForSession(client: Client, token: string, now = Date.n
   const row = result.rows[0] as unknown as { user_id: string; expires_at: number; last_seen_at: number } | undefined;
   if (!row) return null;
   if (Number(row.expires_at) <= now) {
-    await client.execute({ sql: "DELETE FROM sessions WHERE id = ?", args: [id] });
+    await client.batch(endSessionStatements(id), "write");
     return null;
   }
   if (now - Number(row.last_seen_at) > 24 * 3_600_000) {
@@ -165,26 +165,52 @@ export async function userForSession(client: Client, token: string, now = Date.n
   return getUserById(client, row.user_id);
 }
 
+/**
+ * Ending a session also removes the alert devices registered through it
+ * (push_subscriptions.session_id, see src/lib/alerts/schema.ts), in the same
+ * transaction: a signed-out or stolen session never keeps receiving alerts.
+ */
+function endSessionStatements(sessionId: string): InStatement[] {
+  return [
+    { sql: "DELETE FROM push_subscriptions WHERE session_id = ?", args: [sessionId] },
+    { sql: "DELETE FROM sessions WHERE id = ?", args: [sessionId] },
+  ];
+}
+
+/** Ends one session (and its alert devices). */
 export async function deleteSession(client: Client, token: string): Promise<void> {
-  await client.execute({ sql: "DELETE FROM sessions WHERE id = ?", args: [sha256Hex(token)] });
+  await client.batch(endSessionStatements(sha256Hex(token)), "write");
 }
 
-/** Signs the user out on every other device: deletes all their sessions except the one for `keepToken`. */
+/**
+ * Signs the user out on every other device: deletes all their sessions except
+ * the one for `keepToken`, with every alert device not registered through it.
+ * Returns how many sessions ended.
+ */
 export async function deleteOtherSessions(client: Client, userId: string, keepToken: string | null): Promise<number> {
-  const result = await client.execute({
-    sql: "DELETE FROM sessions WHERE user_id = ? AND id != ?",
-    args: [userId, keepToken ? sha256Hex(keepToken) : ""],
-  });
-  return result.rowsAffected;
+  const keep = keepToken ? sha256Hex(keepToken) : "";
+  const [, sessions] = await client.batch(
+    [
+      { sql: "DELETE FROM push_subscriptions WHERE user_id = ? AND (session_id IS NULL OR session_id != ?)", args: [userId, keep] },
+      { sql: "DELETE FROM sessions WHERE user_id = ? AND id != ?", args: [userId, keep] },
+    ],
+    "write",
+  );
+  return sessions.rowsAffected;
 }
 
-/** "Sign out everywhere": deletes every session of the user who owns `token` (this one included). */
+/** "Sign out everywhere": deletes every session of the user who owns `token` (this one included) and all their alert devices. */
 export async function deleteAllSessions(client: Client, token: string): Promise<number> {
-  const result = await client.execute({
-    sql: "DELETE FROM sessions WHERE user_id = (SELECT user_id FROM sessions WHERE id = ?)",
-    args: [sha256Hex(token)],
-  });
-  return result.rowsAffected;
+  const id = sha256Hex(token);
+  const [, sessions] = await client.batch(
+    [
+      // Looked up through this session, so before the sessions go.
+      { sql: "DELETE FROM push_subscriptions WHERE user_id = (SELECT user_id FROM sessions WHERE id = ?)", args: [id] },
+      { sql: "DELETE FROM sessions WHERE user_id = (SELECT user_id FROM sessions WHERE id = ?)", args: [id] },
+    ],
+    "write",
+  );
+  return sessions.rowsAffected;
 }
 
 // ---------------------------------------------------------------- email codes
@@ -306,10 +332,10 @@ export async function unlinkIdentity(client: Client, userId: string, which: "ema
 export async function deleteUser(client: Client, userId: string): Promise<void> {
   await client.batch(
     [
+      // Alerts (src/lib/alerts/schema.ts): devices first (with the sessions they belong to), the in-app list and arming state.
+      { sql: "DELETE FROM push_subscriptions WHERE user_id = ?", args: [userId] },
       { sql: "DELETE FROM sessions WHERE user_id = ?", args: [userId] },
       { sql: "DELETE FROM user_data WHERE user_id = ?", args: [userId] },
-      // Alerts (src/lib/alerts/schema.ts): devices, the in-app list and arming state.
-      { sql: "DELETE FROM push_subscriptions WHERE user_id = ?", args: [userId] },
       { sql: "DELETE FROM alert_events WHERE user_id = ?", args: [userId] },
       { sql: "DELETE FROM alert_state WHERE user_id = ?", args: [userId] },
       { sql: "DELETE FROM users WHERE id = ?", args: [userId] },

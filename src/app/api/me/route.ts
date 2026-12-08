@@ -29,7 +29,8 @@ export async function PATCH(request: NextRequest) {
     if (value.unlink !== "email" && value.unlink !== "wallet") return jsonError(400, "Unknown sign-in method.");
     const done = await unlinkIdentity(client, user.id, value.unlink);
     if (!done) return jsonError(409, "Keep at least one way to sign in.");
-    // A removed sign-in method may be how someone else got in: end every other session of this account.
+    // A removed sign-in method may be how someone else got in: end every other session of this account
+    // (their alert devices go with them, so a stolen session stops receiving notifications).
     if (user[value.unlink]) await deleteOtherSessions(client, user.id, await sessionToken());
   }
   if (value.name !== undefined) {

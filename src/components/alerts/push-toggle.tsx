@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { currentPushState, disablePush, enablePush, PushError, sendTestPush, type PushState } from "@/components/alerts/push-client";
 import { useSessionUser } from "@/components/providers/session-provider";
 import { useToast } from "@/components/providers/toast-provider";
@@ -31,6 +31,10 @@ export function PushToggle({ className }: { className?: string }) {
   const [state, setState] = useState<PushState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // After an action, keyboard focus goes back to the clicked control, or to the one that replaced it.
+  const [focusRequest, setFocusRequest] = useState<{ action: string } | null>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const statusRef = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -42,7 +46,17 @@ export function PushToggle({ className }: { className?: string }) {
     };
   }, []);
 
-  async function run(action: () => Promise<void>) {
+  useEffect(() => {
+    if (!focusRequest) return;
+    const actions = actionsRef.current;
+    const target =
+      actions?.querySelector<HTMLButtonElement>(`button[data-action="${focusRequest.action}"]:not(:disabled)`) ??
+      actions?.querySelector<HTMLButtonElement>("button:not(:disabled)") ??
+      statusRef.current;
+    target?.focus();
+  }, [focusRequest]);
+
+  async function run(name: string, action: () => Promise<void>) {
     setBusy(true);
     setError(null);
     try {
@@ -52,6 +66,7 @@ export function PushToggle({ className }: { className?: string }) {
     } finally {
       setState(await currentPushState());
       setBusy(false);
+      setFocusRequest({ action: name });
     }
   }
 
@@ -77,13 +92,13 @@ export function PushToggle({ className }: { className?: string }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="text-[12px] font-semibold text-ink">Notifications on this device</p>
-          <p role="status" className={cn("text-[11px] font-medium", status.tone)}>
+          <p ref={statusRef} tabIndex={-1} role="status" className={cn("text-[11px] font-medium outline-none", status.tone)}>
             {status.label}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div ref={actionsRef} className="flex flex-wrap gap-2">
           {state === "off" ? (
-            <Button variant="primary" size="sm" disabled={busy} onClick={() => void run(enablePush)}>
+            <Button variant="primary" size="sm" data-action="on" disabled={busy} onClick={() => void run("on", () => enablePush(user.id))}>
               {busy ? "Turning on…" : "Turn on"}
             </Button>
           ) : null}
@@ -92,9 +107,10 @@ export function PushToggle({ className }: { className?: string }) {
               <Button
                 variant="secondary"
                 size="sm"
+                data-action="test"
                 disabled={busy}
                 onClick={() =>
-                  void run(async () => {
+                  void run("test", async () => {
                     const result = await sendTestPush();
                     push({
                       tone: result.sent > 0 ? "success" : "warning",
@@ -106,7 +122,7 @@ export function PushToggle({ className }: { className?: string }) {
               >
                 Send a test
               </Button>
-              <Button variant="ghost" size="sm" disabled={busy} onClick={() => void run(() => disablePush())}>
+              <Button variant="ghost" size="sm" data-action="off" disabled={busy} onClick={() => void run("off", () => disablePush())}>
                 Turn off
               </Button>
             </>

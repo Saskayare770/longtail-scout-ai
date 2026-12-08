@@ -56,7 +56,7 @@ export function AppShell({
   const router = useRouter();
   const { items } = useWatchlist();
   // New alerts show as a dot on the watchlist star (the top bar holds only the watchlist, by the owner's choice).
-  const unreadAlerts = useAlertsFeed(useSessionUser() !== null).unread;
+  const unreadAlerts = useAlertsFeed(useSessionUser()?.id ?? null).unread;
   // Same number as the Watchlist page's "saved" count, including tokens outside the current list.
   const count = items.length;
   const live = source.active === "coingecko";
@@ -117,10 +117,24 @@ export function AppShell({
       </div>
 
       <div className={cn("flex min-w-0 flex-1 flex-col", BOTTOM_NAV_SPACE)}>
-        <header className="sticky top-0 z-40 border-b border-line bg-void/80 backdrop-blur-xl">
+        <header className="sticky top-0 z-40 border-b border-line bg-void/80 pt-[env(safe-area-inset-top)] backdrop-blur-xl">
           <div className="flex h-14 items-center gap-3 px-4 sm:px-5 lg:px-6">
             <div className="min-w-0">
-              <h1 className="truncate text-[14px] font-semibold tracking-tight text-ink">{meta.title}</h1>
+              <div className="flex min-w-0 items-center gap-2">
+                <h1 className="truncate text-[14px] font-semibold tracking-tight text-ink">{meta.title}</h1>
+                {/*
+                  Data status below lg, where the badge on the right and the sidebar are hidden, so phones also see
+                  delayed / partial / error. A label, not a control: the top bar's only action is the watchlist star.
+                */}
+                <span
+                  title={status.title}
+                  className="flex shrink-0 items-center gap-1 rounded-md border border-line bg-panel/70 px-1.5 py-0.5 lg:hidden"
+                >
+                  <span className={cn("size-1.5 rounded-full", status.dot)} aria-hidden />
+                  <span className="whitespace-nowrap text-[9.5px] font-medium leading-none text-muted">{status.label}</span>
+                  <span className="sr-only">: {status.title}</span>
+                </span>
+              </div>
               <p className="hidden truncate text-[11px] text-dim lg:block">{meta.sub}</p>
             </div>
 

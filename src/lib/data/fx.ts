@@ -1,15 +1,30 @@
 import "server-only";
 import { after } from "next/server";
-import { CoinGeckoError, coinGeckoFromEnv, type CoinGeckoClient } from "@/lib/data/coingecko/client";
+import { CoinGeckoError, type CoinGeckoClient } from "@/lib/data/coingecko/client";
+import { guardedCoinGeckoFromEnv } from "@/lib/data/coingecko/guard";
 import { FX_RATES } from "@/lib/currency";
 import type { Currency } from "@/lib/types";
+
+/**
+ * Why a snapshot is not fully live (null when it is):
+ * - "simulated": the simulated dataset; the whole fixed table, SOL included.
+ * - "fiat_unavailable": live data with a live SOL price, but no usable live
+ *   EUR/GBP yet (cold start, or the pause after a failed refresh): fixed
+ *   EUR/GBP with the live SOL rate.
+ * - "unavailable": live data without a usable SOL price either: the fixed
+ *   table, labelled as approximate (never as simulated data, never as live).
+ */
+export type FxFallback = "simulated" | "fiat_unavailable" | "unavailable";
 
 export interface FxSnapshot {
   /** Multiply a USD amount by rates[currency]. */
   rates: Record<Currency, number>;
-  /** When the live rates were observed (ISO); null for the fixed table. */
+  /** When the live rates were observed (ISO); null unless `live`. */
   asOf: string | null;
+  /** True only when every rate is live. */
   live: boolean;
+  /** Why the rates are not (all) live; null when `live`. */
+  fallback: FxFallback | null;
 }
 
 /**
@@ -24,8 +39,12 @@ export interface FxSnapshot {
  * - One process memo, refreshed at most every 10 minutes (single-flight, 10-min
  *   fetch cache). Callers never wait more than ~300 ms: a stale value is served
  *   while the refresh runs (kept alive with after()), for at most 24 hours from
- *   when it was observed; without one, the fixed table is returned as not live.
- * - After a failed refresh, CoinGecko is not asked again for 5 minutes.
+ *   when it was observed. Without one, live data keeps its live SOL rate with
+ *   the fixed EUR/GBP (`fallback: "fiat_unavailable"`, not live); the
+ *   simulated SOL rate (1 / 182.4) is never mixed into live data while a live
+ *   SOL price exists.
+ * - Calls go through the shared CoinGecko circuit breaker (guard.ts), and
+ *   after a failed refresh CoinGecko is not asked again for 5 minutes.
  *   Nothing here throws into the layout.
  */
 
@@ -57,9 +76,9 @@ function inBand(value: number, band: Band): boolean {
   return Number.isFinite(value) && value > 0 && value >= band.min && value <= band.max;
 }
 
-/** The simulated dataset's table, labelled as not live. */
+/** The simulated dataset's table, labelled as simulated. */
 function simulatedFx(): FxSnapshot {
-  return { rates: { ...FX_RATES }, asOf: null, live: false };
+  return { rates: { ...FX_RATES }, asOf: null, live: false, fallback: "simulated" };
 }
 
 /**
@@ -181,13 +200,36 @@ export function createFxSource(options: FxSourceOptions): FxSource {
     return Promise.race([work.finally(() => clearTimeout(timer)), deadline]);
   }
 
+  /** The live SOL quote, when there is one no older than 24 hours. */
+  function usableSol(nowMs: number): SolQuote | null {
+    return sol && nowMs - sol.atMs <= FX_MAX_STALE_MS ? sol : null;
+  }
+
   function compose(nowMs: number): FxSnapshot | null {
-    if (!fiat || !sol) return null;
-    if (nowMs - fiat.asOfMs > FX_MAX_STALE_MS || nowMs - sol.atMs > FX_MAX_STALE_MS) return null;
+    const solQuote = usableSol(nowMs);
+    if (!fiat || !solQuote) return null;
+    if (nowMs - fiat.asOfMs > FX_MAX_STALE_MS) return null;
     return {
-      rates: { USD: 1, EUR: fiat.EUR, GBP: fiat.GBP, SOL: 1 / sol.priceUsd },
-      asOf: new Date(Math.min(fiat.asOfMs, sol.atMs)).toISOString(),
+      rates: { USD: 1, EUR: fiat.EUR, GBP: fiat.GBP, SOL: 1 / solQuote.priceUsd },
+      asOf: new Date(Math.min(fiat.asOfMs, solQuote.atMs)).toISOString(),
       live: true,
+      fallback: null,
+    };
+  }
+
+  /**
+   * Live data without usable live EUR/GBP: the fixed EUR/GBP with the live SOL
+   * rate. Only when there is no live SOL price either, the whole fixed table,
+   * labelled as unavailable (it is not simulated data).
+   */
+  function fallbackFx(nowMs: number): FxSnapshot {
+    const solQuote = usableSol(nowMs);
+    if (!solQuote) return { rates: { ...FX_RATES }, asOf: null, live: false, fallback: "unavailable" };
+    return {
+      rates: { USD: 1, EUR: FX_RATES.EUR, GBP: FX_RATES.GBP, SOL: 1 / solQuote.priceUsd },
+      asOf: null,
+      live: false,
+      fallback: "fiat_unavailable",
     };
   }
 
@@ -208,20 +250,28 @@ export function createFxSource(options: FxSourceOptions): FxSource {
             else await within(pending, waitMs);
           }
         }
-        return compose(now()) ?? simulatedFx();
+        const answeredAt = now();
+        return compose(answeredAt) ?? fallbackFx(answeredAt);
       } catch (error) {
         log(`[fx] unexpected: ${error instanceof Error ? error.message : String(error)}`);
-        return simulatedFx();
+        try {
+          return fallbackFx(now());
+        } catch {
+          return { rates: { ...FX_RATES }, asOf: null, live: false, fallback: "unavailable" };
+        }
       }
     },
   };
 }
 
-const source = createFxSource({ client: () => coinGeckoFromEnv() });
+// Exchange-rate calls share the process-wide CoinGecko pause (auth failures,
+// rate limits) with market data; the 5-minute retry gate above still applies.
+const source = createFxSource({ client: () => guardedCoinGeckoFromEnv() });
 
 /**
- * Exchange rates for display: live rates on live data, the fixed simulated
- * table otherwise. Answers within ~300 ms and never throws.
+ * Exchange rates for display: live rates on live data (or the labelled
+ * fallback, see `FxFallback`), the fixed simulated table otherwise. Answers
+ * within ~300 ms and never throws.
  */
 export function getFxRates(live: boolean, solPriceUsd: number | null): Promise<FxSnapshot> {
   return source.get(live, solPriceUsd);

@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoinGeckoError, type CoinGeckoClient, type CoinGeckoResult } from "@/lib/data/coingecko/client";
+import { guardClient, resetCoinGeckoPauseForTests } from "@/lib/data/coingecko/guard";
 import { FX_RATES } from "@/lib/currency";
 import {
   createFxSource,
@@ -8,12 +9,28 @@ import {
   FX_MAX_STALE_MS,
   FX_RETRY_AFTER_FAILURE_MS,
   getFxRates,
+  type FxSnapshot,
   type FxSourceOptions,
 } from "@/lib/data/fx";
 
 // Invented fixtures; no test reaches CoinGecko.
 const START = Date.parse("2026-12-08T12:00:00.000Z");
 const OBSERVED = "2026-12-08T11:59:00.000Z";
+
+const SIMULATED: FxSnapshot = { rates: FX_RATES, asOf: null, live: false, fallback: "simulated" };
+const UNAVAILABLE: FxSnapshot = { rates: FX_RATES, asOf: null, live: false, fallback: "unavailable" };
+
+/** Live data without live EUR/GBP: the fixed EUR/GBP with the live SOL rate, not live. */
+function fiatUnavailable(solPriceUsd: number): FxSnapshot {
+  return {
+    rates: { USD: 1, EUR: FX_RATES.EUR, GBP: FX_RATES.GBP, SOL: 1 / solPriceUsd },
+    asOf: null,
+    live: false,
+    fallback: "fiat_unavailable",
+  };
+}
+
+afterEach(() => resetCoinGeckoPauseForTests());
 
 function body(usd: unknown = 100_000, eur: unknown = 92_000, gbp: unknown = 79_000) {
   return { rates: { btc: { value: 1 }, usd: { value: usd }, eur: { value: eur }, gbp: { value: gbp } } };
@@ -86,7 +103,7 @@ describe("FX source", () => {
   it("returns the labelled fixed table on simulated data and never calls CoinGecko", async () => {
     const { source, get } = setup(() => answer());
     const fx = await source.get(false, 250);
-    expect(fx).toEqual({ rates: FX_RATES, asOf: null, live: false });
+    expect(fx).toEqual(SIMULATED);
     expect(get).not.toHaveBeenCalled();
   });
 
@@ -94,6 +111,7 @@ describe("FX source", () => {
     const { source, get } = setup(() => answer());
     const fx = await source.get(true, 250);
     expect(fx.live).toBe(true);
+    expect(fx.fallback).toBeNull();
     expect(fx.asOf).toBe(OBSERVED);
     expect(fx.rates.USD).toBe(1);
     expect(fx.rates.EUR).toBeCloseTo(0.92, 10);
@@ -125,11 +143,12 @@ describe("FX source", () => {
     for (const fx of results) expect(fx.live).toBe(true);
   });
 
-  it("answers with the fixed table when nothing is ready within the wait, and keeps the refresh alive", async () => {
+  it("answers with fixed EUR/GBP and the live SOL rate when nothing is ready within the wait, and keeps the refresh alive", async () => {
     const pending = deferred<CoinGeckoResult<unknown>>();
     const { source, get, keepAlive } = setup(() => pending.promise);
     const first = await source.get(true, 250);
-    expect(first).toEqual({ rates: FX_RATES, asOf: null, live: false });
+    expect(first).toEqual(fiatUnavailable(250));
+    expect(first.rates.SOL).not.toBe(FX_RATES.SOL);
     expect(keepAlive).toHaveBeenCalledTimes(1);
     pending.resolve({ data: body(), fetchedAt: OBSERVED });
     await flush();
@@ -157,11 +176,20 @@ describe("FX source", () => {
   });
 
   describe("fallback order", () => {
-    it("falls back to the fixed table, not live, when the first fetch fails", async () => {
+    it("keeps the live SOL rate with fixed EUR/GBP, not live, when the first fetch fails", async () => {
       const { source, log } = setup(() => Promise.reject(new CoinGeckoError("upstream", "CoinGecko server error 502 (/exchange_rates)")));
       const fx = await source.get(true, 250);
-      expect(fx).toEqual({ rates: FX_RATES, asOf: null, live: false });
+      expect(fx).toEqual(fiatUnavailable(250));
       expect(log).toHaveBeenCalledWith(expect.stringContaining("upstream"));
+    });
+
+    it("keeps following the live SOL price during the pause after a failed refresh", async () => {
+      const { source, get, advance } = setup(() => Promise.reject(new CoinGeckoError("timeout", "timed out")));
+      await source.get(true, 250);
+      advance(60_000);
+      const fx = await source.get(true, 200);
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(fx).toEqual(fiatUnavailable(200));
     });
 
     it("keeps the last good value and its asOf when a refresh fails", async () => {
@@ -200,7 +228,7 @@ describe("FX source", () => {
       // OBSERVED is one minute before START, so this is just past 24 h since the observation.
       advance(FX_MAX_STALE_MS - 60_000 + 1);
       const fx = await source.get(true, 250);
-      expect(fx).toEqual({ rates: FX_RATES, asOf: null, live: false });
+      expect(fx).toEqual(fiatUnavailable(250));
     });
 
     it("waits 5 minutes after a failure before asking CoinGecko again", async () => {
@@ -213,6 +241,24 @@ describe("FX source", () => {
       await source.get(true, 250);
       expect(get).toHaveBeenCalledTimes(2);
     });
+
+    it("shares the CoinGecko pause: no exchange-rate call while other CoinGecko calls are paused", async () => {
+      const market = guardClient({ get: () => Promise.reject(new CoinGeckoError("unauthorized", "CoinGecko rejected the API key")) });
+      await expect(market.get("/coins/markets")).rejects.toThrow();
+      const upstream = vi.fn(() => answer());
+      const log = vi.fn();
+      const source = createFxSource({
+        client: () => guardClient({ get: upstream as unknown as CoinGeckoClient["get"] }),
+        now: () => START,
+        waitMs: 20,
+        keepAlive: vi.fn(),
+        log,
+      });
+      const fx = await source.get(true, 250);
+      expect(upstream).not.toHaveBeenCalled();
+      expect(fx).toEqual(fiatUnavailable(250));
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("paused"));
+    });
   });
 
   describe("SOL price", () => {
@@ -221,9 +267,19 @@ describe("FX source", () => {
       async (price) => {
         const { source } = setup(() => answer());
         const fx = await source.get(true, price);
-        expect(fx).toEqual({ rates: FX_RATES, asOf: null, live: false });
+        // Live data, but no usable rate for SOL: the fixed table, labelled unavailable (not simulated).
+        expect(fx).toEqual(UNAVAILABLE);
       },
     );
+
+    it("stops using a SOL price older than 24 hours", async () => {
+      let fail = false;
+      const { source, advance } = setup(() => (fail ? Promise.reject(new CoinGeckoError("network", "down")) : answer()));
+      await source.get(true, 250);
+      fail = true;
+      advance(FX_MAX_STALE_MS + 1);
+      expect(await source.get(true, null)).toEqual(UNAVAILABLE);
+    });
 
     it("reuses the last good SOL price, and its time, when the current one is missing", async () => {
       const { source, advance } = setup(() => answer(body(), "2026-12-08T12:00:00.000Z"));
@@ -243,12 +299,13 @@ describe("FX source", () => {
       },
       log: () => undefined,
     });
-    await expect(throwing.get(true, 250)).resolves.toEqual({ rates: FX_RATES, asOf: null, live: false });
+    await expect(throwing.get(true, 250)).resolves.toEqual(fiatUnavailable(250));
     const unconfigured = createFxSource({ client: () => null });
-    await expect(unconfigured.get(true, 250)).resolves.toEqual({ rates: FX_RATES, asOf: null, live: false });
+    await expect(unconfigured.get(true, 250)).resolves.toEqual(fiatUnavailable(250));
+    await expect(unconfigured.get(false, 250)).resolves.toEqual(SIMULATED);
   });
 
   it("getFxRates serves the fixed table for simulated data", async () => {
-    await expect(getFxRates(false, 182.4)).resolves.toEqual({ rates: FX_RATES, asOf: null, live: false });
+    await expect(getFxRates(false, 182.4)).resolves.toEqual(SIMULATED);
   });
 });

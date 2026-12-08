@@ -8,6 +8,7 @@ export const metadata: Metadata = {
 };
 
 export default async function AlertsPage() {
-  const { provider } = await getDataSource();
-  return <AlertsClient live={provider.live} />;
+  // Alerts run on the server whenever live data is configured, whatever this visitor chose to view.
+  const { provider, info } = await getDataSource();
+  return <AlertsClient liveAvailable={info.liveAvailable} viewingDemo={!provider.live} />;
 }

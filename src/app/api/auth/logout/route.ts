@@ -1,5 +1,4 @@
 import type { NextRequest } from "next/server";
-import { deleteSubscriptionsForSession } from "@/lib/alerts/store";
 import { clearSessionCookie, sessionToken } from "@/lib/auth/session";
 import { deleteAllSessions, deleteSession } from "@/lib/auth/store";
 import { db } from "@/lib/db/client";
@@ -9,9 +8,10 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * POST /api/auth/logout { everywhere?: true } — ends this browser's session,
- * or with `everywhere: true` every session of the account (all devices) and
- * every device registered for alert notifications.
+ * POST /api/auth/logout { everywhere?: true } — ends this browser's session
+ * (and the alert notifications registered through it), or with
+ * `everywhere: true` every session of the account (all devices) and every
+ * device registered for alert notifications.
  * The cookie is cleared even when the database cannot be reached.
  */
 export async function POST(request: NextRequest) {
@@ -25,11 +25,9 @@ export async function POST(request: NextRequest) {
     const token = await sessionToken();
     if (token) {
       const client = await db();
-      if (everywhere) {
-        // Alert notifications stop on every device too (looked up through this session, so before it is deleted).
-        await deleteSubscriptionsForSession(client, token);
-        await deleteAllSessions(client, token);
-      } else await deleteSession(client, token);
+      // Both remove the matching push subscriptions in the same transaction (src/lib/auth/store.ts).
+      if (everywhere) await deleteAllSessions(client, token);
+      else await deleteSession(client, token);
     }
   } catch (error) {
     console.warn("[auth] could not delete the session on sign-out:", error instanceof Error ? error.message : String(error));

@@ -41,8 +41,6 @@ export function SessionProvider({ user, children }: { user: SessionUser | null; 
   const signOut = useCallback(async (options: { everywhere?: boolean } = {}) => {
     // Push unsaved changes while the session still exists, then stop saving.
     await flushAccountSync();
-    // This device stops receiving the account's alert notifications (a shared computer must not get them).
-    await disablePush().catch(() => undefined);
     const resume = pauseAccountSync();
     const response = await fetch("/api/auth/logout", {
       method: "POST",
@@ -50,9 +48,14 @@ export function SessionProvider({ user, children }: { user: SessionUser | null; 
       body: JSON.stringify(options.everywhere ? { everywhere: true } : {}),
     }).catch(() => null);
     if (!response?.ok) {
+      // Still signed in: sync resumes and alert notifications stay on.
       resume();
       throw new Error("Could not sign out. Check your connection and try again.");
     }
+    // The server deleted this device's push subscription with the session; end the browser's copy too
+    // (a shared computer must not keep the account's alerts). If the browser refuses, the next page
+    // load retries, because nobody is signed in then.
+    await disablePush({ tellServer: false }).catch(() => undefined);
     leaveAccount();
   }, []);
   const value = useMemo(() => ({ user, refresh, signOut }), [user, refresh, signOut]);

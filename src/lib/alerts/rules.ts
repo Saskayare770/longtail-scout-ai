@@ -1,3 +1,4 @@
+import { base58Decode } from "@/lib/auth/crypto";
 import { isCoinId } from "@/lib/data/coingecko/coins";
 import { isSolanaAddress } from "@/lib/data/coingecko/derive";
 import { formatPct } from "@/lib/format";
@@ -17,6 +18,8 @@ import { cleanPlainText } from "@/lib/alerts/text";
  *   once per 12 h per token, and re-arms when |change| < 0.8 × priceMovePct.
  * - Nothing fires while alerts are disabled, and an unknown price (or 24h
  *   change, for move_24h) is never treated as 0: the rule is simply skipped.
+ *   The worker deletes all saved state of an account whose alerts are off
+ *   or that has nothing to check, so switching back on starts armed.
  *
  * All text is built here from numbers and a cleaned symbol; nothing from
  * upstream descriptions or links ever reaches a notification.
@@ -24,6 +27,8 @@ import { cleanPlainText } from "@/lib/alerts/text";
 
 export const ALERT_KINDS = ["price_above", "price_below", "move_24h"] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
+/** Which way the price went: price_above and upward moves are "up", price_below and downward moves "down". */
+export type AlertDirection = "up" | "down";
 
 export const REARM_ABOVE_FACTOR = 0.98;
 export const REARM_BELOW_FACTOR = 1.02;
@@ -70,6 +75,7 @@ export interface FiredAlert {
   url: string;
   price: number;
   threshold: number;
+  direction: AlertDirection;
   /** Notification tag: one visible notification per token and kind. */
   tag: string;
 }
@@ -99,9 +105,26 @@ export function stateKey(tokenId: string, kind: AlertKind): string {
   return `${tokenId}|${kind}`;
 }
 
-/** Token ids that may be priced: CoinGecko coin ids or Solana mints (both checked before any API call). */
+/** A Solana mint: base58 that decodes to exactly 32 bytes (the regex alone admits other lengths). */
+export function isSolanaMint(value: string): boolean {
+  if (!isSolanaAddress(value)) return false;
+  return base58Decode(value)?.length === 32;
+}
+
+/**
+ * Token ids that may be priced: CoinGecko coin ids or Solana mints. This is
+ * only the syntax check; the worker also requires the id to be one the live
+ * data already tracks (knownLiveIds) before it goes upstream.
+ */
 export function isAlertTokenId(tokenId: string): boolean {
-  return isSolanaAddress(tokenId) || isCoinId(tokenId);
+  return isSolanaMint(tokenId) || isCoinId(tokenId);
+}
+
+/** Direction of a fired alert (a move alert follows the sign of the 24h change). */
+export function alertDirection(kind: AlertKind, change24h: number | null): AlertDirection {
+  if (kind === "price_above") return "up";
+  if (kind === "price_below") return "down";
+  return (change24h ?? 0) < 0 ? "down" : "up";
 }
 
 // ---------------------------------------------------------------- parsing synced data
@@ -197,7 +220,17 @@ function buildAlert(target: AlertTarget, kind: AlertKind, price: number, thresho
     title = `${label} moved ${formatPct(change24h ?? 0, { decimals: 1 })} in 24h`;
     body = `Price now ${formatAlertUsd(price)}. Your move alert is set at ${formatPct(threshold, { signed: false, decimals: 1 })}.`;
   }
-  return { tokenId: target.tokenId, kind, title, body, url: tokenPath(target.tokenId), price, threshold, tag: `${kind}:${target.tokenId}` };
+  return {
+    tokenId: target.tokenId,
+    kind,
+    title,
+    body,
+    url: tokenPath(target.tokenId),
+    price,
+    threshold,
+    direction: alertDirection(kind, change24h),
+    tag: `${kind}:${target.tokenId}`,
+  };
 }
 
 // ---------------------------------------------------------------- evaluation

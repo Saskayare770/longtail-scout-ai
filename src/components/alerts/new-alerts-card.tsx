@@ -6,7 +6,7 @@ import { useSessionUser } from "@/components/providers/session-provider";
 
 /** A short "N new alerts" strip with the latest titles; renders nothing when there is nothing new. */
 export function NewAlertsCard() {
-  const feed = useAlertsFeed(useSessionUser() !== null);
+  const feed = useAlertsFeed(useSessionUser()?.id ?? null);
   const unread = feed.events?.filter((event) => !event.read) ?? [];
   if (feed.unread === 0 || unread.length === 0) return null;
   return (

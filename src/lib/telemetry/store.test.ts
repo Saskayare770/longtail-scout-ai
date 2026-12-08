@@ -7,10 +7,12 @@ import {
   ERROR_RETENTION_MS,
   errorFingerprint,
   MAX_ERROR_ROWS,
+  MAX_ERROR_ROWS_PER_SOURCE,
   pruneTelemetry,
   recordError,
   recordView,
   type ErrorReport,
+  type ErrorSource,
 } from "@/lib/telemetry/store";
 
 const DAY = 86_400_000;
@@ -33,6 +35,26 @@ let client: Client;
 async function count(table: string): Promise<number> {
   const result = await client.execute(`SELECT COUNT(*) AS n FROM ${table}`);
   return Number(result.rows[0].n);
+}
+
+async function countSource(source: ErrorSource): Promise<number> {
+  const result = await client.execute({ sql: "SELECT COUNT(*) AS n FROM telemetry_errors WHERE source = ?", args: [source] });
+  return Number(result.rows[0].n);
+}
+
+/** Inserts `rows` fingerprints `${prefix}1…${prefix}rows` for `source`; row i was last seen at `lastSeen + i` (1 is oldest). */
+async function fill(source: ErrorSource, rows: number, { prefix = source[0], occurrences = 1, lastSeen = NOW - DAY } = {}) {
+  await client.execute({
+    sql: `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+          INSERT INTO telemetry_errors (fingerprint, source, kind, route, message, count, first_seen, last_seen)
+          SELECT ? || i, ?, 'Error', '(other)', 'm', ?, ?, ? + i FROM n`,
+    args: [rows, prefix, source, occurrences, lastSeen, lastSeen],
+  });
+}
+
+async function exists(fingerprint: string): Promise<boolean> {
+  const result = await client.execute({ sql: "SELECT 1 FROM telemetry_errors WHERE fingerprint = ?", args: [fingerprint] });
+  return result.rows.length > 0;
 }
 
 beforeEach(async () => {
@@ -88,17 +110,52 @@ describe("recordError", () => {
     expect(Number(rows[0].last_seen)).toBe(NOW);
   });
 
-  it("stops adding new fingerprints at the cap but keeps counting known ones", async () => {
-    await client.execute({
-      sql: `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
-            INSERT INTO telemetry_errors (fingerprint, source, kind, route, message, count, first_seen, last_seen)
-            SELECT 'fp' || i, 'client', 'Error', '(other)', 'm', 1, ?, ? FROM n`,
-      args: [MAX_ERROR_ROWS - 1, NOW, NOW],
-    });
+  it("caps each source separately", () => {
+    expect(MAX_ERROR_ROWS_PER_SOURCE).toEqual({ server: 1_000, client: 1_000 });
+    expect(MAX_ERROR_ROWS).toBe(2_000);
+  });
+
+  it("never lets a flood of client reports block new server errors", async () => {
+    // Recurring client fingerprints at the client cap: nothing on the client side can be evicted.
+    await fill("client", MAX_ERROR_ROWS_PER_SOURCE.client, { occurrences: 3 });
+    expect(await recordError(client, report({ source: "client", message: "one more client error" }), NOW)).toBe("dropped");
+    expect(await recordError(client, report({ source: "server" }), NOW)).toBe("added");
+    expect(await countSource("server")).toBe(1);
+    expect(await countSource("client")).toBe(MAX_ERROR_ROWS_PER_SOURCE.client);
+  });
+
+  it("at a source's cap, evicts its oldest fingerprint seen only once and adds the new one", async () => {
+    await fill("server", 1, { prefix: "srv", lastSeen: NOW - 20 * DAY });
+    await fill("client", MAX_ERROR_ROWS_PER_SOURCE.client, { lastSeen: NOW - 10 * DAY });
+    // The oldest client row has recurred, so it is kept; c2 is the oldest one-off.
+    await client.execute("UPDATE telemetry_errors SET count = 5 WHERE fingerprint = 'c1'");
+
+    expect(await recordError(client, report({ source: "client", message: "brand new" }), NOW)).toBe("replaced");
+    expect(await exists("c1")).toBe(true);
+    expect(await exists("c2")).toBe(false);
+    expect(await exists("c3")).toBe(true);
+    expect(await exists(errorFingerprint(report({ source: "client", message: "brand new" })))).toBe(true);
+    expect(await countSource("client")).toBe(MAX_ERROR_ROWS_PER_SOURCE.client);
+    // The other source is never touched, however old its rows are.
+    expect(await exists("srv1")).toBe(true);
+  });
+
+  it("drops a new fingerprint when every one at the cap has recurred, but keeps counting known ones", async () => {
+    await fill("server", MAX_ERROR_ROWS_PER_SOURCE.server - 1, { occurrences: 2 });
     expect(await recordError(client, report(), NOW)).toBe("added");
+    expect(await recordError(client, report(), NOW)).toBe("counted");
     expect(await recordError(client, report({ message: "new one" }), NOW)).toBe("dropped");
     expect(await recordError(client, report(), NOW)).toBe("counted");
-    expect(await count("telemetry_errors")).toBe(MAX_ERROR_ROWS);
+    expect(await countSource("server")).toBe(MAX_ERROR_ROWS_PER_SOURCE.server);
+  });
+
+  it("trims a source left above its cap by the old shared limit", async () => {
+    await fill("client", MAX_ERROR_ROWS_PER_SOURCE.client + 500);
+    expect(await recordError(client, report({ source: "client", message: "after the upgrade" }), NOW)).toBe("replaced");
+    expect(await countSource("client")).toBe(MAX_ERROR_ROWS_PER_SOURCE.client);
+    // The newest rows survive; the oldest one-offs went first.
+    expect(await exists(`c${MAX_ERROR_ROWS_PER_SOURCE.client + 500}`)).toBe(true);
+    expect(await exists("c1")).toBe(false);
   });
 });
 

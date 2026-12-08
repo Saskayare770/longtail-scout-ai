@@ -77,9 +77,9 @@ cp .env.example .env.local
 | `SMTP_HOST` / `SMTP_PORT` / `MAIL_FROM` | No | Defaults: `smtp.gmail.com`, `465`, `Longtail Scout <SMTP_USER>`. |
 | `AUTH_DEV_CODES` | No | `true` prints sign-in codes in the server terminal when SMTP is not set up. Local testing only; ignored when `SITE_URL` is set. |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | No | Web Push keys for alerts. Leave empty: a key pair is generated once and stored in the database. |
-| `VAPID_SUBJECT` | No | Contact the push services see (`https:` URL or `mailto:`). Default: `SITE_URL`, then the app's sender address. |
+| `VAPID_SUBJECT` | No | Contact the push services see (`https:` URL or `mailto:`). Default: `SITE_URL`, then the project's repository URL. |
 | `ALERTS_WORKER` / `ALERT_INTERVAL_MINUTES` | No | `off` stops the in-process alert check; minutes between checks (default 5). |
-| `CRON_SECRET` | Serverless hosting | Secret (16+ characters) for the scheduled `GET /api/cron/alerts` on hosts without a long-running server. |
+| `CRON_SECRET` | Serverless hosting | Secret (16+ characters) for the scheduled `GET /api/cron/alerts` on hosts without a long-running server (schedule it every `ALERT_INTERVAL_MINUTES`). |
 | `TRUSTED_PROXY_HOPS` | For hosting | How many proxies append to X-Forwarded-For (default 1). |
 | `LIBSQL_URL` / `LIBSQL_AUTH_TOKEN` | For hosting | Accounts database. Empty means a local SQLite file at `data/app.db` (gitignored). A hosted deploy needs a libSQL server such as Turso. |
 | `SITE_URL` | For hosting | Public https address; used for link previews, robots.txt and sitemap.xml, and switches off `AUTH_DEV_CODES`. |

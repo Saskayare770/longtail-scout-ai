@@ -13,7 +13,7 @@ import { cleanPlainText } from "@/lib/alerts/text";
 export const MAX_ENDPOINT_LENGTH = 2_048;
 export const LABEL_MAX = 60;
 
-/** Google's web-push paths (FCM / legacy GCM). */
+/** Google's web-push paths (FCM / legacy GCM) on android.googleapis.com. */
 const GOOGLE_PUSH_PATH = /^\/(?:fcm\/send|wp|gcm\/send)\/[^/]/;
 
 function isSubdomainOf(host: string, domain: string): boolean {
@@ -34,9 +34,10 @@ export function isAllowedPushEndpoint(endpoint: unknown): endpoint is string {
   if (url.port !== "" && url.port !== "443") return false;
   if (url.pathname.length < 2) return false;
   const host = url.hostname.toLowerCase();
-  // Chrome, Edge (Chromium), Opera, Samsung Internet, Android.
+  // Chrome, Edge (Chromium), Opera, Samsung Internet, Android. Only Google's two push
+  // hosts: other googleapis.com hosts (storage, APIs) must never receive our requests.
   if (host === "fcm.googleapis.com") return true;
-  if (isSubdomainOf(host, "googleapis.com")) return GOOGLE_PUSH_PATH.test(url.pathname);
+  if (host === "android.googleapis.com") return GOOGLE_PUSH_PATH.test(url.pathname);
   // Firefox.
   if (host === "updates.push.services.mozilla.com" || isSubdomainOf(host, "push.services.mozilla.com")) return true;
   // Safari (macOS, iOS/iPadOS home-screen apps): web.push.apple.com and regional hosts.
@@ -88,7 +89,13 @@ export interface PushSubscriptionInput {
 }
 
 export type ParsedSubscription =
-  | { ok: true; subscription: PushSubscriptionInput; label: string | null }
+  | {
+      ok: true;
+      subscription: PushSubscriptionInput;
+      label: string | null;
+      /** The VAPID public key the browser subscribed with (unpadded base64url), when it sent one. */
+      applicationServerKey: string | null;
+    }
   | { ok: false; reason: "invalid" | "unsupported_endpoint" | "invalid_keys" };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -96,8 +103,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Reads `{ subscription: { endpoint, keys: { p256dh, auth } }, label? }`
- * (the shape of PushSubscription.toJSON()). Keys are stored without padding.
+ * Reads `{ subscription: { endpoint, keys: { p256dh, auth } }, label?,
+ * applicationServerKey? }` (the subscription is PushSubscription.toJSON();
+ * `applicationServerKey` is the base64url VAPID public key the browser
+ * subscribed with). Keys are stored without padding.
  */
 export function parseSubscriptionBody(body: unknown): ParsedSubscription {
   if (!isRecord(body) || !isRecord(body.subscription)) return { ok: false, reason: "invalid" };
@@ -105,9 +114,13 @@ export function parseSubscriptionBody(body: unknown): ParsedSubscription {
   if (typeof endpoint !== "string" || !isRecord(keys)) return { ok: false, reason: "invalid" };
   if (!isAllowedPushEndpoint(endpoint)) return { ok: false, reason: "unsupported_endpoint" };
   if (!isValidP256dh(keys.p256dh) || !isValidAuthSecret(keys.auth)) return { ok: false, reason: "invalid_keys" };
+  const serverKey = body.applicationServerKey;
+  // Same format as the browser's own key: a P-256 point, 65 bytes uncompressed.
+  if (serverKey !== undefined && serverKey !== null && !isValidP256dh(serverKey)) return { ok: false, reason: "invalid_keys" };
   return {
     ok: true,
     subscription: { endpoint, p256dh: keys.p256dh.replace(/=+$/, ""), auth: keys.auth.replace(/=+$/, "") },
     label: cleanLabel(body.label),
+    applicationServerKey: typeof serverKey === "string" ? serverKey.replace(/=+$/, "") : null,
   };
 }

@@ -66,8 +66,8 @@ export function LoginClient({ next }: { next: string }) {
 
         <p className="border-t border-line pt-3 text-[10.5px] leading-relaxed text-dim">
           Signing in stores your email or wallet address, your name and photo if you add them, and the data you choose to
-          keep (watchlist, settings, research history). You can delete your account and all of it at any time from your
-          profile.
+          keep (watchlist, settings, research history, alert history, and the devices where you turn on notifications).
+          You can delete your account and all of it at any time from your profile.
         </p>
       </Card>
     </div>

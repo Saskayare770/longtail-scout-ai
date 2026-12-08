@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, RangeInput } from "@/components/ui/controls";
+import { useSessionUser } from "@/components/providers/session-provider";
 import { DEFAULT_WEIGHTS, FACTOR_META, FACTOR_ORDER, isDefaultWeights, validateWeights } from "@/lib/score";
 import type { ScoreWeights } from "@/lib/types";
 
@@ -20,6 +21,8 @@ export function ScoreWeightsEditor({
   onApply: (weights: ScoreWeights) => void;
 }) {
   const [draft, setDraft] = useState<ScoreWeights>(saved);
+  // Weights live in preferences, which account sync saves when signed in (null outside the provider, e.g. tests).
+  const signedIn = useSessionUser() !== null;
   const validation = validateWeights(draft);
   const changed = FACTOR_ORDER.some((key) => draft[key] !== saved[key]);
 
@@ -67,7 +70,10 @@ export function ScoreWeightsEditor({
       </div>
 
       <p className="pb-3 text-[10px] leading-snug text-dim">
-        Weights must add up to 100%. They change how tokens are scored and ranked on every screen in this browser.
+        Weights must add up to 100%. They change how tokens are scored and ranked on every screen{" "}
+        {signedIn
+          ? "in this browser, and are saved to your account so every device where you sign in uses them."
+          : "in this browser. Sign in to keep them in your account on every device."}{" "}
         Factors without data are left out and the score is rescaled; below 60% coverage a token is not scored. The
         Longtail Score is a research indicator, not a probability of profit or an investment recommendation.
       </p>

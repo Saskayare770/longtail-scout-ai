@@ -32,6 +32,11 @@ describe("push endpoint allow-list (SSRF guard)", () => {
       "https://fcm.googleapis.com.evil.example/fcm/send/abc",
       "https://evilgoogleapis.com/fcm/send/abc",
       "https://storage.googleapis.com/bucket/object",
+      // Only Google's two push hosts, even with a push-like path.
+      "https://storage.googleapis.com/fcm/send/abc",
+      "https://evil.googleapis.com/wp/abc",
+      "https://firebase.googleapis.com/fcm/send/abc",
+      "https://android.googleapis.com/upload/storage/v1/b",
       "https://googleapis.com/fcm/send/abc",
       "https://user:pass@fcm.googleapis.com/fcm/send/abc",
       "https://fcm.googleapis.com:8443/fcm/send/abc",
@@ -83,7 +88,17 @@ describe("parseSubscriptionBody", () => {
     const keys = browserKeys();
     const endpoint = "https://fcm.googleapis.com/fcm/send/abc";
     const parsed = parseSubscriptionBody({ subscription: { endpoint, expirationTime: null, keys: { ...keys, auth: `${keys.auth}==` } }, label: "  Chrome on   Windows " });
-    expect(parsed).toEqual({ ok: true, subscription: { endpoint, p256dh: keys.p256dh, auth: keys.auth }, label: "Chrome on Windows" });
+    expect(parsed).toEqual({ ok: true, subscription: { endpoint, p256dh: keys.p256dh, auth: keys.auth }, label: "Chrome on Windows", applicationServerKey: null });
+  });
+
+  it("reads the optional server key the browser subscribed with", () => {
+    const keys = browserKeys();
+    const serverKey = browserKeys().p256dh;
+    const subscription = { endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys };
+    expect(parseSubscriptionBody({ subscription, applicationServerKey: `${serverKey}=` })).toMatchObject({ ok: true, applicationServerKey: serverKey });
+    expect(parseSubscriptionBody({ subscription, applicationServerKey: null })).toMatchObject({ ok: true, applicationServerKey: null });
+    expect(parseSubscriptionBody({ subscription, applicationServerKey: "not a key" })).toEqual({ ok: false, reason: "invalid_keys" });
+    expect(parseSubscriptionBody({ subscription, applicationServerKey: 42 })).toEqual({ ok: false, reason: "invalid_keys" });
   });
 
   it("says why a body is refused", () => {

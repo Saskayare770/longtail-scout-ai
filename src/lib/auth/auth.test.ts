@@ -1,7 +1,7 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 import { createClient, type Client } from "@libsql/client";
 import { beforeEach, describe, expect, it } from "vitest";
-import { base58Decode, sixDigitCode, verifySolanaSignature } from "@/lib/auth/crypto";
+import { base58Decode, sha256Hex, sixDigitCode, verifySolanaSignature } from "@/lib/auth/crypto";
 import {
   CODE_TTL_MS,
   checkLoginCode,
@@ -241,6 +241,43 @@ describe("account store", () => {
     expect(await userForSession(client, tablet.token, now)).toBeNull();
     expect((await userForSession(client, someoneElse.token, now))?.id).toBe(b.user.id);
     expect(await deleteAllSessions(client, "unknown-token-unknown-token")).toBe(0);
+  });
+
+  it("ends a session's alert devices together with the session", async () => {
+    const a = await signInWith(client, { email: "a@example.com" }, null, now);
+    const b = await signInWith(client, { email: "b@example.com" }, null, now);
+    if (!a.ok || !b.ok) throw new Error("expected accounts");
+    const device = async (userId: string, token: string, name: string) => {
+      await client.execute({
+        sql: "INSERT INTO push_subscriptions (id, user_id, session_id, vapid_key, endpoint, p256dh, auth, created_at) VALUES (?, ?, ?, 'k', ?, 'p', 'a', ?)",
+        args: [name, userId, sha256Hex(token), `https://fcm.googleapis.com/fcm/send/${name}`, now],
+      });
+    };
+    const devices = async () => (await client.execute("SELECT id FROM push_subscriptions ORDER BY id")).rows.map((row) => String(row.id));
+    const laptop = await createSession(client, a.user.id, now);
+    const phone = await createSession(client, a.user.id, now);
+    const tablet = await createSession(client, a.user.id, now);
+    const other = await createSession(client, b.user.id, now);
+    await device(a.user.id, laptop.token, "laptop");
+    await device(a.user.id, phone.token, "phone");
+    await device(a.user.id, tablet.token, "tablet");
+    await device(b.user.id, other.token, "other");
+
+    await deleteSession(client, laptop.token);
+    expect(await devices()).toEqual(["other", "phone", "tablet"]);
+    expect(await deleteOtherSessions(client, a.user.id, phone.token)).toBe(1);
+    expect(await devices()).toEqual(["other", "phone"]);
+
+    // An expired session is removed at lookup, with its device.
+    const old = await createSession(client, a.user.id, now - SESSION_TTL_MS - 1);
+    await device(a.user.id, old.token, "old");
+    expect(await userForSession(client, old.token, now)).toBeNull();
+    expect(await devices()).toEqual(["other", "phone"]);
+
+    expect(await deleteAllSessions(client, phone.token)).toBe(1);
+    expect(await devices()).toEqual(["other"]);
+    await deleteUser(client, b.user.id);
+    expect(await devices()).toEqual([]);
   });
 
   it("returns the avatar version so only the current URL is cached", async () => {

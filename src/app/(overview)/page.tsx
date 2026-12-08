@@ -27,13 +27,15 @@ function optionalWithin<T>(promise: Promise<T>, ms: number): Promise<T | null> {
 
 export default async function OverviewPage() {
   const { provider } = await getDataSource();
-  const [market, tokens, signals, research, listings] = await Promise.all([
+  const [market, tokens, signals, research, listings, status] = await Promise.all([
     provider.getMarket(),
     provider.getTokens(),
     provider.getSignals(),
     provider.getResearchRuns(),
     // Optional here: if it fails or is slow, the card says so instead of holding up the page.
     optionalWithin(provider.getNewListings(), LAUNCH_FEED_WAIT_MS),
+    // Cheap (no upstream calls): lets the page say "delayed"/"partial" instead of plain "live".
+    provider.getStatus(),
   ]);
 
   return (
@@ -45,6 +47,7 @@ export default async function OverviewPage() {
       launches={listings ? forListings(listings.slice(0, 4)) : null}
       launchCount={listings ? listings.length : null}
       launchesAsOf={listings?.[0]?.dataAsOf ?? null}
+      freshness={{ stale: status.stale, partial: status.partial }}
     />
   );
 }

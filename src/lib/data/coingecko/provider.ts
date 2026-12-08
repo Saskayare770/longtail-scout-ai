@@ -3,7 +3,8 @@ import "server-only";
 import { unstable_cache } from "next/cache";
 import { after } from "next/server";
 import { cache } from "react";
-import { CoinGeckoError, type CoinGeckoClient, type CoinGeckoErrorKind } from "@/lib/data/coingecko/client";
+import { CoinGeckoError, type CoinGeckoClient } from "@/lib/data/coingecko/client";
+import { guardClient } from "@/lib/data/coingecko/guard";
 import {
   coinChartWindows,
   coinDetailFrom,
@@ -241,32 +242,7 @@ function logUpstream(source: string, error: unknown): void {
   console.warn(`[${source}] ${kind}: ${message}`);
 }
 
-/**
- * Circuit breaker: after an auth failure or a rate limit that outlasted the
- * client's retries, CoinGecko calls pause briefly instead of piling up.
- */
-let coinGeckoPausedUntil = 0;
-const PAUSE_MS: Partial<Record<CoinGeckoErrorKind, number>> = { unauthorized: 5 * 60_000, rate_limited: 60_000 };
-
-function guardClient(client: CoinGeckoClient): CoinGeckoClient {
-  return {
-    async get<T>(...args: Parameters<CoinGeckoClient["get"]>) {
-      if (Date.now() < coinGeckoPausedUntil) {
-        throw new CoinGeckoError("rate_limited", `CoinGecko calls paused after repeated errors (${args[0]})`);
-      }
-      try {
-        return await client.get<T>(...args);
-      } catch (error) {
-        if (error instanceof CoinGeckoError) {
-          const pause = PAUSE_MS[error.kind];
-          if (pause) coinGeckoPausedUntil = Math.max(coinGeckoPausedUntil, Date.now() + pause);
-          logUpstream("coingecko", error);
-        }
-        throw error;
-      }
-    },
-  };
-}
+/** The CoinGecko pause is shared with exchange rates and alerts (src/lib/data/coingecko/guard.ts). */
 
 type JsonData = { data?: unknown; included?: unknown };
 
@@ -321,11 +297,84 @@ function sectorMapLoader(client: CoinGeckoClient) {
 }
 
 function dailyMintMap(client: CoinGeckoClient, waitMs: number) {
-  return within(once("mint-map", () => mintMapLoader(client)()), waitMs);
+  return within(once("mint-map", () => mintMapLoader(client)().then(rememberKnown("mintMap"))), waitMs);
 }
 
 function dailySectorMap(client: CoinGeckoClient, waitMs: number) {
   return within(once("sector-map", () => sectorMapLoader(client)()), waitMs);
+}
+
+// ---------------------------------------------------------------- known live ids (read-only)
+
+/**
+ * What the live data has already loaded, kept on globalThis: background jobs
+ * started from src/instrumentation.ts can get their own copy of this module,
+ * and must still see what page renders loaded. Filled only as a side effect
+ * of normal loading (universe builds, the New feed, the daily mint map).
+ */
+interface KnownSources {
+  universe: readonly Token[] | null;
+  listings: readonly NewListing[] | null;
+  mintMap: Readonly<Record<string, string>> | null;
+  index: { from: readonly unknown[]; coinIds: Set<string>; mints: Set<string> } | null;
+}
+
+const KNOWN_KEY = Symbol.for("longtail-scout.provider.known-ids");
+
+function knownSources(): KnownSources {
+  const holder = globalThis as unknown as Record<symbol, KnownSources | undefined>;
+  return (holder[KNOWN_KEY] ??= { universe: null, listings: null, mintMap: null, index: null });
+}
+
+/** Records a freshly loaded source (passes the value through unchanged). */
+function rememberKnown<K extends "universe" | "listings" | "mintMap">(key: K) {
+  return <T extends NonNullable<KnownSources[K]>>(value: T): T => {
+    knownSources()[key] = value;
+    return value;
+  };
+}
+
+/**
+ * Read-only known-id check for background jobs (price alerts): is this a coin
+ * id (tracked universe or daily Solana mint map) or a Solana mint (universe,
+ * New feed or mint map) the live data already knows? Answers only from what
+ * this server has in memory and never calls upstream; null while nothing has
+ * been loaded yet (then nothing can be confirmed).
+ */
+/**
+ * For background jobs on a server nobody has visited yet (cold start, idle
+ * self-hosted server, serverless cron): loads the daily coin→mint map — one
+ * /coins/list call per day, shared with the pages through once() — so
+ * knownLiveIds() can confirm tracked coins and mints without a full universe
+ * build. Waits at most `waitMs`; never throws.
+ */
+export async function warmKnownLiveIds(client: CoinGeckoClient, waitMs = 20_000): Promise<void> {
+  await dailyMintMap(client, waitMs).catch(() => null);
+}
+
+export function knownLiveIds(): ((id: string) => boolean) | null {
+  const sources = knownSources();
+  if (!sources.universe && !sources.listings && !sources.mintMap) return null;
+  const from = [sources.universe, sources.listings, sources.mintMap];
+  let index = sources.index;
+  if (!index || index.from.some((value, position) => value !== from[position])) {
+    const coinIds = new Set<string>();
+    const mints = new Set<string>();
+    for (const token of sources.universe ?? []) {
+      if (isSolanaAddress(token.id)) mints.add(token.id);
+      else if (isCoinId(token.id)) coinIds.add(token.id);
+      if (token.mint && isSolanaAddress(token.mint)) mints.add(token.mint);
+    }
+    for (const listing of sources.listings ?? []) if (isSolanaAddress(listing.address)) mints.add(listing.address);
+    for (const [coinId, mint] of Object.entries(sources.mintMap ?? {})) {
+      coinIds.add(coinId);
+      mints.add(mint);
+    }
+    index = { from, coinIds, mints };
+    sources.index = index;
+  }
+  const { coinIds, mints } = index;
+  return (id) => (isSolanaAddress(id) ? mints.has(id) : coinIds.has(id));
 }
 
 // ---------------------------------------------------------------- universe
@@ -543,6 +592,7 @@ const loadUniverse = cache(async (client: CoinGeckoClient): Promise<Token[]> => 
   try {
     const built = await once("universe", () => buildUniverse(client));
     universeMemo = { value: built.tokens, at: Date.now(), complete: built.complete, listComplete: built.listComplete };
+    rememberKnown("universe")(built.tokens);
     universeFailing = false;
     return built.tokens;
   } catch (error) {
@@ -886,6 +936,7 @@ function refreshListings(client: CoinGeckoClient, dex: DexScreenerClient): Promi
   return once("new-listings", async () => {
     const value = await buildNewListings(client, dex);
     listingsMemo = { value, at: Date.now() };
+    rememberKnown("listings")(value);
     return value;
   });
 }
@@ -958,7 +1009,7 @@ async function loadMarket(client: CoinGeckoClient): Promise<MarketSnapshot> {
 }
 
 export function createCoinGeckoProvider(rawClient: CoinGeckoClient, dex: DexScreenerClient): DataProvider {
-  const client = guardClient(rawClient);
+  const client = guardClient(rawClient, (error) => logUpstream("coingecko", error));
   return {
     id: "coingecko",
     label: "Live market data",

@@ -1,8 +1,7 @@
-import type { CoinGeckoClient } from "@/lib/data/coingecko/client";
+import { CoinGeckoError, type CoinGeckoClient, type CoinGeckoErrorKind } from "@/lib/data/coingecko/client";
 import { isCoinId } from "@/lib/data/coingecko/coins";
-import { isSolanaAddress } from "@/lib/data/coingecko/derive";
 import { toNumber } from "@/lib/data/coingecko/normalize";
-import type { Quote } from "@/lib/alerts/rules";
+import { isSolanaMint, type Quote } from "@/lib/alerts/rules";
 
 /**
  * Live prices for alert checks, as cheaply as possible:
@@ -10,12 +9,15 @@ import type { Quote } from "@/lib/alerts/rules";
  * - Solana mints → /onchain/simple/networks/solana/token_price/<addresses>
  *   (≤ 30 per call, with the 24h change when the endpoint reports it)
  *
- * Every id is validated (isCoinId / isSolanaAddress) right before it is put
- * in a request; anything else never goes upstream. A run prices at most
- * MAX_IDS_PER_RUN tokens (MAX_MINTS_PER_RUN of them mints), most-watched
- * first. Any failed call rejects the whole fetch, so a run never alerts on
- * partial data; quotes from a response older than QUOTE_MAX_AGE_MS are
- * treated as unknown.
+ * Every id is validated (isCoinId / isSolanaMint) right before it is put in
+ * a request; anything else never goes upstream. The worker hands over only
+ * ids the live data already tracks. A run prices at most MAX_IDS_PER_RUN
+ * tokens (MAX_MINTS_PER_RUN of them mints), most-watched first.
+ *
+ * A failed call costs only its own batch (those tokens have no quote this
+ * run, so their rules are skipped); only credential or rate-limit errors
+ * (STOP_KINDS) stop the whole fetch. Quotes from a response older than
+ * QUOTE_MAX_AGE_MS are treated as unknown.
  */
 
 export const COIN_BATCH = 250;
@@ -44,7 +46,7 @@ export function planQuotes(ids: readonly string[]): QuotePlan {
   for (const id of ids) {
     if (seen.has(id)) continue;
     seen.add(id);
-    const mint = isSolanaAddress(id);
+    const mint = isSolanaMint(id);
     if (!mint && !isCoinId(id)) continue;
     if (coinIds.length + mints.length >= MAX_IDS_PER_RUN || (mint && mints.length >= MAX_MINTS_PER_RUN)) {
       overCap.push(id);
@@ -131,25 +133,71 @@ export function parseOnchainPrice(data: unknown, mints: readonly string[]): Map<
   return out;
 }
 
-async function pool<T>(tasks: ReadonlyArray<() => Promise<T>>, limit: number): Promise<T[]> {
-  const results: T[] = new Array(tasks.length);
+/**
+ * Errors that stop the whole price check (and pause the worker): the key is
+ * refused, or CoinGecko is rate limiting us (also what the shared circuit
+ * breaker throws while paused). Anything else costs only the failed batch.
+ */
+export const STOP_KINDS: ReadonlySet<CoinGeckoErrorKind> = new Set(["unauthorized", "forbidden", "rate_limited", "not_configured"]);
+
+export function stopsPriceCheck(error: unknown): error is CoinGeckoError {
+  return error instanceof CoinGeckoError && STOP_KINDS.has(error.kind);
+}
+
+export interface QuoteFetch {
+  quotes: Map<string, Quote>;
+  /** Calls that failed without stopping the check (their tokens have no quote this run). */
+  failedBatches: number;
+  /** Calls never started because the run's time budget ran out. */
+  skippedBatches: number;
+  /** First batch failure, for the log line (kind + message, never credentials). */
+  firstError: unknown;
+}
+
+export interface FetchQuotesOptions {
+  /** No new call starts at or after this time (per `clock`). */
+  deadline?: number;
+  /** Real clock for the deadline (tests). */
+  clock?: () => number;
+}
+
+/**
+ * Runs the calls `limit` at a time. A stopping error (stopsPriceCheck) lets
+ * running calls finish, starts no more and rejects; any other failure only
+ * loses that call's quotes. Past the deadline no call starts.
+ */
+async function runBatches(
+  tasks: ReadonlyArray<() => Promise<Map<string, Quote>>>,
+  limit: number,
+  canStart: () => boolean,
+): Promise<QuoteFetch> {
+  const out: QuoteFetch = { quotes: new Map(), failedBatches: 0, skippedBatches: 0, firstError: null };
   let next = 0;
-  let failed = false;
+  let stop: { error: unknown } | null = null;
   async function worker(): Promise<void> {
-    // After a failure no further calls start: the run is skipped anyway.
-    while (next < tasks.length && !failed) {
+    while (next < tasks.length && stop === null) {
+      if (!canStart()) {
+        out.skippedBatches += tasks.length - next;
+        next = tasks.length;
+        return;
+      }
       const index = next;
       next += 1;
       try {
-        results[index] = await tasks[index]();
+        for (const [id, quote] of await tasks[index]()) out.quotes.set(id, quote);
       } catch (error) {
-        failed = true;
-        throw error;
+        if (stopsPriceCheck(error)) {
+          stop ??= { error };
+          return;
+        }
+        out.failedBatches += 1;
+        out.firstError ??= error;
       }
     }
   }
   await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, () => worker()));
-  return results;
+  if (stop !== null) throw (stop as { error: unknown }).error;
+  return out;
 }
 
 function fresh(fetchedAt: string, now: number): boolean {
@@ -157,8 +205,14 @@ function fresh(fetchedAt: string, now: number): boolean {
   return Number.isFinite(at) && at >= now - QUOTE_MAX_AGE_MS;
 }
 
-/** Fetches quotes for a plan. Rejects when any call fails (the caller skips the run). */
-export async function fetchQuotes(client: CoinGeckoClient, plan: QuotePlan, now = Date.now()): Promise<Map<string, Quote>> {
+/**
+ * Fetches quotes for a plan. One failed batch (bad request, not found,
+ * outage, timeout) leaves only its tokens unpriced; credential and
+ * rate-limit errors reject (the caller skips the run and pauses).
+ */
+export async function fetchQuotes(client: CoinGeckoClient, plan: QuotePlan, now = Date.now(), options: FetchQuotesOptions = {}): Promise<QuoteFetch> {
+  const clock = options.clock ?? Date.now;
+  const deadline = options.deadline;
   const tasks: Array<() => Promise<Map<string, Quote>>> = [];
   for (const batch of coinBatches(plan.coinIds)) {
     // Validated again here: nothing but a coin id reaches the query string.
@@ -174,8 +228,8 @@ export async function fetchQuotes(client: CoinGeckoClient, plan: QuotePlan, now 
     });
   }
   for (const batch of mintBatches(plan.mints)) {
-    // Base58 only: safe as a path segment.
-    const mints = batch.filter(isSolanaAddress);
+    // Base58 that decodes to 32 bytes only: safe as a path segment.
+    const mints = batch.filter(isSolanaMint);
     if (mints.length === 0) continue;
     tasks.push(async () => {
       const result = await client.get<unknown>(
@@ -186,7 +240,5 @@ export async function fetchQuotes(client: CoinGeckoClient, plan: QuotePlan, now 
       return fresh(result.fetchedAt, now) ? parseOnchainPrice(result.data, mints) : new Map();
     });
   }
-  const quotes = new Map<string, Quote>();
-  for (const part of await pool(tasks, CONCURRENCY)) for (const [id, quote] of part) quotes.set(id, quote);
-  return quotes;
+  return runBatches(tasks, CONCURRENCY, () => deadline === undefined || clock() < deadline);
 }

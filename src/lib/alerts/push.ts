@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { Client } from "@libsql/client";
 import { generateVAPIDKeys, sendNotification, type PushSubscription, type RequestOptions } from "web-push";
 import {
@@ -6,11 +6,12 @@ import {
   getAppSecret,
   listSubscriptions,
   markPushDelivered,
+  pruneUndeliverable,
   putAppSecretOnce,
   recordPushFailure,
 } from "@/lib/alerts/store";
 import { endpointHost, isAllowedPushEndpoint } from "@/lib/alerts/subscription";
-import { siteUrl } from "@/lib/site";
+import packageJson from "../../../package.json";
 
 /**
  * Web Push delivery (VAPID). Keys come from VAPID_PUBLIC_KEY /
@@ -18,10 +19,14 @@ import { siteUrl } from "@/lib/site";
  * generated once and kept in app_secrets. The private key is never logged
  * or returned; only the public key leaves the server (GET /api/push/key).
  *
- * Endpoints are re-checked against the push-service allow-list before every
- * send. 404/410 from the push service means the browser dropped the
- * subscription, so the row is deleted; other failures are counted and the
- * row is dropped after MAX_PUSH_FAILURES.
+ * Only devices bound to a live session and subscribed with the current
+ * public key are sent to (others are deleted first). Endpoints are re-checked
+ * against the push-service allow-list before every send. 404/410 from the
+ * push service means the browser dropped the subscription, so the row is
+ * deleted; other permanent refusals (4xx except 429) are counted, at most
+ * once per device per run, and the row is dropped after MAX_PUSH_FAILURES.
+ * Network errors, timeouts, 429 and 5xx are the push service's problem and
+ * never count against the device.
  */
 
 export interface VapidKeys {
@@ -40,9 +45,19 @@ export interface PushPayload {
 
 export type PushSender = (subscription: PushSubscription, payload: string, options: RequestOptions) => Promise<unknown>;
 
+/** Shared by every send of one alert run: devices that already failed in this run are not tried (or counted) again. */
+export interface PushRun {
+  failed: Set<string>;
+}
+
+export function newPushRun(): PushRun {
+  return { failed: new Set() };
+}
+
 export const PUSH_TTL_SECONDS = 3_600;
 const PUSH_TIMEOUT_MS = 10_000;
 const VAPID_SECRET_NAME = "vapid_keys";
+const TOPIC_SECRET_NAME = "push_topic_key";
 const FALLBACK_SUBJECT = "mailto:alerts@localhost.invalid";
 
 function base64urlBytes(value: string | undefined): number {
@@ -62,7 +77,7 @@ export function vapidKeysFromEnv(env: Record<string, string | undefined> = proce
   const privateKey = env.VAPID_PRIVATE_KEY?.trim();
   if (!publicKey && !privateKey) return null;
   const keys = { publicKey: publicKey ?? "", privateKey: privateKey ?? "" };
-  if (isKeyPair(keys)) return keys;
+  if (isKeyPair(keys)) return { publicKey: keys.publicKey.replace(/=+$/, ""), privateKey: keys.privateKey.replace(/=+$/, "") };
   if (!warnedEnv) {
     warnedEnv = true;
     console.warn("[alerts] VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY must both be set to a valid key pair; using the generated keys instead.");
@@ -91,43 +106,79 @@ async function loadOrCreateKeys(client: Client): Promise<VapidKeys> {
   return stored;
 }
 
-/** The VAPID key pair in use (environment first, else generated once and stored). */
-export function getVapidKeys(client: Client, env: Record<string, string | undefined> = process.env): Promise<VapidKeys> {
-  const fromEnv = vapidKeysFromEnv(env);
-  if (fromEnv) return Promise.resolve(fromEnv);
-  let pending = storedKeys.get(client);
+/** Caches one promise per database client; a failed load is forgotten so the next call retries. */
+function memoPerClient<T>(cache: WeakMap<Client, Promise<T>>, client: Client, load: () => Promise<T>): Promise<T> {
+  let pending = cache.get(client);
   if (!pending) {
-    pending = loadOrCreateKeys(client);
-    storedKeys.set(client, pending);
-    pending.catch(() => storedKeys.delete(client));
+    pending = load();
+    cache.set(client, pending);
+    pending.catch(() => cache.delete(client));
   }
   return pending;
 }
 
+/** The VAPID key pair in use (environment first, else generated once and stored). */
+export function getVapidKeys(client: Client, env: Record<string, string | undefined> = process.env): Promise<VapidKeys> {
+  const fromEnv = vapidKeysFromEnv(env);
+  if (fromEnv) return Promise.resolve(fromEnv);
+  return memoPerClient(storedKeys, client, () => loadOrCreateKeys(client));
+}
+
+function httpsUrl(raw: unknown): URL | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  try {
+    const url = new URL(raw.trim());
+    return url.protocol === "https:" && !url.username && !url.password ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The project's public repository page (package.json `homepage`, else `repository`), https only. */
+export function projectUrl(pkg: { homepage?: unknown; repository?: unknown } = packageJson): string | null {
+  const repository = typeof pkg.repository === "string" ? pkg.repository : (pkg.repository as { url?: unknown } | undefined)?.url;
+  for (const raw of [pkg.homepage, typeof repository === "string" ? repository.replace(/^git\+/, "").replace(/\.git$/, "") : null]) {
+    const url = httpsUrl(raw);
+    if (url) return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+  }
+  return null;
+}
+
 /**
  * Contact for push services (VAPID `sub`): VAPID_SUBJECT (https: or mailto:),
- * else the public SITE_URL, else mailto:SMTP_USER, else a placeholder.
+ * else the public SITE_URL (https), else the project's public repository URL,
+ * else a placeholder. Never a mailbox taken from other settings (SMTP_USER is
+ * the sign-in mailer, not a public contact).
  */
-export function vapidSubject(env: Record<string, string | undefined> = process.env): string {
+export function vapidSubject(env: Record<string, string | undefined> = process.env, project: string | null = projectUrl()): string {
   const explicit = env.VAPID_SUBJECT?.trim();
   if (explicit) {
     if (/^mailto:[^\s@]+@[^\s@]+$/.test(explicit)) return explicit;
-    try {
-      if (new URL(explicit).protocol === "https:") return explicit;
-    } catch {
-      // fall through
-    }
+    if (httpsUrl(explicit)) return explicit;
   }
-  const site = siteUrl();
+  const site = httpsUrl(env.SITE_URL);
   if (site) return site.origin;
-  const smtpUser = env.SMTP_USER?.trim();
-  if (smtpUser && /^[^\s@:]+@[^\s@]+\.[^\s@]+$/.test(smtpUser)) return `mailto:${smtpUser}`;
-  return FALLBACK_SUBJECT;
+  return project ?? FALLBACK_SUBJECT;
 }
 
-/** Push-service topic (≤ 32 base64url chars) derived from the tag, so queued messages for the same alert collapse. */
-function topicFor(tag: string): string {
-  return createHash("sha256").update(tag).digest("base64url").slice(0, 32);
+const topicKeys = new WeakMap<Client, Promise<string>>();
+
+/** Server secret for push topics, generated once and kept in app_secrets (first writer wins). */
+function topicKey(client: Client): Promise<string> {
+  return memoPerClient(topicKeys, client, async () => {
+    const existing = await getAppSecret(client, TOPIC_SECRET_NAME);
+    if (existing && existing.length >= 32) return existing;
+    return putAppSecretOnce(client, TOPIC_SECRET_NAME, randomBytes(32).toString("base64url"));
+  });
+}
+
+/**
+ * Push-service topic (≤ 32 base64url chars), so queued messages for the same
+ * alert collapse. Push services can read it, so it is a keyed hash: without
+ * the server secret nobody can tell which token or alert kind it stands for.
+ */
+export function topicFor(secret: string, tag: string): string {
+  return createHmac("sha256", secret).update(`push-topic:${tag}`).digest("base64url").slice(0, 32);
 }
 
 /** Tags stay within the service worker's 64 characters; long ones keep a hash so two tokens never share a tag. */
@@ -146,6 +197,18 @@ function statusOf(error: unknown): number | null {
   return typeof status === "number" ? status : null;
 }
 
+/**
+ * - gone: 404/410, the browser dropped the subscription → delete now.
+ * - refused: another 4xx except 429 (bad keys, VAPID mismatch, payload refused) → counts against the device.
+ * - transient: network error, timeout, 429, 5xx → the push service's problem, never counted.
+ */
+export function pushFailureKind(error: unknown): "gone" | "refused" | "transient" {
+  const status = statusOf(error);
+  if (status === 404 || status === 410) return "gone";
+  if (status !== null && status >= 400 && status < 500 && status !== 429) return "refused";
+  return "transient";
+}
+
 const lastLogged = new Map<string, number>();
 function logPushFailure(endpoint: string, error: unknown, now: number): void {
   const status = statusOf(error);
@@ -162,23 +225,28 @@ export interface PushOptions {
   now?: number;
   send?: PushSender;
   env?: Record<string, string | undefined>;
+  /** The alert run this send belongs to (a device that failed earlier in the run is skipped). */
+  run?: PushRun;
 }
 
-/** Sends one notification to every device of the user. Never throws for a single device's failure. */
+/** Sends one notification to every deliverable device of the user. Never throws for a single device's failure. */
 export async function pushToUser(client: Client, userId: string, payload: PushPayload, options: PushOptions = {}): Promise<{ sent: number; failed: number }> {
-  const subscriptions = await listSubscriptions(client, userId);
-  if (subscriptions.length === 0) return { sent: 0, failed: 0 };
   const env = options.env ?? process.env;
   const send = options.send ?? sendNotification;
   const now = options.now ?? Date.now();
+  const run = options.run ?? newPushRun();
   const keys = await getVapidKeys(client, env);
+  // Devices of ended/expired sessions or of another server key are removed, never contacted.
+  await pruneUndeliverable(client, userId, keys.publicKey, now);
+  const subscriptions = (await listSubscriptions(client, userId)).filter((subscription) => !run.failed.has(subscription.id));
+  if (subscriptions.length === 0) return { sent: 0, failed: 0 };
   const clean = cleanPayload(payload);
   const body = JSON.stringify(clean);
   const requestOptions: RequestOptions = {
     vapidDetails: { subject: vapidSubject(env), publicKey: keys.publicKey, privateKey: keys.privateKey },
     TTL: PUSH_TTL_SECONDS,
     urgency: "normal",
-    topic: topicFor(clean.tag),
+    topic: topicFor(await topicKey(client), clean.tag),
     timeout: PUSH_TIMEOUT_MS,
   };
 
@@ -192,10 +260,12 @@ export async function pushToUser(client: Client, userId: string, payload: PushPa
         await send({ endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } }, body, requestOptions);
       } catch (error) {
         logPushFailure(subscription.endpoint, error, now);
-        const status = statusOf(error);
+        // Not tried again in this run, so it is counted at most once per run.
+        run.failed.add(subscription.id);
         try {
-          if (status === 404 || status === 410) await deleteSubscriptionById(client, subscription.id);
-          else await recordPushFailure(client, subscription.id);
+          const kind = pushFailureKind(error);
+          if (kind === "gone") await deleteSubscriptionById(client, subscription.id);
+          else if (kind === "refused") await recordPushFailure(client, subscription.id);
         } catch {
           // Bookkeeping is best effort; the next send tries again.
         }

@@ -14,7 +14,7 @@ import { formatRelativeTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 function KindIcon({ event }: { event: AlertEvent }) {
-  const down = event.kind === "price_below" || (event.kind === "move_24h" && event.body.includes("-"));
+  const down = event.direction === "down";
   return (
     <span
       aria-hidden
@@ -30,10 +30,15 @@ function KindIcon({ event }: { event: AlertEvent }) {
   );
 }
 
-export function AlertsClient({ live }: { live: boolean }) {
+/**
+ * `liveAvailable`: the server has live market data configured, so its alert
+ * check runs (whatever this visitor views). `viewingDemo`: this visitor chose
+ * the simulated dataset.
+ */
+export function AlertsClient({ liveAvailable, viewingDemo }: { liveAvailable: boolean; viewingDemo: boolean }) {
   const user = useSessionUser();
   const router = useRouter();
-  const feed = useAlertsFeed(user !== null);
+  const feed = useAlertsFeed(user?.id ?? null);
   const { preferences } = usePreferences();
   const { items } = useWatchlist();
   const withLevels = items.filter((item) => item.alertAbove !== null || item.alertBelow !== null).length;
@@ -53,9 +58,13 @@ export function AlertsClient({ live }: { live: boolean }) {
         }
       />
 
-      {!live ? (
+      {!liveAvailable ? (
         <p className="rounded-lg border border-amber/20 bg-amber/[0.06] px-3 py-2 text-[11px] leading-relaxed text-amber">
-          You are viewing simulated demo data. Alerts only run on live market data, so nothing fires in the demo.
+          Alerts are off on this server: it has no live market data configured, and alerts never fire on simulated data.
+        </p>
+      ) : viewingDemo ? (
+        <p className="rounded-lg border border-line bg-glass/[0.03] px-3 py-2 text-[11px] leading-relaxed text-muted">
+          You are viewing simulated demo data. Alerts still run on live prices on the server, so they fire on real market moves.
         </p>
       ) : null}
 
@@ -103,7 +112,12 @@ export function AlertsClient({ live }: { live: boolean }) {
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-2">
                         <span className={cn("truncate text-[12.5px]", event.read ? "text-muted" : "font-semibold text-ink")}>{event.title}</span>
-                        {!event.read ? <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-label="New" /> : null}
+                        {!event.read ? (
+                          <>
+                            <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-hidden />
+                            <span className="sr-only">New</span>
+                          </>
+                        ) : null}
                       </span>
                       {event.body ? <span className="mt-0.5 block text-[11px] leading-relaxed text-muted">{event.body}</span> : null}
                     </span>

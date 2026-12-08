@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Client, InStatement } from "@libsql/client";
 import { sha256Hex } from "@/lib/auth/crypto";
-import { ALERT_KINDS, stateKey, type AlertKind, type AlertState, type FiredAlert, type StateChange } from "@/lib/alerts/rules";
+import { alertDirection, ALERT_KINDS, stateKey, type AlertDirection, type AlertKind, type AlertState, type FiredAlert, type StateChange } from "@/lib/alerts/rules";
 import type { PushSubscriptionInput } from "@/lib/alerts/subscription";
 
 /**
@@ -11,7 +11,7 @@ import type { PushSubscriptionInput } from "@/lib/alerts/subscription";
 
 export const MAX_SUBSCRIPTIONS_PER_USER = 10;
 export const MAX_EVENTS_PER_USER = 100;
-/** Failed sends (other than 404/410) after which a subscription is dropped. */
+/** Permanent push-service refusals (4xx other than 404/410/429) after which a subscription is dropped. */
 export const MAX_PUSH_FAILURES = 5;
 
 // ---------------------------------------------------------------- push subscriptions
@@ -19,6 +19,10 @@ export const MAX_PUSH_FAILURES = 5;
 export interface StoredSubscription {
   id: string;
   userId: string;
+  /** sessions.id (SHA-256 of the session token) of the sign-in that registered the device. */
+  sessionId: string | null;
+  /** VAPID public key the device subscribed with. */
+  vapidKey: string | null;
   endpoint: string;
   p256dh: string;
   auth: string;
@@ -28,37 +32,71 @@ export interface StoredSubscription {
   failures: number;
 }
 
+/** Who a device is registered for: the account, the session that registered it and the server key it subscribed with. */
+export interface SubscriptionOwner {
+  userId: string;
+  /** sessions.id of the caller's current session (SHA-256 of the cookie token). */
+  sessionId: string;
+  /** The VAPID public key in use when the browser registered. */
+  vapidKey: string;
+}
+
 export function subscriptionId(endpoint: string): string {
   return sha256Hex(endpoint);
 }
 
 /**
- * Registers (or refreshes) a device. The same endpoint registered by another
- * account moves to that account. Keeps the user's most recently registered
- * or working MAX_SUBSCRIPTIONS_PER_USER devices.
+ * Registers (or refreshes) a device for the caller's current session. The
+ * same endpoint registered by another account (or session) moves there.
+ * Re-registering keeps the failure count unless the account, the browser's
+ * keys or the server key changed. Nothing is stored when the session is no
+ * longer valid (signed out meanwhile): returns false then. Keeps the user's
+ * most recently registered or working MAX_SUBSCRIPTIONS_PER_USER devices.
  */
 export async function saveSubscription(
   client: Client,
-  userId: string,
+  owner: SubscriptionOwner,
   subscription: PushSubscriptionInput,
   label: string | null,
   now = Date.now(),
-): Promise<void> {
-  await client.batch(
+): Promise<boolean> {
+  const { userId, sessionId, vapidKey } = owner;
+  const [saved] = await client.batch(
     [
       {
-        sql: `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, label, created_at, last_ok_at, failures)
-              VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0)
+        sql: `INSERT INTO push_subscriptions (id, user_id, session_id, vapid_key, endpoint, p256dh, auth, label, created_at, last_ok_at, failures)
+              SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0
+              WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ? AND expires_at > ?)
               ON CONFLICT(id) DO UPDATE SET
                 created_at = CASE WHEN push_subscriptions.user_id = excluded.user_id THEN push_subscriptions.created_at ELSE excluded.created_at END,
                 last_ok_at = CASE WHEN push_subscriptions.user_id = excluded.user_id THEN push_subscriptions.last_ok_at ELSE NULL END,
                 label = CASE WHEN excluded.label IS NOT NULL OR push_subscriptions.user_id != excluded.user_id THEN excluded.label ELSE push_subscriptions.label END,
+                failures = CASE
+                  WHEN push_subscriptions.user_id = excluded.user_id
+                    AND push_subscriptions.p256dh = excluded.p256dh
+                    AND push_subscriptions.auth = excluded.auth
+                    AND push_subscriptions.vapid_key IS excluded.vapid_key
+                  THEN push_subscriptions.failures ELSE 0 END,
                 user_id = excluded.user_id,
+                session_id = excluded.session_id,
+                vapid_key = excluded.vapid_key,
                 endpoint = excluded.endpoint,
                 p256dh = excluded.p256dh,
-                auth = excluded.auth,
-                failures = 0`,
-        args: [subscriptionId(subscription.endpoint), userId, subscription.endpoint, subscription.p256dh, subscription.auth, label, now],
+                auth = excluded.auth`,
+        args: [
+          subscriptionId(subscription.endpoint),
+          userId,
+          sessionId,
+          vapidKey,
+          subscription.endpoint,
+          subscription.p256dh,
+          subscription.auth,
+          label,
+          now,
+          sessionId,
+          userId,
+          now,
+        ],
       },
       {
         sql: `DELETE FROM push_subscriptions WHERE user_id = ? AND id NOT IN (
@@ -70,11 +108,14 @@ export async function saveSubscription(
     ],
     "write",
   );
+  return saved.rowsAffected > 0;
 }
 
 interface SubscriptionRow {
   id: string;
   user_id: string;
+  session_id: string | null;
+  vapid_key: string | null;
   endpoint: string;
   p256dh: string;
   auth: string;
@@ -86,12 +127,15 @@ interface SubscriptionRow {
 
 export async function listSubscriptions(client: Client, userId: string): Promise<StoredSubscription[]> {
   const result = await client.execute({
-    sql: "SELECT id, user_id, endpoint, p256dh, auth, label, created_at, last_ok_at, failures FROM push_subscriptions WHERE user_id = ? ORDER BY created_at, rowid",
+    sql: `SELECT id, user_id, session_id, vapid_key, endpoint, p256dh, auth, label, created_at, last_ok_at, failures
+          FROM push_subscriptions WHERE user_id = ? ORDER BY created_at, rowid`,
     args: [userId],
   });
   return (result.rows as unknown as SubscriptionRow[]).map((row) => ({
     id: String(row.id),
     userId: String(row.user_id),
+    sessionId: row.session_id === null ? null : String(row.session_id),
+    vapidKey: row.vapid_key === null ? null : String(row.vapid_key),
     endpoint: String(row.endpoint),
     p256dh: String(row.p256dh),
     auth: String(row.auth),
@@ -100,6 +144,26 @@ export async function listSubscriptions(client: Client, userId: string): Promise
     lastOkAt: row.last_ok_at === null ? null : Number(row.last_ok_at),
     failures: Number(row.failures),
   }));
+}
+
+/**
+ * Deletes the user's devices that must never be sent to: not bound to a
+ * session, bound to a session that ended or expired, or subscribed with
+ * another server key than `vapidKey` (the push service would refuse them).
+ * Returns how many were removed.
+ */
+export async function pruneUndeliverable(client: Client, userId: string, vapidKey: string, now = Date.now()): Promise<number> {
+  const result = await client.execute({
+    sql: `DELETE FROM push_subscriptions WHERE user_id = ? AND (
+            session_id IS NULL OR vapid_key IS NULL OR vapid_key != ?
+            OR NOT EXISTS (
+              SELECT 1 FROM sessions s
+              WHERE s.id = push_subscriptions.session_id AND s.user_id = push_subscriptions.user_id AND s.expires_at > ?
+            )
+          )`,
+    args: [userId, vapidKey, now],
+  });
+  return result.rowsAffected;
 }
 
 /** Removes one of the caller's own devices (another account's row with the same endpoint is left alone). */
@@ -120,14 +184,8 @@ export async function deleteUserSubscriptions(client: Client, userId: string): P
   return result.rowsAffected;
 }
 
-/** "Sign out everywhere": removes every device of the user who owns this session token. Run before the sessions are deleted. */
-export async function deleteSubscriptionsForSession(client: Client, token: string): Promise<number> {
-  const result = await client.execute({
-    sql: "DELETE FROM push_subscriptions WHERE user_id = (SELECT user_id FROM sessions WHERE id = ?)",
-    args: [sha256Hex(token)],
-  });
-  return result.rowsAffected;
-}
+// Ending sessions removes their devices in the same transaction: see deleteSession, deleteOtherSessions,
+// deleteAllSessions, userForSession (expired) and deleteUser in src/lib/auth/store.ts.
 
 export async function markPushDelivered(client: Client, id: string, now = Date.now()): Promise<void> {
   await client.execute({ sql: "UPDATE push_subscriptions SET last_ok_at = ?, failures = 0 WHERE id = ?", args: [now, id] });
@@ -158,18 +216,27 @@ export interface AlertEvent {
   url: string;
   price: number | null;
   threshold: number | null;
+  /** "up" (price_above, upward move) or "down" (price_below, downward move). */
+  direction: AlertDirection;
   /** ISO time. */
   createdAt: string;
   read: boolean;
+}
+
+/** Stored direction, or (rows written before the column existed) derived from the kind and, for moves, the title's sign. */
+function directionOf(kind: AlertKind, stored: unknown, title: string): AlertDirection {
+  if (stored === "up" || stored === "down") return stored;
+  if (kind !== "move_24h") return alertDirection(kind, null);
+  return /moved\s*[-−]/.test(title) ? "down" : "up";
 }
 
 function eventStatements(userId: string, fired: readonly FiredAlert[], now: number): InStatement[] {
   if (fired.length === 0) return [];
   return [
     ...fired.map((alert) => ({
-      sql: `INSERT INTO alert_events (id, user_id, token_id, kind, title, body, url, price, threshold, created_at, read_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-      args: [randomUUID(), userId, alert.tokenId, alert.kind, alert.title, alert.body, alert.url, alert.price, alert.threshold, now],
+      sql: `INSERT INTO alert_events (id, user_id, token_id, kind, title, body, url, price, threshold, direction, created_at, read_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+      args: [randomUUID(), userId, alert.tokenId, alert.kind, alert.title, alert.body, alert.url, alert.price, alert.threshold, alert.direction, now],
     })),
     {
       sql: `DELETE FROM alert_events WHERE user_id = ? AND id NOT IN (
@@ -182,7 +249,7 @@ function eventStatements(userId: string, fired: readonly FiredAlert[], now: numb
 
 export async function listAlertEvents(client: Client, userId: string, limit: number): Promise<AlertEvent[]> {
   const result = await client.execute({
-    sql: `SELECT id, token_id, kind, title, body, url, price, threshold, created_at, read_at FROM alert_events
+    sql: `SELECT id, token_id, kind, title, body, url, price, threshold, direction, created_at, read_at FROM alert_events
           WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`,
     args: [userId, Math.max(1, Math.min(MAX_EVENTS_PER_USER, Math.floor(limit)))],
   });
@@ -195,21 +262,27 @@ export async function listAlertEvents(client: Client, userId: string, limit: num
     url: string;
     price: number | null;
     threshold: number | null;
+    direction: string | null;
     created_at: number;
     read_at: number | null;
   };
-  return (result.rows as unknown as Row[]).map((row) => ({
-    id: String(row.id),
-    tokenId: String(row.token_id),
-    kind: row.kind as AlertKind,
-    title: String(row.title),
-    body: String(row.body),
-    url: String(row.url),
-    price: row.price === null ? null : Number(row.price),
-    threshold: row.threshold === null ? null : Number(row.threshold),
-    createdAt: new Date(Number(row.created_at)).toISOString(),
-    read: row.read_at !== null,
-  }));
+  return (result.rows as unknown as Row[]).map((row) => {
+    const kind = row.kind as AlertKind;
+    const title = String(row.title);
+    return {
+      id: String(row.id),
+      tokenId: String(row.token_id),
+      kind,
+      title,
+      body: String(row.body),
+      url: String(row.url),
+      price: row.price === null ? null : Number(row.price),
+      threshold: row.threshold === null ? null : Number(row.threshold),
+      direction: directionOf(kind, row.direction, title),
+      createdAt: new Date(Number(row.created_at)).toISOString(),
+      read: row.read_at !== null,
+    };
+  });
 }
 
 export async function countUnread(client: Client, userId: string): Promise<number> {
@@ -235,22 +308,38 @@ export async function markAlertsRead(client: Client, userId: string, which: read
 
 // ---------------------------------------------------------------- alert state
 
-export async function loadAlertState(client: Client, userId: string): Promise<Map<string, AlertState>> {
-  const result = await client.execute({
-    sql: "SELECT token_id, kind, armed, last_fired_at, threshold FROM alert_state WHERE user_id = ?",
-    args: [userId],
-  });
-  const out = new Map<string, AlertState>();
-  type Row = { token_id: string; kind: string; armed: number; last_fired_at: number | null; threshold: number | null };
+/** Every account's saved arming state in one query: userId → (stateKey → state). Unknown kinds are skipped. */
+export async function loadAllAlertState(client: Client): Promise<Map<string, Map<string, AlertState>>> {
+  const result = await client.execute("SELECT user_id, token_id, kind, armed, last_fired_at, threshold FROM alert_state");
+  const out = new Map<string, Map<string, AlertState>>();
+  type Row = { user_id: string; token_id: string; kind: string; armed: number; last_fired_at: number | null; threshold: number | null };
   for (const row of result.rows as unknown as Row[]) {
+    const userId = String(row.user_id);
+    let state = out.get(userId);
+    if (!state) {
+      state = new Map();
+      out.set(userId, state);
+    }
     if (!(ALERT_KINDS as readonly string[]).includes(String(row.kind))) continue;
-    out.set(stateKey(String(row.token_id), row.kind as AlertKind), {
+    state.set(stateKey(String(row.token_id), row.kind as AlertKind), {
       armed: Number(row.armed) === 1,
       lastFiredAt: row.last_fired_at === null ? null : Number(row.last_fired_at),
       threshold: row.threshold === null ? null : Number(row.threshold),
     });
   }
   return out;
+}
+
+const DELETE_CHUNK = 200;
+
+/** Forgets all arming state of these accounts (alerts off, or nothing left to check), so the next alert starts armed. */
+export async function deleteAlertStateForUsers(client: Client, userIds: readonly string[]): Promise<void> {
+  const statements: InStatement[] = [];
+  for (let index = 0; index < userIds.length; index += DELETE_CHUNK) {
+    const chunk = userIds.slice(index, index + DELETE_CHUNK);
+    statements.push({ sql: `DELETE FROM alert_state WHERE user_id IN (${chunk.map(() => "?").join(", ")})`, args: [...chunk] });
+  }
+  if (statements.length > 0) await client.batch(statements, "write");
 }
 
 function stateStatements(userId: string, changes: readonly StateChange[]): InStatement[] {
@@ -331,6 +420,14 @@ export async function putAppSecretOnce(client: Client, name: string, value: stri
   return (await getAppSecret(client, name)) ?? value;
 }
 
+/** Stores (or replaces) a small server-side value. */
+export async function putAppSecret(client: Client, name: string, value: string): Promise<void> {
+  await client.execute({
+    sql: "INSERT INTO app_secrets (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+    args: [name, value],
+  });
+}
+
 const LEASE_NAME = "alerts_run_lease";
 
 /**
@@ -346,7 +443,10 @@ export async function acquireRunLease(client: Client, now: number, holdMs: numbe
   return result.rowsAffected === 1;
 }
 
-/** Frees the lease, keeping the next run at least `spacingMs` after this one started. */
+/**
+ * Frees the lease, keeping the next run (in any process) from starting before
+ * `startedAt + spacingMs` — the worker passes the interval minus a small slack.
+ */
 export async function releaseRunLease(client: Client, startedAt: number, spacingMs: number): Promise<void> {
   await client.execute({ sql: "UPDATE app_secrets SET value = ? WHERE name = ?", args: [String(startedAt + spacingMs), LEASE_NAME] });
 }

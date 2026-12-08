@@ -5,11 +5,15 @@ import { useChartAnimation } from "@/components/charts/use-chart-animation";
 import { useMemo } from "react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { describeSeries, hourlyAxisLabels, isoDayLabel, type TimeAxisLabels } from "@/components/charts/price-chart";
-import { formatCompact } from "@/lib/format";
-import type { MarketPoint } from "@/lib/types";
+import { formatMoneyCompact, formatPrice } from "@/lib/format";
+import type { Currency, MarketPoint } from "@/lib/types";
 
 interface CapChartProps {
   data: MarketPoint[];
+  /** Display currency; the series is stored in USD and converted for the tooltip, axis and text alternative. */
+  currency: Currency;
+  /** "price" formats with price precision (live data charts the SOL price); "money" is compact cap/volume. */
+  valueKind?: "price" | "money";
   color?: string;
   /** Optional second colour: the line fades from `color` to `colorTo` left to right. */
   colorTo?: string;
@@ -20,8 +24,8 @@ interface CapChartProps {
   metric?: "cap" | "volume";
 }
 
-/** "$72.71", "$412.8B" — the figure shown in the tooltip and the text alternative. */
-const formatValue = (value: number) => `$${formatCompact(value)}`;
+/** Approximate width of one 9.5px JetBrains Mono character, for sizing the value axis. */
+const AXIS_CHAR_PX = 5.8;
 
 function ChartTooltip({
   active,
@@ -29,6 +33,7 @@ function ChartTooltip({
   label,
   seriesLabel,
   tooltips,
+  format,
 }: {
   active?: boolean;
   payload?: ReadonlyArray<{ value?: number | string }>;
@@ -36,13 +41,14 @@ function ChartTooltip({
   seriesLabel: string;
   /** Tooltip heading per point; `label` is the point index. */
   tooltips: readonly string[];
+  format: (valueUsd: number) => string;
 }) {
   if (!active || !payload?.length) return null;
-  const value = Number(payload[0]?.value ?? 0);
+  const value = Number(payload[0]?.value);
   return (
     <div className="rounded-lg border border-line-strong bg-panel/95 px-2.5 py-2 shadow-2xl backdrop-blur">
       <p className="text-[9.5px] uppercase tracking-[0.12em] text-dim">{tooltips[Number(label)] ?? ""}</p>
-      <p className="num mt-0.5 font-mono text-[12.5px] font-medium text-ink">{formatValue(value)}</p>
+      <p className="num mt-0.5 font-mono text-[12.5px] font-medium text-ink">{Number.isFinite(value) ? format(value) : "—"}</p>
       <p className="text-[9.5px] text-dim">{seriesLabel}</p>
     </div>
   );
@@ -58,7 +64,22 @@ function capAxisLabels(data: MarketPoint[]): TimeAxisLabels {
 }
 
 
-export function CapChart({ data, color = "var(--color-brand)", colorTo, seriesLabel, height = 210, metric = "cap" }: CapChartProps) {
+export function CapChart({
+  data,
+  currency,
+  valueKind = "money",
+  color = "var(--color-brand)",
+  colorTo,
+  seriesLabel,
+  height = 210,
+  metric = "cap",
+}: CapChartProps) {
+  // "$72.71" / "€66.97" for a price, "$412.8B" / "◎ 2.26B" for cap and volume, in the display currency.
+  const formatValue = useMemo(
+    () => (valueKind === "price" ? (value: number) => formatPrice(value, currency) : (value: number) => formatMoneyCompact(value, currency)),
+    [valueKind, currency],
+  );
+  const formatTick = useMemo(() => (value: number) => formatMoneyCompact(value, currency), [currency]);
   const axis = useMemo(() => capAxisLabels(data), [data]);
   // The x value is the point index; tick and tooltip text come from `axis`.
   const series = useMemo(
@@ -73,11 +94,16 @@ export function CapChart({ data, color = "var(--color-brand)", colorTo, seriesLa
   const summary = useMemo(() => {
     const range = axis.tooltips.length > 1 ? `, ${axis.tooltips[0]} to ${axis.tooltips[axis.tooltips.length - 1]}` : "";
     return describeSeries(`${name}${range}`, series.map((point) => point.value), formatValue);
-  }, [axis, series, name]);
+  }, [axis, series, name, formatValue]);
 
   const animate = useChartAnimation();
   const min = Math.min(...series.map((item) => item.value));
   const max = Math.max(...series.map((item) => item.value));
+  // Currency symbols ("◎ ", "€") make tick labels wider than "$": size the axis to the longest end label.
+  const axisWidth =
+    series.length > 0
+      ? Math.min(64, Math.max(44, Math.ceil(Math.max(formatTick(min).length, formatTick(max).length) * AXIS_CHAR_PX) + 6))
+      : 44;
   const gradientId = `cap-grad-${color.replace(/[^a-z0-9]/gi, "")}`;
   const strokeId = `${gradientId}-stroke`;
   // A flat series has a zero-height box, where an SVG gradient stroke would not render.
@@ -116,11 +142,11 @@ export function CapChart({ data, color = "var(--color-brand)", colorTo, seriesLa
             tick={{ fill: "var(--color-dim)", fontSize: 9.5, fontFamily: "var(--font-jetbrains)" }}
             tickLine={false}
             axisLine={false}
-            width={44}
-            tickFormatter={(value: number) => `$${formatCompact(value, 1)}`}
+            width={axisWidth}
+            tickFormatter={formatTick}
           />
           <Tooltip
-            content={<ChartTooltip seriesLabel={name} tooltips={axis.tooltips} />}
+            content={<ChartTooltip seriesLabel={name} tooltips={axis.tooltips} format={formatValue} />}
             cursor={{ stroke: "color-mix(in srgb, var(--color-glass) 18%, transparent)", strokeDasharray: "3 3" }}
           />
           <Area

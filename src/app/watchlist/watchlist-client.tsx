@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { PageIntro } from "@/components/ui/page-intro";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -49,6 +49,53 @@ function thresholdUsd(raw: string, currency: Currency): number | null {
 const THRESHOLD_INPUT_CLASS =
   "num h-6 w-16 rounded-md bg-glass/[0.04] px-1.5 font-mono text-[10px] text-ink outline-none ring-1 ring-inset ring-line focus:ring-accent/40 pointer-coarse:h-9 pointer-coarse:w-[4.5rem] pointer-coarse:text-[11px]";
 
+/**
+ * One alert level, typed in the display currency. Levels are stored, compared
+ * and notified in USD, so outside USD the stored USD value is shown under the
+ * input (a line below, not beside, so a phone row does not grow wider).
+ */
+function ThresholdField({
+  direction,
+  valueUsd,
+  currency,
+  tokenSymbol,
+  onChange,
+}: {
+  direction: "above" | "below";
+  valueUsd: number | null;
+  currency: Currency;
+  tokenSymbol: string;
+  onChange: (valueUsd: number | null) => void;
+}) {
+  const usdNoteId = useId();
+  const showUsd = currency !== "USD" && valueUsd !== null;
+  return (
+    <label className="flex flex-col items-end gap-0.5">
+      <span className="flex items-center gap-1">
+        <span className="text-[9px] tracking-[0.08em] text-dim">
+          {direction === "above" ? "↑" : "↓"} {CURRENCY_SYMBOL[currency]}
+        </span>
+        <input
+          type="number"
+          step="any"
+          value={thresholdInput(valueUsd, currency)}
+          onChange={(event) => onChange(thresholdUsd(event.target.value, currency))}
+          placeholder={direction}
+          aria-label={`Alert ${direction} price for ${tokenSymbol}, in ${currency}`}
+          aria-describedby={showUsd ? usdNoteId : undefined}
+          className={THRESHOLD_INPUT_CLASS}
+        />
+      </span>
+      {showUsd ? (
+        <span id={usdNoteId} className="num font-mono text-[9px] leading-none text-dim">
+          ≈ {formatPrice(valueUsd, "USD")}
+          <span className="sr-only"> stored in US dollars; alerts compare and notify in USD</span>
+        </span>
+      ) : null}
+    </label>
+  );
+}
+
 export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
   const tokens = useScoredTokens(baseTokens);
   const { items, remove, updateItem, ready } = useWatchlist();
@@ -57,7 +104,6 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
   const { push } = useToast();
   const [query, setQuery] = useState("");
   const currency = preferences.currency;
-  const currencySymbol = CURRENCY_SYMBOL[currency];
   const filtering = query.trim() !== "";
 
   const { rows, unresolved, resolvedCount } = useMemo(() => {
@@ -152,7 +198,11 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line p-3.5">
           <CardHeader
             title="Saved tokens"
-            hint={`Notes and thresholds save automatically · thresholds in ${currency}`}
+            hint={
+              currency === "USD"
+                ? "Notes and thresholds save automatically · thresholds in USD"
+                : `Notes and thresholds save automatically · typed in ${currency}, stored in USD: alerts compare and notify in USD`
+            }
           />
           <div className="w-full sm:w-56">
             <TextInput
@@ -228,34 +278,20 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
                     <ScorePill score={token.score.total} grade={token.score.grade} />
 
                     <div className="ml-auto flex items-center gap-1.5">
-                      <label className="flex items-center gap-1">
-                        <span className="text-[9px] tracking-[0.08em] text-dim">↑ {currencySymbol}</span>
-                        <input
-                          type="number"
-                          step="any"
-                          value={thresholdInput(item.alertAbove, currency)}
-                          onChange={(event) =>
-                            updateItem(item.tokenId, { alertAbove: thresholdUsd(event.target.value, currency) })
-                          }
-                          placeholder="above"
-                          aria-label={`Alert above price for ${token.symbol}, in ${currency}`}
-                          className={THRESHOLD_INPUT_CLASS}
-                        />
-                      </label>
-                      <label className="flex items-center gap-1">
-                        <span className="text-[9px] tracking-[0.08em] text-dim">↓ {currencySymbol}</span>
-                        <input
-                          type="number"
-                          step="any"
-                          value={thresholdInput(item.alertBelow, currency)}
-                          onChange={(event) =>
-                            updateItem(item.tokenId, { alertBelow: thresholdUsd(event.target.value, currency) })
-                          }
-                          placeholder="below"
-                          aria-label={`Alert below price for ${token.symbol}, in ${currency}`}
-                          className={THRESHOLD_INPUT_CLASS}
-                        />
-                      </label>
+                      <ThresholdField
+                        direction="above"
+                        valueUsd={item.alertAbove}
+                        currency={currency}
+                        tokenSymbol={token.symbol}
+                        onChange={(alertAbove) => updateItem(item.tokenId, { alertAbove })}
+                      />
+                      <ThresholdField
+                        direction="below"
+                        valueUsd={item.alertBelow}
+                        currency={currency}
+                        tokenSymbol={token.symbol}
+                        onChange={(alertBelow) => updateItem(item.tokenId, { alertBelow })}
+                      />
                       <Button
                         size="xs"
                         variant="ghost"

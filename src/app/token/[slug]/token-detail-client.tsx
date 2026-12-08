@@ -422,7 +422,8 @@ export function TokenDetailClient({
                   ) : (
                     <>
                       <p className="mx-auto max-w-md text-[11.5px] leading-relaxed text-muted">
-                        AI research runs only when you ask, and past runs are kept in your browser on the AI Research page. The server sends this
+                        AI research runs only when you ask. Past runs are listed on the AI Research page and kept in this browser, and in
+                        your account when you are signed in. The server sends this
                         token&apos;s verified market data, score and risk checks to an AI service, and every statement in the
                         answer must cite the facts it used.
                       </p>
