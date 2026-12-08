@@ -308,6 +308,10 @@ export async function deleteUser(client: Client, userId: string): Promise<void> 
     [
       { sql: "DELETE FROM sessions WHERE user_id = ?", args: [userId] },
       { sql: "DELETE FROM user_data WHERE user_id = ?", args: [userId] },
+      // Alerts (src/lib/alerts/schema.ts): devices, the in-app list and arming state.
+      { sql: "DELETE FROM push_subscriptions WHERE user_id = ?", args: [userId] },
+      { sql: "DELETE FROM alert_events WHERE user_id = ?", args: [userId] },
+      { sql: "DELETE FROM alert_state WHERE user_id = ?", args: [userId] },
       { sql: "DELETE FROM users WHERE id = ?", args: [userId] },
     ],
     "write",

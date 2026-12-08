@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useMemo } from "react";
 import { clearSyncedBrowserData, flushAccountSync, pauseAccountSync } from "@/components/account/sync-control";
+import { disablePush } from "@/components/alerts/push-client";
 import type { SessionUser } from "@/lib/auth/types";
 
 interface SessionContextValue {
@@ -40,6 +41,8 @@ export function SessionProvider({ user, children }: { user: SessionUser | null; 
   const signOut = useCallback(async (options: { everywhere?: boolean } = {}) => {
     // Push unsaved changes while the session still exists, then stop saving.
     await flushAccountSync();
+    // This device stops receiving the account's alert notifications (a shared computer must not get them).
+    await disablePush().catch(() => undefined);
     const resume = pauseAccountSync();
     const response = await fetch("/api/auth/logout", {
       method: "POST",

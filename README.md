@@ -15,8 +15,9 @@ An AI-powered Solana token discovery and market intelligence dashboard. Built fo
 - **Longtail Score** — a transparent, unit-tested research score with published default weights you can change in Settings. Every factor explains itself, missing data is never counted as zero, and risk flags are shown separately (see [Architecture](#architecture)).
 - **AI Research** — pick a template (risk review, compare 2–5 tokens, explain a 24h move), optionally ask a short question, and get an answer in English or Somali from an AI model (Google Gemini, with Groq as backup). Every statement cites the exact data it used, unknown data is listed as unknown, and you can see everything that was sent. Not financial advice.
 - **Token Details** — logo, real price chart, score radar, recent trades, risk profile, sector peers and an About section (description, website, X, Telegram, Solscan, ATH/ATL, supply, categories).
-- **Watchlist** — star tokens, set price thresholds and keep notes. Saved in your browser, and in your account when you are signed in.
-- **Accounts** — sign up or sign in with a 6-digit code sent by email, or by signing a one-time message with a Solana wallet (Phantom, Solflare, Backpack; no transaction, no fee). Link both to one account. A profile with your name and photo. Your watchlist, settings and AI research history sync to every device you sign in on. Delete the account and everything in it at any time.
+- **Watchlist** — star tokens, set price levels and keep notes. Saved in your browser, and in your account when you are signed in.
+- **Alerts** — when a watched token crosses a price level you set, or moves more than your chosen % in 24 hours, you get a notification on your phone and laptop (Web Push, no email needed) and an entry in the Alerts list. Prices are checked on the server every few minutes on live data, even when the app is closed. On iPhone, add the app to the Home Screen first (iOS 16.4+).
+- **Accounts** — sign up or sign in with a 6-digit code sent by email, or by signing a one-time message with a Solana wallet (Phantom, Solflare, Backpack and other Wallet Standard wallets; no transaction, no fee). On a phone without a wallet extension, "Open in Phantom / Solflare / Backpack" reopens the page inside the wallet app. Link both to one account. A profile with your name and photo. Your watchlist, settings and AI research history sync to every device you sign in on. Delete the account and everything in it at any time.
 - **Settings** — currency (USD, EUR, GBP, SOL), display density, sparklines, reduced motion, scanner defaults, score weights, alert thresholds and AI research options.
 - **Dark and light themes** — navy/indigo with a purple accent, or a lavender light theme; switch with the moon/sun toggle under More in the sidebar, or in Settings on phones. Gradient charts, a glowing hero and subtle entrance animations that switch off with reduced motion.
 - **Command palette and shortcuts** — `⌘K` / `Ctrl+K` to jump to any screen or token; `G` then `O`/`E`/`S`/`N`/`R`/`W`/`,` opens a screen.
@@ -75,6 +76,11 @@ cp .env.example .env.local
 | `SMTP_USER` / `SMTP_PASS` | For email sign-in | The mailbox that sends sign-in codes and its app password. Use a Gmail account created only for the app, never a personal one. |
 | `SMTP_HOST` / `SMTP_PORT` / `MAIL_FROM` | No | Defaults: `smtp.gmail.com`, `465`, `Longtail Scout <SMTP_USER>`. |
 | `AUTH_DEV_CODES` | No | `true` prints sign-in codes in the server terminal when SMTP is not set up. Local testing only; ignored when `SITE_URL` is set. |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | No | Web Push keys for alerts. Leave empty: a key pair is generated once and stored in the database. |
+| `VAPID_SUBJECT` | No | Contact the push services see (`https:` URL or `mailto:`). Default: `SITE_URL`, then the app's sender address. |
+| `ALERTS_WORKER` / `ALERT_INTERVAL_MINUTES` | No | `off` stops the in-process alert check; minutes between checks (default 5). |
+| `CRON_SECRET` | Serverless hosting | Secret (16+ characters) for the scheduled `GET /api/cron/alerts` on hosts without a long-running server. |
+| `TRUSTED_PROXY_HOPS` | For hosting | How many proxies append to X-Forwarded-For (default 1). |
 | `LIBSQL_URL` / `LIBSQL_AUTH_TOKEN` | For hosting | Accounts database. Empty means a local SQLite file at `data/app.db` (gitignored). A hosted deploy needs a libSQL server such as Turso. |
 | `SITE_URL` | For hosting | Public https address; used for link previews, robots.txt and sitemap.xml, and switches off `AUTH_DEV_CODES`. |
 | `FREECODE_PREVIEW_HOST` | No | Extra hostname allowed to load dev-server resources when `next dev` is reached through a preview proxy instead of `localhost`. Leave empty for normal local development. |
@@ -136,8 +142,15 @@ Every push and pull request to `main` runs typecheck, lint, tests and a producti
 | `/settings` | Settings — currency, display, scanner defaults, score model, alerts, AI; on phones also account, Scanner and theme |
 | `/login` | Sign in or create an account — email code or Solana wallet |
 | `/profile` | Profile — name, photo, linked email and wallet, sign out, delete account |
+| `/alerts` | Alerts — recent alerts, notifications on this device, your alert rules |
 
 Desktop and mobile captures of every screen live in [`artifacts/`](artifacts/).
+
+<p>
+  <img src="artifacts/01-overview-mobile.png" alt="Overview on a phone" width="220" />
+  <img src="artifacts/09-alerts-mobile.png" alt="Alerts on a phone" width="220" />
+  <img src="artifacts/10-sign-in-mobile.png" alt="Sign in on a phone" width="220" />
+</p>
 
 ![Longtail Scanner](artifacts/03-scanner-desktop.png)
 
@@ -226,7 +239,7 @@ The Longtail Score (`src/lib/score.ts`) is a pure, deterministic, unit-tested fu
 - In the simulated dataset, `MOCK_NOW` in `src/lib/mock/clock.ts` anchors every timestamp so server and client render identically.
 - Mock series use seeded PRNGs, never `Math.random()`, so pages hydrate without mismatches.
 - Preferences and watchlist persist to `localStorage` only.
-- Currency conversion uses a fixed FX table so numbers stay reproducible.
+- Currency conversion uses live rates on live data (SOL from the live SOL price, EUR/GBP refreshed every 10 minutes); the simulated dataset keeps a fixed table so its numbers stay reproducible.
 
 ## Deployment
 
@@ -258,15 +271,16 @@ A research and discovery tool — it never trades, connects a wallet or signs an
 - **First load after a restart is slow.** CoinGecko's 250-coin pages can take 10–50 seconds; the first build waits at most ~20s, then pages are served from cache.
 - **Coverage gaps are real gaps.** About a quarter of pools report no market cap; holder data is a CoinGecko beta; mint/freeze authority and honeypot checks are often "unknown". Missing values are shown as "—", and unknown security checks keep risk at "medium" at best.
 - **AI Research uses free AI tiers.** It needs `GEMINI_API_KEY` and/or `GROQ_API_KEY` on the server and runs only on live data. Groq answers when Gemini fails and for visitors in the EEA, UK or Switzerland. Only public market figures and the app's own derived values are sent (never token descriptions or anything about you); on the free tier Google may use prompts to improve its products. Free quota is small, so runs are limited to 5 an hour per visitor and 300 a day per server, identical questions are answered from a 15-minute cache, and the model has no web access — it can only explain the data the app already shows.
-- **Alerts are not delivered.** Alert thresholds and watchlist price levels are saved, but nothing is monitored and no email or webhook is sent until a backend exists (phase 6).
+- **Alerts need an account, live data and a secure address.** The server checks prices every few minutes (not tick by tick), only for signed-in users and only on live data. Notifications need https (or localhost) and permission on each device; on iPhone/iPad only after Add to Home Screen. Phones can't reach a server on your own computer's localhost, so phone alerts start working once the app is hosted.
 - **Sync needs an account.** Signed out, preferences, the watchlist and research history live only in this browser's `localStorage`. Signed in, they are also saved to your account: the first sign-in in a browser merges what was there (the account's settings win), later visits take the account copy so changes made on other devices show up, and signing out removes the account's data from that browser. Edits to the same list on two devices at once are last-write-wins.
-- **Fixed exchange rates.** Prices are fetched in USD; EUR/GBP/SOL conversion uses a static table, not live FX.
+- **Exchange rates.** Prices are fetched in USD. On live data EUR/GBP/SOL use live rates (up to 10 minutes old; Settings shows when they were updated); if they can't be fetched, the app falls back to the fixed demo table and says so.
 - **Accounts are passwordless.** Sign-in is by email code or wallet signature only, so there is no password to reset; losing access to both the email and the wallet means losing the account. Sign-in rate limits are counted per server process.
 
 ## Roadmap
 
 - **Done:** live market data across every screen, a New feed, configurable Longtail Score, honest missing-data handling, AI research with Gemini and a Groq backup (phase 5), accounts with email-code and wallet sign-in, profiles and cross-device sync (phase 6).
-- **Next:** delivered alerts (email), hosting with a managed database.
+- **Also done:** price alerts by Web Push on phones and laptops, self-hosted error and page-view counts (no third-party service, nothing personal), live exchange rates, wallet sign-in on phones.
+- **Next:** hosting (https, managed database, scheduled alert checks).
 
 ## Contributing
 

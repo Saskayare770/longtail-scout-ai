@@ -5,6 +5,7 @@ import { Avatar } from "@/components/account/account-entry";
 import { AuthError, requestJson, resizeToAvatar, uploadAvatar } from "@/components/account/auth-client";
 import { EmailCodeForm, WalletSignIn } from "@/components/account/sign-in-methods";
 import { useSyncStatus } from "@/components/account/sync-control";
+import { disablePush } from "@/components/alerts/push-client";
 import { leaveAccount, useSession } from "@/components/providers/session-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { Button } from "@/components/ui/button";
@@ -332,6 +333,8 @@ function DangerCard() {
     setError(null);
     try {
       await requestJson("DELETE", "/api/me", { confirm: "DELETE" });
+      // The server already forgot this device; drop the browser's own subscription too.
+      await disablePush({ tellServer: false }).catch(() => undefined);
       leaveAccount();
     } catch (caught) {
       setError(messageOf(caught));

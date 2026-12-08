@@ -1,4 +1,6 @@
 import type { Client } from "@libsql/client";
+import { migrateAlerts } from "@/lib/alerts/schema";
+import { migrateTelemetry } from "@/lib/telemetry/schema";
 
 /**
  * Schema, applied idempotently. Times are epoch milliseconds. Secrets are
@@ -49,4 +51,7 @@ const STATEMENTS = [
 export async function migrate(client: Client): Promise<void> {
   await client.execute("PRAGMA foreign_keys = ON");
   for (const sql of STATEMENTS) await client.execute(sql);
+  // Feature modules own their tables.
+  await migrateAlerts(client);
+  await migrateTelemetry(client);
 }

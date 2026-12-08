@@ -6,13 +6,15 @@ import { PageIntro } from "@/components/ui/page-intro";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Field, RangeInput, Select, Switch } from "@/components/ui/controls";
+import { Field, RangeInput, Switch } from "@/components/ui/controls";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { ScoreWeightsEditor } from "@/app/settings/score-weights-editor";
 import { AccountEntry } from "@/components/account/account-entry";
 import { NAV_ROUTES } from "@/components/layout/nav-config";
 import { NavIcon } from "@/components/layout/nav-icon";
 import { ThemeToggle } from "@/components/layout/sidebar";
+import { FxRatesNote } from "@/components/providers/fx-rates-provider";
+import { PushToggle } from "@/components/alerts/push-toggle";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useSessionUser } from "@/components/providers/session-provider";
 import { useSyncStatus } from "@/components/account/sync-control";
@@ -39,7 +41,7 @@ const SECTIONS = [
  * sidebar shows them instead.
  */
 function MobileAccountGroup() {
-  const scanner = NAV_ROUTES.scanner;
+  const links = [NAV_ROUTES.scanner, NAV_ROUTES.alerts];
   return (
     <section aria-labelledby="settings-account-app" className="lg:hidden">
       <Card>
@@ -52,18 +54,20 @@ function MobileAccountGroup() {
           <div className="py-1">
             <AccountEntry variant="row" />
           </div>
-          <div className="py-1">
-            <Link
-              href={scanner.href}
-              className="group flex min-h-8 items-center gap-2.5 rounded-[9px] px-2.5 text-[12px] text-muted hover:bg-glass/[0.05] hover:text-ink pointer-coarse:min-h-9"
-            >
-              <NavIcon name={scanner.icon} className="text-dim group-hover:text-accent" />
-              <span>{scanner.label}</span>
-              <svg viewBox="0 0 12 12" className="ml-auto size-3 text-dim" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
-                <path d="M4.5 2.5 8 6l-3.5 3.5" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </Link>
-          </div>
+          {links.map((link) => (
+            <div key={link.href} className="py-1">
+              <Link
+                href={link.href}
+                className="group flex min-h-8 items-center gap-2.5 rounded-[9px] px-2.5 text-[12px] text-muted hover:bg-glass/[0.05] hover:text-ink pointer-coarse:min-h-9"
+              >
+                <NavIcon name={link.icon} className="text-dim group-hover:text-accent" />
+                <span>{link.label}</span>
+                <svg viewBox="0 0 12 12" className="ml-auto size-3 text-dim" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+                  <path d="M4.5 2.5 8 6l-3.5 3.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </Link>
+            </div>
+          ))}
           <div className="py-1">
             <ThemeToggle className="min-h-8 px-2.5" />
           </div>
@@ -166,7 +170,7 @@ export function SettingsClient({ sectors }: { sectors: Sector[] }) {
                   />
                 </Field>
                 <p className="py-2 text-[10.5px] leading-relaxed text-dim">
-                  Conversion uses a fixed simulated FX table so figures stay reproducible across sessions.
+                  <FxRatesNote />
                 </p>
               </div>
             ) : null}
@@ -290,41 +294,42 @@ export function SettingsClient({ sectors }: { sectors: Sector[] }) {
 
             {active === "alerts" ? (
               <div>
-                <p className="mt-3 rounded-lg border border-amber/20 bg-amber/[0.06] px-2.5 py-1.5 text-[10px] leading-relaxed text-amber">
-                  Alert rules are saved in this browser but not delivered yet: sending alerts needs a background job and
-                  an account backend (phase 6). Nothing is monitored while you are away.
+                <p className="py-2.5 text-[11px] leading-relaxed text-muted">
+                  Alerts watch the tokens on your watchlist on live market data, every few minutes, even when the app is
+                  closed. They arrive as notifications on the devices where you turn them on, and in the{" "}
+                  <Link href="/alerts" className="text-accent hover:underline">
+                    Alerts
+                  </Link>{" "}
+                  list. No email is needed.
                 </p>
                 <Switch
                   checked={preferences.alerts.enabled}
                   onChange={(value) => updateSection("alerts", { enabled: value })}
                   label="Enable alerts"
-                  description="In-app alerts only in this phase."
+                  description={user ? "Price levels from your watchlist and the 24-hour move below." : "Sign in so the server can watch prices for you."}
                 />
-                <Field label="Score threshold" hint={String(preferences.alerts.scoreThreshold)}>
+                <Field
+                  label="24-hour move alert"
+                  hint={preferences.alerts.priceMovePct > 0 ? `±${preferences.alerts.priceMovePct}%` : "Off"}
+                >
                   <RangeInput
-                    ariaLabel="Alert score threshold"
-                    min={50}
-                    max={95}
+                    ariaLabel="Alert when a watchlist token moves this much in 24 hours (0 turns it off)"
+                    min={0}
+                    max={100}
                     step={5}
-                    value={preferences.alerts.scoreThreshold}
-                    onChange={(value) => updateSection("alerts", { scoreThreshold: value })}
+                    value={preferences.alerts.priceMovePct}
+                    onChange={(value) => updateSection("alerts", { priceMovePct: value })}
                     accent="var(--color-amber)"
                   />
                 </Field>
-                <Field label="Delivery channel">
-                  <Select
-                    ariaLabel="Alert channel"
-                    value={preferences.alerts.channel}
-                    onChange={(value) =>
-                      updateSection("alerts", { channel: value as typeof preferences.alerts.channel })
-                    }
-                    options={[
-                      { value: "in-app", label: "In-app" },
-                      { value: "email", label: "Email (coming soon)" },
-                      { value: "webhook", label: "Webhook (coming soon)" },
-                    ]}
-                  />
-                </Field>
+                <p className="pb-2 text-[11px] leading-relaxed text-muted">
+                  Price levels (above / below) are set per token on the{" "}
+                  <Link href="/watchlist" className="text-accent hover:underline">
+                    Watchlist
+                  </Link>
+                  .
+                </p>
+                <PushToggle className="mb-2" />
               </div>
             ) : null}
 

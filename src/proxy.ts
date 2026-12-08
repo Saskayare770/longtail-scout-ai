@@ -54,6 +54,9 @@ export function contentSecurityPolicy(nonce: string): string {
     `img-src 'self' data: blob: ${images}`,
     "font-src 'self' data:",
     "connect-src 'self'",
+    // Service worker for push notifications, and the web app manifest (both same-origin only).
+    "worker-src 'self'",
+    "manifest-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

@@ -1,4 +1,4 @@
-import { CURRENCY_SYMBOL, convertFromUsd, FX_RATES } from "@/lib/currency";
+import { CURRENCY_SYMBOL, convertFromUsd, convertToUsd } from "@/lib/currency";
 import type { Currency } from "@/lib/types";
 
 interface MoneyOptions {
@@ -179,8 +179,9 @@ export function formatClock(iso: string): string {
   });
 }
 
+/** A typed amount in the display currency back to USD, with the same rates the screen shows. */
 export function formatUsdFromCurrency(amount: number, currency: Currency): number {
-  return amount / FX_RATES[currency];
+  return convertToUsd(amount, currency);
 }
 
 const relativeFormatter = new Intl.RelativeTimeFormat("en", { numeric: "auto" });

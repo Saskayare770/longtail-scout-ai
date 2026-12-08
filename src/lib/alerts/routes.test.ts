@@ -1,0 +1,217 @@
+import { createECDH, randomBytes } from "node:crypto";
+import { createClient, type Client } from "@libsql/client";
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const state = vi.hoisted(() => ({ client: null as unknown, cookie: null as string | null }));
+const sendNotification = vi.hoisted(() => vi.fn(async () => ({ statusCode: 201, body: "", headers: {} })));
+
+vi.mock("@/lib/db/client", () => ({ db: async () => state.client }));
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get: (name: string) => (name === "ltsai_session" && state.cookie ? { name, value: state.cookie } : undefined),
+  }),
+}));
+// Never reach a real push service from tests.
+vi.mock("web-push", async (importOriginal) => ({ ...(await importOriginal<typeof import("web-push")>()), sendNotification }));
+
+import { POST as logout } from "@/app/api/auth/logout/route";
+import { GET as cronAlerts } from "@/app/api/cron/alerts/route";
+import { GET as listAlerts } from "@/app/api/me/alerts/route";
+import { POST as readAlerts } from "@/app/api/me/alerts/read/route";
+import { DELETE as unsubscribe, POST as subscribe } from "@/app/api/me/push/route";
+import { POST as testPush } from "@/app/api/me/push/test/route";
+import { GET as pushKey } from "@/app/api/push/key/route";
+import { listSubscriptions, saveEvaluation } from "@/lib/alerts/store";
+import { createSession, signInWith } from "@/lib/auth/store";
+import { migrate } from "@/lib/db/schema";
+
+const client = () => state.client as Client;
+
+function request(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
+  const text = body === undefined ? undefined : JSON.stringify(body);
+  return new NextRequest(`http://localhost:3000${path}`, {
+    method,
+    headers: {
+      origin: "http://localhost:3000",
+      host: "localhost:3000",
+      ...(text === undefined ? {} : { "content-type": "application/json", "content-length": String(Buffer.byteLength(text)) }),
+      ...headers,
+    },
+    body: text,
+  });
+}
+
+function subscription(path = randomBytes(6).toString("hex")) {
+  const ecdh = createECDH("prime256v1");
+  ecdh.generateKeys();
+  return {
+    endpoint: `https://fcm.googleapis.com/fcm/send/${path}`,
+    expirationTime: null,
+    keys: { p256dh: ecdh.getPublicKey().toString("base64url"), auth: randomBytes(16).toString("base64url") },
+  };
+}
+
+async function signIn(email: string): Promise<string> {
+  const result = await signInWith(client(), { email }, null);
+  if (!result.ok) throw new Error("sign-in failed");
+  state.cookie = (await createSession(client(), result.user.id)).token;
+  return result.user.id;
+}
+
+beforeEach(async () => {
+  const fresh = createClient({ url: ":memory:" });
+  await migrate(fresh);
+  state.client = fresh;
+  state.cookie = null;
+  sendNotification.mockClear();
+  vi.stubEnv("VAPID_PUBLIC_KEY", "");
+  vi.stubEnv("VAPID_PRIVATE_KEY", "");
+  vi.stubEnv("SITE_URL", "");
+});
+
+afterEach(() => {
+  client().close();
+  vi.unstubAllEnvs();
+});
+
+describe("GET /api/push/key", () => {
+  it("returns a stable base64url public key", async () => {
+    const first = await pushKey();
+    expect(first.status).toBe(200);
+    expect(first.headers.get("cache-control")).toBe("no-store");
+    const { publicKey } = (await first.json()) as { publicKey: string };
+    expect(publicKey).toMatch(/^[A-Za-z0-9_-]{87}$/);
+    expect(((await (await pushKey()).json()) as { publicKey: string }).publicKey).toBe(publicKey);
+  });
+});
+
+describe("/api/me/push", () => {
+  it("needs a session and a same-origin JSON request", async () => {
+    expect((await subscribe(request("POST", "/api/me/push", { subscription: subscription() }))).status).toBe(401);
+    await signIn("alice@example.com");
+    const crossSite = request("POST", "/api/me/push", { subscription: subscription() }, { origin: "https://evil.example" });
+    expect((await subscribe(crossSite)).status).toBe(403);
+  });
+
+  it("refuses endpoints outside the push services and malformed keys", async () => {
+    await signIn("alice@example.com");
+    const internal = { ...subscription(), endpoint: "https://169.254.169.254/latest/meta-data" };
+    const refused = await subscribe(request("POST", "/api/me/push", { subscription: internal }));
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({ error: "This browser's push service is not supported." });
+    const badKeys = { ...subscription(), keys: { p256dh: "abc", auth: "def" } };
+    expect(await (await subscribe(request("POST", "/api/me/push", { subscription: badKeys }))).json()).toEqual({ error: "The push subscription keys are not valid." });
+    expect(await (await subscribe(request("POST", "/api/me/push", { nope: true }))).json()).toEqual({ error: "Send a push subscription." });
+  });
+
+  it("registers, moves to the account that registers last, and deletes only the caller's own", async () => {
+    const alice = await signIn("alice@example.com");
+    const device = subscription("shared");
+    const ok = await subscribe(request("POST", "/api/me/push", { subscription: device, label: "Laptop" }));
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ ok: true });
+    expect(await listSubscriptions(client(), alice)).toMatchObject([{ endpoint: device.endpoint, label: "Laptop" }]);
+
+    const bob = await signIn("bob@example.com");
+    expect((await unsubscribe(request("DELETE", "/api/me/push", { endpoint: device.endpoint }))).status).toBe(200);
+    expect(await listSubscriptions(client(), alice)).toHaveLength(1);
+    await subscribe(request("POST", "/api/me/push", { subscription: device }));
+    expect(await listSubscriptions(client(), alice)).toHaveLength(0);
+    expect(await listSubscriptions(client(), bob)).toHaveLength(1);
+    expect((await unsubscribe(request("DELETE", "/api/me/push", { endpoint: device.endpoint }))).status).toBe(200);
+    expect(await listSubscriptions(client(), bob)).toHaveLength(0);
+    expect((await unsubscribe(request("DELETE", "/api/me/push", {}))).status).toBe(400);
+  });
+
+  it("sends a test notification to the caller's devices, 5 an hour", async () => {
+    await signIn("alice@example.com");
+    // No device yet: nothing sent, and not counted against the limit.
+    expect(await (await testPush(request("POST", "/api/me/push/test", {}))).json()).toEqual({ sent: 0, failed: 0 });
+    await subscribe(request("POST", "/api/me/push", { subscription: subscription() }));
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const response = await testPush(request("POST", "/api/me/push/test", {}));
+      expect(await response.json()).toEqual({ sent: 1, failed: 0 });
+    }
+    const sixth = await testPush(request("POST", "/api/me/push/test", {}));
+    expect(sixth.status).toBe(429);
+    expect(sendNotification).toHaveBeenCalledTimes(5);
+    const [, payload, options] = sendNotification.mock.calls[0] as unknown as [unknown, string, Record<string, unknown>];
+    expect(JSON.parse(payload)).toEqual({ title: "Test notification", body: "Price alerts will appear on this device like this.", url: "/alerts", tag: "test" });
+    expect(options).toMatchObject({ TTL: 3600, urgency: "normal" });
+  });
+
+  it("signing out everywhere stops notifications on every device; a normal sign-out does not", async () => {
+    const alice = await signIn("alice@example.com");
+    await subscribe(request("POST", "/api/me/push", { subscription: subscription("one") }));
+    await subscribe(request("POST", "/api/me/push", { subscription: subscription("two") }));
+    expect((await logout(request("POST", "/api/auth/logout", {}))).status).toBe(200);
+    expect(await listSubscriptions(client(), alice)).toHaveLength(2);
+    state.cookie = (await createSession(client(), alice)).token;
+    expect((await logout(request("POST", "/api/auth/logout", { everywhere: true }))).status).toBe(200);
+    expect(await listSubscriptions(client(), alice)).toHaveLength(0);
+  });
+});
+
+describe("/api/me/alerts", () => {
+  it("lists the caller's alerts and marks them read", async () => {
+    expect((await listAlerts(request("GET", "/api/me/alerts"))).status).toBe(401);
+    const alice = await signIn("alice@example.com");
+    const now = Date.UTC(2026, 11, 8, 12);
+    for (const [index, title] of ["first", "second", "third"].entries()) {
+      await saveEvaluation(
+        client(),
+        alice,
+        { fired: [{ tokenId: "bonk", kind: "price_above", title, body: "b", url: "/token/bonk", price: 2, threshold: 1, tag: "t" }], changes: [] },
+        [],
+        now + index,
+      );
+    }
+    const listed = await listAlerts(request("GET", "/api/me/alerts?limit=2"));
+    expect(listed.headers.get("cache-control")).toBe("no-store");
+    const body = (await listed.json()) as { events: Array<Record<string, unknown>>; unread: number };
+    expect(body.unread).toBe(3);
+    expect(body.events).toHaveLength(2);
+    expect(body.events[0]).toEqual({
+      id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      tokenId: "bonk",
+      kind: "price_above",
+      title: "third",
+      body: "b",
+      url: "/token/bonk",
+      price: 2,
+      threshold: 1,
+      createdAt: new Date(now + 2).toISOString(),
+      read: false,
+    });
+
+    const marked = await readAlerts(request("POST", "/api/me/alerts/read", { ids: [body.events[0].id] }));
+    expect(await marked.json()).toEqual({ unread: 2 });
+    expect(await (await readAlerts(request("POST", "/api/me/alerts/read", { all: true }))).json()).toEqual({ unread: 0 });
+    const invalid = await readAlerts(request("POST", "/api/me/alerts/read", { ids: ["1 OR 1=1"] }));
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toEqual({ error: "Send ids (a list of alert ids) or all: true." });
+
+    // Another account sees none of them.
+    await signIn("bob@example.com");
+    expect(await (await listAlerts(request("GET", "/api/me/alerts"))).json()).toEqual({ events: [], unread: 0 });
+  });
+});
+
+describe("GET /api/cron/alerts", () => {
+  it("is hidden without CRON_SECRET, needs the bearer secret, and returns the run summary", async () => {
+    vi.stubEnv("CRON_SECRET", "");
+    expect((await cronAlerts(request("GET", "/api/cron/alerts"))).status).toBe(404);
+    vi.stubEnv("CRON_SECRET", "short");
+    expect((await cronAlerts(request("GET", "/api/cron/alerts", undefined, { authorization: "Bearer short" }))).status).toBe(404);
+
+    const secret = "s".repeat(32);
+    vi.stubEnv("CRON_SECRET", secret);
+    vi.stubEnv("COINGECKO_API_KEY", "");
+    expect((await cronAlerts(request("GET", "/api/cron/alerts"))).status).toBe(401);
+    expect((await cronAlerts(request("GET", "/api/cron/alerts", undefined, { authorization: `Bearer ${secret}x` }))).status).toBe(401);
+    const ok = await cronAlerts(request("GET", "/api/cron/alerts", undefined, { authorization: `Bearer ${secret}` }));
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ users: 0, tokens: 0, fired: 0, pushed: 0, skipped: "not_live" });
+  });
+});

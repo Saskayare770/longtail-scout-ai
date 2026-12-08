@@ -12,6 +12,7 @@ import { Sparkline } from "@/components/ui/sparkline";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { useSessionUser } from "@/components/providers/session-provider";
+import { NewAlertsCard } from "@/components/alerts/new-alerts-card";
 import { WATCH_NOTE_MAX, useWatchlist } from "@/components/providers/watchlist-provider";
 import { useScoredTokens } from "@/components/providers/use-scored-tokens";
 import { CURRENCY_SYMBOL, convertFromUsd } from "@/lib/currency";
@@ -108,8 +109,8 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
         title="The shortlist you actually track"
         description={
           signedIn
-            ? "Stars, notes and price thresholds are saved to your account and appear on every device where you sign in. Alerts are not delivered yet."
-            : "Stars, notes and price thresholds are saved in this browser. Sign in to keep them on every device. Alerts are not delivered yet."
+            ? "Stars, notes and price levels are saved to your account and appear on every device where you sign in. When a price crosses a level you set, you get an alert on the devices where notifications are on."
+            : "Stars, notes and price levels are saved in this browser. Sign in to keep them on every device and get alerts on your phone and laptop when a price crosses a level."
         }
         actions={
           <>
@@ -127,6 +128,8 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
           </>
         }
       />
+
+      <NewAlertsCard />
 
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
         {[

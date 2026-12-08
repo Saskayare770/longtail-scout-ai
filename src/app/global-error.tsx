@@ -1,14 +1,17 @@
 "use client";
 
 import Link from "next/link";
+import { useReportError } from "@/components/telemetry/use-report-error";
 import "./globals.css";
 
 /**
  * Last-resort screen when the root layout itself fails (app/error.tsx cannot
  * catch that). It replaces the whole document, so it carries its own <html>.
- * No details leak to the browser: only Next's opaque digest is shown.
+ * No details leak to the browser: only Next's opaque digest is shown. The
+ * error is counted once by the app's own telemetry (no personal data).
  */
 export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  useReportError(error);
   return (
     <html lang="en" data-theme="dark">
       <body className="app-bg min-h-screen p-6 font-sans text-ink">

@@ -6,6 +6,7 @@ export type NavIconName =
   | "research"
   | "watchlist"
   | "settings"
+  | "alerts"
   | "more";
 
 export interface NavItem {
@@ -27,6 +28,7 @@ export const NAV_ROUTES = {
   new: { href: "/new", label: "New", icon: "launches", shortcut: "G N" },
   scanner: { href: "/scanner", label: "Scanner", icon: "scanner", shortcut: "G S" },
   watchlist: { href: "/watchlist", label: "Watchlist", icon: "watchlist", shortcut: "G W" },
+  alerts: { href: "/alerts", label: "Alerts", icon: "alerts", shortcut: "G A" },
   settings: { href: "/settings", label: "Settings", icon: "settings", shortcut: "G ," },
 } as const satisfies Record<string, NavItem>;
 
@@ -40,7 +42,7 @@ export const NAV_GROUPS: ReadonlyArray<{ label: string; items: readonly NavItem[
 export const NAV_PRIMARY: readonly NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
 
 /** Desktop sidebar: links revealed by "More" (the account entry and theme switch sit there too). */
-export const NAV_MORE: readonly NavItem[] = [NAV_ROUTES.scanner];
+export const NAV_MORE: readonly NavItem[] = [NAV_ROUTES.scanner, NAV_ROUTES.alerts];
 
 /** Routes whose page lives under "More", so it opens itself when one of them is active. */
 export const MORE_ROUTES: readonly string[] = [...NAV_MORE.map((item) => item.href), "/login", "/profile"];
@@ -48,7 +50,7 @@ export const MORE_ROUTES: readonly string[] = [...NAV_MORE.map((item) => item.hr
 /** Desktop sidebar: pinned to the bottom. */
 export const NAV_SECONDARY: readonly NavItem[] = [NAV_ROUTES.settings];
 
-/** Mobile bottom bar, in order. Scanner, profile and theme live in Settings on mobile; Watchlist is in the top bar. */
+/** Mobile bottom bar, in order. Scanner, Alerts, profile and theme live in Settings on mobile; Watchlist is in the top bar. */
 export const NAV_MOBILE: readonly NavItem[] = [
   NAV_ROUTES.overview,
   NAV_ROUTES.explorer,

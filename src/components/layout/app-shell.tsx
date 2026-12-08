@@ -9,6 +9,8 @@ import { CommandPalette } from "@/components/layout/command-palette";
 import { DemoBanner } from "@/components/layout/demo-banner";
 import type { SourceInfo } from "@/lib/data/source";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
+import { useAlertsFeed } from "@/components/alerts/alerts-feed";
+import { useSessionUser } from "@/components/providers/session-provider";
 import { formatPct, formatPrice } from "@/lib/format";
 import type { PaletteToken } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -24,6 +26,7 @@ const TITLES: Record<string, { title: string; sub: string }> = {
   "/settings": { title: "Settings", sub: "Display, scanner, score and research preferences" },
   "/login": { title: "Sign in", sub: "Sign in to your Longtail Scout account" },
   "/profile": { title: "Profile", sub: "Your account and personal details" },
+  "/alerts": { title: "Alerts", sub: "Price alerts for your watchlist, on this device and your phone" },
 };
 
 /** "G X" shortcut hints from the nav config → route, keyed by the second key ("o", "e", ","…). Covers every route, not only sidebar items. */
@@ -52,6 +55,8 @@ export function AppShell({
   const pathname = usePathname();
   const router = useRouter();
   const { items } = useWatchlist();
+  // New alerts show as a dot on the watchlist star (the top bar holds only the watchlist, by the owner's choice).
+  const unreadAlerts = useAlertsFeed(useSessionUser() !== null).unread;
   // Same number as the Watchlist page's "saved" count, including tokens outside the current list.
   const count = items.length;
   const live = source.active === "coingecko";
@@ -158,7 +163,7 @@ export function AppShell({
                   "relative grid size-8 place-items-center rounded-lg border bg-panel/70 transition-colors hover:text-ink pointer-coarse:size-9",
                   pathname === "/watchlist" ? "border-accent/50 text-accent" : "border-line text-muted",
                 )}
-                aria-label={`Watchlist, ${count} ${count === 1 ? "token" : "tokens"}`}
+                aria-label={`Watchlist, ${count} ${count === 1 ? "token" : "tokens"}${unreadAlerts > 0 ? `, ${unreadAlerts} new ${unreadAlerts === 1 ? "alert" : "alerts"}` : ""}`}
               >
                 <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
                   <path d="M12 3.6l2.6 5.3 5.9.9-4.3 4.2 1 5.9L12 17.1l-5.2 2.8 1-5.9-4.3-4.2 5.9-.9z" strokeLinejoin="round" />
@@ -167,6 +172,9 @@ export function AppShell({
                   <span className="num absolute -right-1 -top-1 grid min-w-4 place-items-center rounded-full btn-brand px-1 text-[8.5px] font-bold">
                     {count}
                   </span>
+                ) : null}
+                {unreadAlerts > 0 ? (
+                  <span className="absolute -bottom-0.5 -left-0.5 size-2.5 rounded-full bg-rose ring-2 ring-void" aria-hidden />
                 ) : null}
               </Link>
 

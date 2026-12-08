@@ -12,6 +12,8 @@ import {
   type AuthIntent,
   type SignInResult,
 } from "@/components/account/auth-client";
+import { isMobileBrowser, walletBrowseLink, WALLET_APPS } from "@/components/account/wallet-links";
+import { watchStandardWallets } from "@/components/account/wallet-standard";
 
 function messageOf(error: unknown): string {
   return error instanceof AuthError ? error.message : "Something went wrong. Check your connection and try again.";
@@ -157,21 +159,83 @@ export function EmailCodeForm({
   );
 }
 
-// Wallet extensions inject themselves into `window`; re-check when the tab regains focus (e.g. after installing one).
+/**
+ * Wallet extensions inject themselves into `window` (re-checked when the tab
+ * regains focus, e.g. after installing one); Wallet Standard wallets announce
+ * themselves through the registry.
+ */
 function subscribeWallets(onChange: () => void) {
+  const stopWatching = watchStandardWallets(onChange);
   window.addEventListener("focus", onChange);
   window.addEventListener("load", onChange);
   return () => {
+    stopWatching();
     window.removeEventListener("focus", onChange);
     window.removeEventListener("load", onChange);
   };
 }
-const walletNames = () => findWallets().map((option) => option.name).join("|");
+
+/**
+ * "m:" (phone/tablet) or "d:" (desktop), then the wallet names joined by "|".
+ * The server snapshot is "": nothing is known until the browser has looked.
+ */
+const walletSnapshot = () => `${isMobileBrowser() ? "m" : "d"}:${findWallets().map((option) => option.name).join("|")}`;
+const serverSnapshot = () => "";
+
+function WalletIcon() {
+  return (
+    <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden>
+      <rect x="1.8" y="3.5" width="12.4" height="9.5" rx="2" />
+      <path d="M10.5 8.2h3.7M1.8 6h9" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/**
+ * On a phone without an injected wallet: links that open this page inside a
+ * wallet app's own browser, where the wallet is available. Only rendered in
+ * the browser (the snapshot is "" on the server), so reading the location is
+ * safe here.
+ */
+function OpenInWalletApp({ intent }: { intent: AuthIntent }) {
+  const page = window.location.href;
+  const links = WALLET_APPS.flatMap((app) => {
+    const href = walletBrowseLink(app, page);
+    return href ? [{ app, href }] : [];
+  });
+  return (
+    <div className="flex flex-col gap-2.5">
+      <p className="text-[11.5px] leading-relaxed text-muted">
+        {!links.length
+          ? "No Solana wallet was found in this browser."
+          : intent === "link"
+            ? "No wallet was found in this browser. Open this page in your wallet app, sign in there with your email, then link the wallet."
+            : "No wallet was found in this browser. Open this page in your wallet app to sign in there:"}
+      </p>
+      {links.map(({ app, href }) => (
+        <a
+          key={app.id}
+          href={href}
+          rel="noopener noreferrer"
+          className="inline-flex h-9.5 w-full select-none items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-glass/[0.05] px-4 text-[13px] text-ink ring-1 ring-inset ring-line-strong transition-[background-color,box-shadow] duration-150 hover:bg-glass/[0.08] hover:ring-glass/20 pointer-coarse:min-h-9"
+        >
+          <WalletIcon />
+          Open in {app.name}
+        </a>
+      ))}
+      <p className="text-[10.5px] leading-relaxed text-dim">
+        On a phone, wallet sign-in needs this site&apos;s public https address: a local address such as localhost can&apos;t be
+        opened from a phone.
+      </p>
+    </div>
+  );
+}
 
 /**
  * "Continue with Phantom / Solflare / Backpack" buttons for the wallets
- * installed in this browser. The wallet only signs a one-time text message:
- * no transaction, no fee.
+ * available in this browser (extensions, in-app browsers, Wallet Standard).
+ * On a phone without one, "Open in …" links hand the page to a wallet app.
+ * The wallet only signs a one-time text message: no transaction, no fee.
  */
 export function WalletSignIn({
   onDone,
@@ -182,9 +246,12 @@ export function WalletSignIn({
   label?: string;
   intent?: AuthIntent;
 }) {
-  const names = useSyncExternalStore(subscribeWallets, walletNames, () => "");
+  const snapshot = useSyncExternalStore(subscribeWallets, walletSnapshot, serverSnapshot);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const known = snapshot !== "";
+  const mobile = snapshot.startsWith("m:");
+  const names = snapshot.slice(2);
   const installed = names ? names.split("|") : [];
 
   async function connect(name: string) {
@@ -202,16 +269,18 @@ export function WalletSignIn({
 
   return (
     <div className="flex flex-col gap-2.5">
-      {installed.length ? (
+      {!known ? (
+        // Server render and hydration: the same button-sized placeholder, replaced once the browser has looked.
+        <div aria-hidden className="h-9.5 rounded-lg bg-glass/[0.04] ring-1 ring-inset ring-line" />
+      ) : installed.length ? (
         installed.map((name) => (
           <Button key={name} variant="secondary" size="md" block disabled={busy !== null} onClick={() => void connect(name)}>
-            <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden>
-              <rect x="1.8" y="3.5" width="12.4" height="9.5" rx="2" />
-              <path d="M10.5 8.2h3.7M1.8 6h9" strokeLinecap="round" />
-            </svg>
+            <WalletIcon />
             {busy === name ? `Waiting for ${name}…` : `${label} ${name}`}
           </Button>
         ))
+      ) : mobile ? (
+        <OpenInWalletApp intent={intent} />
       ) : (
         <p className="rounded-lg bg-glass/[0.04] px-3 py-2.5 text-[11.5px] leading-relaxed text-muted ring-1 ring-inset ring-line">
           No Solana wallet was found in this browser. Install a wallet extension such as{" "}

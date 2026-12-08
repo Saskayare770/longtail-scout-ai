@@ -7,6 +7,9 @@ import { PreferencesProvider } from "@/components/providers/preferences-provider
 import { SessionProvider } from "@/components/providers/session-provider";
 import { AccountSync } from "@/components/account/account-sync";
 import { getCurrentUser } from "@/lib/auth/session";
+import { getFxRates } from "@/lib/data/fx";
+import { FxRatesProvider } from "@/components/providers/fx-rates-provider";
+import { PageViewBeacon } from "@/components/telemetry/page-view-beacon";
 import { ToastProvider } from "@/components/providers/toast-provider";
 import { WatchlistProvider } from "@/components/providers/watchlist-provider";
 import { CoinGeckoError } from "@/lib/data/coingecko/client";
@@ -56,7 +59,11 @@ export const metadata: Metadata = {
           ),
       },
     ],
+    // Home-screen icon on iPhone/iPad (PNG from src/app/apple-icon.tsx).
+    apple: [{ url: "/apple-icon", sizes: "180x180", type: "image/png" }],
   },
+  // Installed on a phone's home screen, it opens like an app (needed for alerts on iPhone).
+  appleWebApp: { capable: true, title: "Longtail Scout", statusBarStyle: "black-translucent" },
 };
 
 export const viewport: Viewport = {
@@ -97,6 +104,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     if (!(error instanceof CoinGeckoError)) throw error;
     source = { ...info, error: error.kind };
   }
+  // Display currencies: live rates on live data, the labelled fixed table on the simulated dataset.
+  const fx = await getFxRates(provider.live, ticker.solPrice);
   return (
     <html lang="en" data-theme="dark" className={`${inter.variable} ${jetbrains.variable}`} suppressHydrationWarning>
       <head>
@@ -107,10 +116,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <PreferencesProvider>
           <WatchlistProvider>
             <AccountSync />
+            <PageViewBeacon />
             <ToastProvider>
-              <AppShell tokens={tokens} ticker={ticker} source={source}>
-                {children}
-              </AppShell>
+              <FxRatesProvider value={fx}>
+                <AppShell tokens={tokens} ticker={ticker} source={source}>
+                  {children}
+                </AppShell>
+              </FxRatesProvider>
             </ToastProvider>
           </WatchlistProvider>
         </PreferencesProvider>

@@ -1,36 +1,58 @@
 "use client";
 
 import type { SessionUser } from "@/lib/auth/types";
+import { mergeWallets, signatureBytes, standardWalletRegistry, type SolanaWallet } from "@/components/account/wallet-standard";
 
-/** Minimal shape of an injected Solana wallet (Phantom, Solflare, Backpack). Only signMessage is used — never transactions. */
-interface SolanaWallet {
-  connect(): Promise<unknown>;
-  publicKey?: { toBase58(): string } | null;
-  signMessage(message: Uint8Array, display?: "utf8"): Promise<{ signature: Uint8Array } | Uint8Array>;
-}
-
+/** A wallet that can sign in: only `connect` and `signMessage` are ever called — never transactions. */
 export interface WalletOption {
   name: string;
   wallet: SolanaWallet;
 }
 
 type InjectedWindow = Window & {
-  phantom?: { solana?: SolanaWallet & { isPhantom?: boolean } };
-  solflare?: SolanaWallet & { isSolflare?: boolean };
-  backpack?: SolanaWallet;
-  solana?: SolanaWallet;
+  phantom?: { solana?: unknown };
+  solflare?: unknown;
+  backpack?: unknown;
+  solana?: unknown;
 };
 
-/** Wallet extensions installed in this browser. */
+/** An injected provider that has the two methods sign-in uses; anything else is ignored. */
+function injected(read: () => unknown): SolanaWallet | null {
+  try {
+    const candidate = read() as Partial<SolanaWallet> | null | undefined;
+    if (!candidate || typeof candidate !== "object") return null;
+    return typeof candidate.connect === "function" && typeof candidate.signMessage === "function"
+      ? (candidate as SolanaWallet)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Wallets available in this browser: injected providers (Phantom, Solflare,
+ * Backpack extensions or in-app browsers) first, then Wallet Standard wallets
+ * with a name not listed yet. The generic `window.solana` is a last resort.
+ */
 export function findWallets(): WalletOption[] {
   if (typeof window === "undefined") return [];
   const w = window as InjectedWindow;
   const options: WalletOption[] = [];
-  if (w.phantom?.solana) options.push({ name: "Phantom", wallet: w.phantom.solana });
-  if (w.solflare) options.push({ name: "Solflare", wallet: w.solflare });
-  if (w.backpack) options.push({ name: "Backpack", wallet: w.backpack });
-  if (options.length === 0 && w.solana) options.push({ name: "Solana wallet", wallet: w.solana });
-  return options;
+  const named: Array<[string, () => unknown]> = [
+    ["Phantom", () => w.phantom?.solana],
+    ["Solflare", () => w.solflare],
+    ["Backpack", () => w.backpack],
+  ];
+  for (const [name, read] of named) {
+    const wallet = injected(read);
+    if (wallet) options.push({ name, wallet });
+  }
+  const standard = standardWalletRegistry()?.wallets() ?? [];
+  if (options.length === 0 && standard.length === 0) {
+    const generic = injected(() => w.solana);
+    if (generic) options.push({ name: "Solana wallet", wallet: generic });
+  }
+  return mergeWallets(options, standard);
 }
 
 export class AuthError extends Error {}
@@ -62,6 +84,12 @@ export function verifyEmailCode(email: string, code: string, intent: AuthIntent 
   return postJson<SignInResult>("/api/auth/email/verify", { email, code, intent });
 }
 
+/** Signature bytes from either answer shape: bare bytes or `{ signature }`. */
+function signatureOf(signed: unknown): Uint8Array | null {
+  const wrapped = typeof signed === "object" && signed !== null && !ArrayBuffer.isView(signed);
+  return signatureBytes(wrapped ? (signed as { signature?: unknown }).signature : signed);
+}
+
 function toBase64(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -77,18 +105,23 @@ export async function signInWithWallet(option: WalletOption, intent: AuthIntent 
   try {
     await option.wallet.connect();
   } catch {
-    throw new AuthError(`${option.name} did not connect. Open the extension and try again.`);
+    throw new AuthError(`${option.name} did not connect. Unlock the wallet and try again.`);
   }
-  const address = option.wallet.publicKey?.toBase58();
+  let address: string | undefined;
+  try {
+    address = option.wallet.publicKey?.toBase58();
+  } catch {
+    address = undefined;
+  }
   if (!address) throw new AuthError(`${option.name} did not share an address.`);
   const { nonce, message } = await postJson<{ nonce: string; message: string }>("/api/auth/wallet/nonce", { address });
-  let signed: { signature: Uint8Array } | Uint8Array;
+  let signature: Uint8Array | null;
   try {
-    signed = await option.wallet.signMessage(new TextEncoder().encode(message), "utf8");
+    signature = signatureOf(await option.wallet.signMessage(new TextEncoder().encode(message), "utf8"));
   } catch {
     throw new AuthError("The signature was cancelled.");
   }
-  const signature = signed instanceof Uint8Array ? signed : signed.signature;
+  if (!signature) throw new AuthError(`${option.name} did not return a signature.`);
   return postJson<SignInResult>("/api/auth/wallet/verify", { address, nonce, signature: toBase64(signature), intent });
 }
 

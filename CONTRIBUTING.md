@@ -12,6 +12,8 @@ The app shows live Solana data from the CoinGecko Pro API when a key is configur
 - A DexScreener boost is paid promotion: always label it as paid, never as a quality signal.
 - New third-party hosts (scripts, images, fonts, APIs) must be added to the Content-Security-Policy in `src/proxy.ts`, and must not be reachable from user-controlled input.
 - Provider names are not shown in the UI. The one exception is the footer credit line ("Data: CoinGecko · DexScreener"), which the data terms require. Link labels say "Chart" or "Market page", and fact sources say "Market data" or "Pair data".
+- Alerts (`src/lib/alerts/`, `public/sw.js`) run only on live data and only for signed-in users. Never send an unvalidated token id upstream, never accept a push endpoint outside the known push services, and keep `sw.js` free of caching and request interception.
+- Monitoring is self-hosted (`src/lib/telemetry/`): no third-party analytics or error services, and nothing personal is stored (no IPs, user ids, emails, cookies or full URLs). Keep it that way.
 - Accounts (`src/lib/auth/`, `src/lib/db/`, `src/app/api/auth/`, `src/app/api/me/`) are passwordless: a 6-digit email code or a Solana wallet signature. Session tokens and codes are stored only as hashes. Every JSON route goes through `readJsonRequest` (same-origin, JSON only, size cap). Never log a code, token or full email address, and never add a `NEXT_PUBLIC_` secret. Wallet sign-in only ever calls `signMessage`, never a transaction.
 - AI research (`src/lib/ai/`) sends only the allow-listed facts from `buildFactSheet` to the AI provider. Don't add creator-written text, user data or anything secret to the prompt; keep citations mandatory and validation strict; unit tests must stub `fetch`.
 - Unit tests never call the real API; use the invented fixtures in the `*.test.ts` files.
@@ -63,7 +65,7 @@ These keep the app consistent and deterministic. Pull requests that break them w
 - The Longtail Score is the pure function `computeScore` in `src/lib/score.ts`. Default weights are volume 30, momentum 20, liquidity quality 20, data quality 15, market-cap suitability 15; users can change them, and any set must add up to 100. Missing data must stay `null` — never substitute 0. Risk flags stay separate from the score. Don't move scoring logic into components.
 - All mock timestamps derive from `MOCK_NOW` in `src/lib/mock/clock.ts`.
 - Mock series use the seeded PRNG (`hashString` + `seededRandom` in `src/lib/utils.ts`). Never use `Math.random()` in data modules — it breaks hydration.
-- Currency conversion uses the fixed FX table in `src/lib/currency.ts`. USD is the default.
+- Currency conversion goes through `convertFromUsd` / `convertToUsd` in `src/lib/currency.ts`: live rates on live data (`src/lib/data/fx.ts`), the fixed demo table on the simulated dataset. Don't read `FX_RATES` directly. USD is the default.
 - Preferences and watchlist use `useSyncExternalStore` against a module-level store plus `localStorage` (`src/components/providers/`). Don't convert them to `useEffect` + `setState`.
 
 **UI**

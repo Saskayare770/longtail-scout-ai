@@ -43,8 +43,9 @@ export function WatchStar({
       className={cn(
         "inline-flex items-center gap-1.5 rounded-md transition-colors",
         size === "md" ? "h-8 px-2" : "size-6 justify-center",
-        // Touch screens get a 36px hit area; the glyph and desktop layout stay put.
-        "pointer-coarse:size-9",
+        // Touch screens get a 36px hit area; the glyph and desktop layout stay put. A labelled
+        // button keeps its own width (a fixed 36px square cut "Watching" in half on phones).
+        withLabel ? "pointer-coarse:h-9 pointer-coarse:min-w-9" : "pointer-coarse:size-9",
         active
           ? "text-amber hover:bg-amber/10"
           : "text-dim hover:bg-glass/[0.06] hover:text-muted",

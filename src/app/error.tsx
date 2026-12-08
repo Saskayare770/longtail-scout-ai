@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSyncExternalStore } from "react";
+import { useReportError } from "@/components/telemetry/use-report-error";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { SOURCE_COOKIE, writeSourceCookie } from "@/lib/data/source";
@@ -16,9 +17,11 @@ function readSource(): "mock" | "live" {
  * unreachable, rate-limiting, or misconfigured). Nothing is replaced with simulated
  * figures. Error details stay on the server; the browser only gets an opaque
  * digest. The simulated dataset is one click away, so an outage never locks
- * the user out of the app.
+ * the user out of the app. The error is counted once by the app's own
+ * telemetry (scrubbed message, route template, digest; no personal data).
  */
 export default function PageError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  useReportError(error);
   const router = useRouter();
   // Server render has no cookie access here; assume live (the common case) until hydrated.
   const source = useSyncExternalStore(

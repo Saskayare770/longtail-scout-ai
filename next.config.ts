@@ -26,7 +26,11 @@ const nextConfig: NextConfig = {
   // Which logo URLs reach a page is controlled by safeImageUrl (images.ts).
   images: { unoptimized: true },
   async headers() {
-    return [{ source: "/:path*", headers: [...securityHeaders, ...productionOnlyHeaders] }];
+    return [
+      { source: "/:path*", headers: [...securityHeaders, ...productionOnlyHeaders] },
+      // The service worker must update as soon as a new version ships.
+      { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache" }] },
+    ];
   },
   turbopack: {
     rules: {
