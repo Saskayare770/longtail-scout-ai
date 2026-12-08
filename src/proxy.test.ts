@@ -1,12 +1,27 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { proxy } from "@/proxy";
+import { config, proxy } from "@/proxy";
+
+type Prefetch = "none" | "router" | "router-header-only" | "purpose";
+
+const PREFETCH_HEADERS: Record<Prefetch, Record<string, string>> = {
+  none: {},
+  // What the Next router really sends for a prefetch.
+  router: { "next-router-prefetch": "1", rsc: "1" },
+  // Headers anyone can add to a normal page request.
+  "router-header-only": { "next-router-prefetch": "1" },
+  purpose: { purpose: "prefetch" },
+};
 
 // The trusted proxy appends the real address on the right; anything left of it is client-supplied.
-const request = (ip: string, prefetch = false, spoofed = "10.0.0.1") =>
-  new NextRequest("http://localhost/token/bonk", {
-    headers: { "x-forwarded-for": `${spoofed}, ${ip}`, ...(prefetch ? { "next-router-prefetch": "1" } : {}) },
+const request = (ip: string, prefetch: Prefetch = "none", spoofed = "10.0.0.1", path = "/token/bonk") =>
+  new NextRequest(`http://localhost${path}`, {
+    headers: { "x-forwarded-for": `${spoofed}, ${ip}`, ...PREFETCH_HEADERS[prefetch] },
   });
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 describe("token page rate limit", () => {
   it("allows 40 token pages a minute per visitor, then answers 429 with Retry-After", () => {
@@ -15,14 +30,39 @@ describe("token page rate limit", () => {
     expect(blocked.status).toBe(429);
     expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0);
     // A new spoofed left-most entry does not reset the visitor's count.
-    expect(proxy(request("203.0.113.7", false, "1.2.3.4")).status).toBe(429);
+    expect(proxy(request("203.0.113.7", "none", "1.2.3.4")).status).toBe(429);
     // Other visitors are unaffected.
     expect(proxy(request("198.51.100.4")).status).toBe(200);
   });
 
-  it("does not count link prefetches", () => {
-    for (let i = 0; i < 100; i += 1) expect(proxy(request("192.0.2.9", true)).status).toBe(200);
+  it("does not count genuine router prefetches (next-router-prefetch and rsc together)", () => {
+    for (let i = 0; i < 100; i += 1) expect(proxy(request("192.0.2.9", "router")).status).toBe(200);
     expect(proxy(request("192.0.2.9")).status).toBe(200);
+  });
+
+  it("counts requests that only claim to be prefetches", () => {
+    for (const [index, kind] of (["router-header-only", "purpose"] as const).entries()) {
+      const ip = `192.0.2.${20 + index}`;
+      for (let i = 0; i < 40; i += 1) expect(proxy(request(ip, kind)).status, kind).toBe(200);
+      expect(proxy(request(ip, kind)).status, kind).toBe(429);
+    }
+  });
+
+  it("limits /research?tokens= links the same way", () => {
+    const ip = "192.0.2.40";
+    for (let i = 0; i < 40; i += 1) expect(proxy(request(ip, "none", "10.0.0.1", "/research?tokens=bonk")).status).toBe(200);
+    expect(proxy(request(ip, "none", "10.0.0.1", "/research?tokens=bonk")).status).toBe(429);
+    // Pages that cannot trigger lookups are never limited.
+    expect(proxy(request(ip, "none", "10.0.0.1", "/research")).status).toBe(200);
+  });
+});
+
+describe("matcher", () => {
+  it("never skips the proxy because of a request header", () => {
+    for (const entry of config.matcher) {
+      expect(entry).not.toHaveProperty("missing");
+      expect(entry).not.toHaveProperty("has");
+    }
   });
 });
 
@@ -36,5 +76,13 @@ describe("content security policy", () => {
     expect(policy).toContain("https://coin-images.coingecko.com");
     expect(policy).toContain("https://cdn.dexscreener.com");
     expect(policy).not.toContain("unsafe-eval");
+  });
+
+  it("is sent in production on every request the proxy sees, prefetches included", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    for (const kind of ["none", "router", "router-header-only", "purpose"] as const) {
+      const response = proxy(request("198.51.100.77", kind, "10.0.0.1", "/explorer"));
+      expect(response.headers.get("content-security-policy"), kind).toContain("script-src 'self' 'nonce-");
+    }
   });
 });

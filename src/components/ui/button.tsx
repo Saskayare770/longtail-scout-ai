@@ -2,7 +2,8 @@
 
 import { cn } from "@/lib/utils";
 
-interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+// ComponentProps (not ButtonHTMLAttributes) so callers can pass a `ref` (a plain prop in React 19).
+interface ButtonProps extends React.ComponentProps<"button"> {
   variant?: "primary" | "secondary" | "ghost" | "danger" | "ai";
   size?: "xs" | "sm" | "md";
   block?: boolean;

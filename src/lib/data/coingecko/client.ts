@@ -8,6 +8,8 @@ import { observedAt } from "@/lib/data/observed-at";
  *   only in the `x-cg-pro-api-key` header — never in a URL, log line or error.
  * - Every request has a timeout. Rate limits (429), timeouts, network failures
  *   and 5xx responses are retried with exponential backoff; Retry-After wins.
+ *   A request `deadline` (see withBudget) caps attempts and waits: a wait that
+ *   would end past it fails at once instead.
  * - Errors are normalised into `CoinGeckoError` with a stable `kind`.
  * - Responses are cached by Next's fetch cache (`revalidate`) so pages do not
  *   spend credits on every request.
@@ -84,11 +86,51 @@ export interface RequestOptions {
   revalidateSeconds?: number;
   /** Per-attempt timeout for slow endpoints (e.g. 250-coin market pages). */
   timeoutMs?: number;
+  /**
+   * Answer only from Next's Data Cache (set by the guard during a pause). The
+   * request keeps its cache key (same URL, headers and `next.revalidate`) but
+   * carries an already-aborted signal: Next returns a cached entry without
+   * touching the signal, while a cache miss reaches the network layer and
+   * fails at once. Uncached (`revalidateSeconds: 0`) requests fail without a
+   * fetch. One attempt, no retries.
+   */
+  cacheOnly?: boolean;
+  /** Latest time (epoch ms) this request may still run, retries and Retry-After waits included. */
+  deadline?: number;
+  /** Retries after the first attempt for this request, overriding the client default. */
+  maxRetries?: number;
 }
 
 export interface CoinGeckoClient {
   get<T>(path: string, query?: Record<string, QueryValue>, options?: RequestOptions): Promise<CoinGeckoResult<T>>;
 }
+
+/** A client whose requests all end by `deadline` (see withBudget). */
+export interface BudgetedClient extends CoinGeckoClient {
+  readonly deadline: number;
+}
+
+/**
+ * Wraps a client so every request finishes by `deadline` (epoch ms) and is
+ * retried at most `maxRetries` times. Used for page requests, which must stay
+ * inside the host's function time limit: Retry-After and backoff waits are
+ * never longer than the time that is left.
+ */
+export function withBudget(client: CoinGeckoClient, deadline: number, maxRetries = 1): BudgetedClient {
+  return {
+    deadline,
+    get<T>(path: string, query?: Record<string, QueryValue>, options?: RequestOptions) {
+      return client.get<T>(path, query, {
+        ...options,
+        deadline: Math.min(options?.deadline ?? Number.POSITIVE_INFINITY, deadline),
+        maxRetries: Math.min(options?.maxRetries ?? maxRetries, maxRetries),
+      });
+    },
+  };
+}
+
+/** Message of the error a cache-only request gets on a cache miss (the guard's pause). */
+export const PAUSED_MESSAGE = "CoinGecko calls are paused after repeated errors and this response is not cached";
 
 const MAX_BACKOFF_MS = 8_000;
 
@@ -169,15 +211,21 @@ export function createCoinGeckoClient(options: CoinGeckoClientOptions): CoinGeck
     path: string,
     revalidateSeconds: number,
     attemptTimeoutMs: number,
+    cacheOnly: boolean,
   ): Promise<CoinGeckoResult<T>> {
+    const paused = () => new CoinGeckoError("rate_limited", `${PAUSED_MESSAGE} (${path})`);
+    // Nothing to read from the cache for an uncached request: fail without a fetch.
+    if (cacheOnly && revalidateSeconds <= 0) throw paused();
     let response: Response;
     try {
       response = await fetchImpl(url, {
         headers: { accept: "application/json", "x-cg-pro-api-key": apiKey },
-        signal: AbortSignal.timeout(attemptTimeoutMs),
+        // The signal is not part of Next's cache key, so a cache-only request still finds the cached entry.
+        signal: cacheOnly ? AbortSignal.abort() : AbortSignal.timeout(Math.max(1, Math.ceil(attemptTimeoutMs))),
         ...(revalidateSeconds > 0 ? { next: { revalidate: revalidateSeconds } } : { cache: "no-store" }),
       } as RequestInit);
     } catch (error) {
+      if (cacheOnly) throw paused();
       throw errorFromThrown(error, path);
     }
     const text = await response.text();
@@ -199,13 +247,21 @@ export function createCoinGeckoClient(options: CoinGeckoClientOptions): CoinGeck
       const url = buildUrl(baseUrl, path, query);
       const revalidateSeconds = requestOptions?.revalidateSeconds ?? revalidate;
       const attemptTimeoutMs = requestOptions?.timeoutMs ?? timeoutMs;
+      const cacheOnly = requestOptions?.cacheOnly === true;
+      const retries = cacheOnly ? 0 : Math.max(0, requestOptions?.maxRetries ?? maxRetries);
+      const deadline = requestOptions?.deadline ?? Number.POSITIVE_INFINITY;
       for (let retry = 0; ; retry += 1) {
+        const left = deadline - now();
+        if (left <= 0) throw new CoinGeckoError("timeout", `CoinGecko request ran out of time (${path})`);
         try {
-          return await attempt<T>(url, path, revalidateSeconds, attemptTimeoutMs);
+          return await attempt<T>(url, path, revalidateSeconds, Math.min(attemptTimeoutMs, left), cacheOnly);
         } catch (thrown) {
           const error = errorFromThrown(thrown, path);
-          if (!error.retryable || retry >= maxRetries) throw error;
-          await sleep(error.retryAfterMs ?? Math.min(backoffMs * 2 ** retry, MAX_BACKOFF_MS));
+          if (!error.retryable || retry >= retries) throw error;
+          const wait = error.retryAfterMs ?? Math.min(backoffMs * 2 ** retry, MAX_BACKOFF_MS);
+          // Never wait past the budget only to fail afterwards: give up now.
+          if (now() + wait >= deadline) throw error;
+          await sleep(wait);
         }
       }
     },

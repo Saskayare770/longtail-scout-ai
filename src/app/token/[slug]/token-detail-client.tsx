@@ -140,6 +140,10 @@ export function TokenDetailClient({
               <span className="truncate text-[12.5px] text-muted">{token.name}</span>
               {token.verified ? (
                 <span title={token.source === "mock" ? "Verified contract (simulated)" : "Listed in the main market index"}>
+                  {/* The badge is an icon only: this gives screen readers the same status the tooltip shows. */}
+                  <span className="sr-only">
+                    {token.source === "mock" ? "Verified contract (simulated)" : "Verified: listed in the main market index"}
+                  </span>
                   <svg viewBox="0 0 16 16" className="size-3.5 text-cyan" fill="currentColor" aria-hidden>
                     <path d="M8 0.6l2 1.5 2.5-.2.8 2.4 2.1 1.4-1 2.3.5 2.5-2.4.9L10.9 13l-2.5.7-1.6-2-2.5-.4L3.4 9 1.2 7.8l1.3-2.2L3 3.1l2.5.2z" opacity="0.9" />
                     <path d="M5.4 8.1l1.7 1.7 3.5-3.6" stroke="var(--color-panel)" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
@@ -664,6 +668,38 @@ function isoDay(value: string | null): string {
   return value ? value.slice(0, 10) : "—";
 }
 
+/** Descriptions longer than this get a "Read more" toggle (about three lines of the card on a phone). */
+const DESCRIPTION_PREVIEW_CHARS = 160;
+
+/**
+ * The token description, clamped to three lines with a "Read more" / "Show less" toggle. The text is a
+ * normal paragraph (not inside a <summary>), so screen readers read it as content and the toggle is a
+ * short, separate button that reports its state with aria-expanded.
+ */
+function AboutDescription({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const id = useId();
+  const long = text.length > DESCRIPTION_PREVIEW_CHARS;
+  return (
+    <div className="mt-2">
+      <p id={id} className={cn("text-[11.5px] leading-relaxed text-muted", long && !expanded && "line-clamp-3")}>
+        {text}
+      </p>
+      {long ? (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={id}
+          onClick={() => setExpanded((value) => !value)}
+          className="mt-1 text-[10.5px] font-medium text-accent hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
+        >
+          {expanded ? "Show less" : "Read more"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function AboutCard({ token, profile, currency }: { token: Token; profile: TokenProfile; currency: Currency }) {
   const facts: Array<{ label: string; value: string }> = [
     { label: "Market cap rank", value: token.marketCapRank ? `#${token.marketCapRank}` : "—" },
@@ -695,12 +731,7 @@ function AboutCard({ token, profile, currency }: { token: Token; profile: TokenP
           }
         />
         {profile.description ? (
-          <details className="group mt-2">
-            <summary className="cursor-pointer list-none text-[11.5px] leading-relaxed text-muted">
-              <span className="line-clamp-3 group-open:line-clamp-none">{profile.description}</span>
-              <span className="mt-1 inline-block text-[10px] text-accent group-open:hidden">Read more</span>
-            </summary>
-          </details>
+          <AboutDescription text={profile.description} />
         ) : (
           <p className="mt-2 text-[11px] text-dim">No description available.</p>
         )}

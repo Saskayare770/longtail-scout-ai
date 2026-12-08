@@ -11,6 +11,8 @@ import { clientIp, sameOrigin } from "@/lib/http/request";
  */
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Set explicitly (the host default may be lower); runResearch keeps each run within RESEARCH_BUDGET_MS (45s).
+export const maxDuration = 60;
 
 const MAX_BODY_BYTES = 4_096;
 

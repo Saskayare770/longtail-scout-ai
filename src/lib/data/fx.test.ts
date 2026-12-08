@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CoinGeckoError, type CoinGeckoClient, type CoinGeckoResult } from "@/lib/data/coingecko/client";
+import { CoinGeckoError, PAUSED_MESSAGE, type CoinGeckoClient, type CoinGeckoResult } from "@/lib/data/coingecko/client";
 import { guardClient, resetCoinGeckoPauseForTests } from "@/lib/data/coingecko/guard";
 import { FX_RATES } from "@/lib/currency";
 import {
@@ -242,10 +242,13 @@ describe("FX source", () => {
       expect(get).toHaveBeenCalledTimes(2);
     });
 
-    it("shares the CoinGecko pause: no exchange-rate call while other CoinGecko calls are paused", async () => {
+    it("shares the CoinGecko pause: exchange rates are only read from the cache while other CoinGecko calls are paused", async () => {
       const market = guardClient({ get: () => Promise.reject(new CoinGeckoError("unauthorized", "CoinGecko rejected the API key")) });
       await expect(market.get("/coins/markets")).rejects.toThrow();
-      const upstream = vi.fn(() => answer());
+      // Behaves like the real client: a cache-only request that is not cached fails without reaching CoinGecko.
+      const upstream = vi.fn((_path: string, _query?: unknown, options?: { cacheOnly?: boolean }) =>
+        options?.cacheOnly ? Promise.reject(new CoinGeckoError("rate_limited", `${PAUSED_MESSAGE} (/exchange_rates)`)) : answer(),
+      );
       const log = vi.fn();
       const source = createFxSource({
         client: () => guardClient({ get: upstream as unknown as CoinGeckoClient["get"] }),
@@ -255,7 +258,8 @@ describe("FX source", () => {
         log,
       });
       const fx = await source.get(true, 250);
-      expect(upstream).not.toHaveBeenCalled();
+      expect(upstream).toHaveBeenCalledTimes(1);
+      expect(upstream.mock.calls[0]?.[2]).toMatchObject({ cacheOnly: true });
       expect(fx).toEqual(fiatUnavailable(250));
       expect(log).toHaveBeenCalledWith(expect.stringContaining("paused"));
     });

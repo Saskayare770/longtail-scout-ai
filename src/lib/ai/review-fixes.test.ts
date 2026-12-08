@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildFactSheet } from "@/lib/ai/facts";
 import { ResearchLimiter } from "@/lib/ai/limits";
 import { networkOf } from "@/lib/ai/service";
-import { isAdvice, parseModelOutput } from "@/lib/ai/validate";
+import { isAdvice, parseModelOutput, statesNumber } from "@/lib/ai/validate";
 import { TOKENS } from "@/lib/mock/tokens";
 
 describe("advice filter", () => {
@@ -59,11 +59,61 @@ describe("model output limits", () => {
 
   it("removes advice sentences from the summary and keeps the rest", () => {
     const parsed = parseModelOutput(
-      JSON.stringify({ summary: "Liquidity is $1.2M. You should buy now. Holders are unknown.", thesis: [{ text: "Price is known.", facts: ["t1.price"] }], risks: [] }),
-      ids,
+      JSON.stringify({
+        summary: "Liquidity is $1.2M [t1.liquidity]. You should buy now. Holders are unknown.",
+        thesis: [{ text: "Price is known.", facts: ["t1.price"] }],
+        risks: [],
+      }),
+      new Set(["t1.price", "t1.liquidity"]),
     );
     expect(parsed?.summary).toBe("Liquidity is $1.2M. Holders are unknown.");
     expect(parsed?.dropped).toBe(1);
+  });
+
+  it("drops summary sentences that state a number without citing a real fact", () => {
+    const factIds = new Set(["t1.price", "t1.liquidity", "t2.volume24h"]);
+    const parsed = parseModelOutput(
+      JSON.stringify({
+        summary: [
+          "Liquidity is $1.2M [t1.liquidity].",
+          "Volume rose 340% in a day.", // number, no citation
+          "Holders number 5,210 [t9.holders].", // cites a fact that does not exist
+          "Price is $0.02 (t1.price, t2.volume24h).",
+          "Holder data is unknown.",
+        ].join(" "),
+        thesis: [{ text: "Price is known.", facts: ["t1.price"] }],
+        risks: [],
+      }),
+      factIds,
+    );
+    expect(parsed?.summary).toBe("Liquidity is $1.2M. Price is $0.02. Holder data is unknown.");
+    expect(parsed?.dropped).toBe(2);
+  });
+
+  it("keeps summary sentences whose digits are not figures (symbols, period labels)", () => {
+    const parsed = parseModelOutput(
+      JSON.stringify({ summary: "1INCH has no 24h volume data. W3B trades on one pool.", thesis: [{ text: "Price is known.", facts: ["t1.price"] }], risks: [] }),
+      ids,
+    );
+    expect(parsed?.summary).toBe("1INCH has no 24h volume data. W3B trades on one pool.");
+    expect(parsed?.dropped).toBe(0);
+  });
+
+  it("rejects a run whose only summary sentence is an uncited figure", () => {
+    expect(
+      parseModelOutput(JSON.stringify({ summary: "Liquidity is $1.2M.", thesis: [{ text: "Price is known.", facts: ["t1.price"] }], risks: [] }), ids),
+    ).toBeNull();
+  });
+});
+
+describe("statesNumber", () => {
+  it("finds figures but not digits inside words", () => {
+    for (const text of ["Liquidity is $1.2M.", "Up 12% today.", "Rank 5 of 9.", "It holds 2M tokens.", "Price ◎ 0.001."]) {
+      expect(statesNumber(text), text).toBe(true);
+    }
+    for (const text of ["1INCH has no data.", "The 24h change is unknown.", "Web3 tokens.", "Holders are unknown."]) {
+      expect(statesNumber(text), text).toBe(false);
+    }
   });
 });
 

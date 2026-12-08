@@ -81,8 +81,10 @@ cp .env.example .env.local
 | `ALERTS_WORKER` / `ALERT_INTERVAL_MINUTES` | No | `off` stops the in-process alert check; minutes between checks (default 5). |
 | `CRON_SECRET` | Serverless hosting | Secret (16+ characters) for the scheduled `GET /api/cron/alerts` on hosts without a long-running server (schedule it every `ALERT_INTERVAL_MINUTES`). |
 | `TRUSTED_PROXY_HOPS` | For hosting | How many proxies append to X-Forwarded-For (default 1). |
-| `LIBSQL_URL` / `LIBSQL_AUTH_TOKEN` | For hosting | Accounts database. Empty means a local SQLite file at `data/app.db` (gitignored). A hosted deploy needs a libSQL server such as Turso. |
+| `LIBSQL_URL` / `LIBSQL_AUTH_TOKEN` | For hosting | Accounts database. Empty means a local SQLite file at `data/app.db` (gitignored). A hosted deploy needs a libSQL server such as Turso; serverless hosts refuse to start without one. |
+| `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | For hosting | The names Vercel's Turso integration sets; read when `LIBSQL_URL` is empty. |
 | `SITE_URL` | For hosting | Public https address; used for link previews, robots.txt and sitemap.xml, and switches off `AUTH_DEV_CODES`. |
+| `CONTACT_EMAIL` | No | Contact address on `/privacy` and `/terms` (the app's own mailbox, never a personal one). Empty: the pages point to the GitHub repository. |
 | `FREECODE_PREVIEW_HOST` | No | Extra hostname allowed to load dev-server resources when `next dev` is reached through a preview proxy instead of `localhost`. Leave empty for normal local development. |
 
 `.env*` files are gitignored; only `.env.example` (placeholders, no real values) is tracked. Never commit secrets.
@@ -160,7 +162,7 @@ Desktop and mobile captures of every screen live in [`artifacts/`](artifacts/).
 | --- | --- | --- |
 | CoinGecko Pro API (`coingecko`) | Default when `COINGECKO_API_KEY` is set | Live Solana on-chain data, read on the server only. |
 | DexScreener public API | Used alongside CoinGecko on live data | Free, no key. New-token profiles, boosts, takeovers and pair data (price, liquidity, buys/sells, links) for new listings and mint pages. |
-| Simulated dataset (`mock`) | Fallback without a key, or chosen in Settings | Deterministic demo data, labelled "simulated" everywhere. |
+| Simulated dataset (`mock`) | Fallback without a key, or chosen on the error page when live data fails (a banner switches back) | Deterministic demo data, labelled "simulated" everywhere. |
 
 The UI never mixes the two: the badge in the top bar, the sidebar and the footer always show which source served the page, and every live figure carries its fetch time. If CoinGecko fails, pages show an error — they never fall back to simulated numbers silently.
 
@@ -175,7 +177,7 @@ The UI never mixes the two: the badge in the top bar, the sidebar and the footer
 | Coin page: About, links, ATH/ATL, supply, price history (7-day and 90-day series; 24H comes from the 7-day hourly points) | `/coins/{id}`, `/coins/{id}/market_chart` | 5–30 min |
 | Holders, mint/freeze authority, honeypot, GeckoTerminal score, categories | `/onchain/networks/solana/tokens/{address}/info` | 1 h |
 | Token page: price chart and 7-day change | `/onchain/.../tokens/{address}/ohlcv/{day,hour}` | 5–15 min |
-| Token page: recent trades | `/onchain/networks/solana/pools/{pool}/trades` | 2 min |
+| Token page: recent trades | `/onchain/networks/solana/pools/{pool}/trades` | 10 min |
 | SOL price and chart | `/simple/price`, `/coins/solana/market_chart` | 5–60 min |
 | New on Solana: brand-new pools | `/onchain/networks/solana/new_pools` (3 pages) | 3 min |
 
@@ -190,7 +192,7 @@ The UI never mixes the two: the badge in the top bar, the sidebar and the footer
 
 DexScreener allows about 60 requests a minute on the profile/boost endpoints and 300 on pair endpoints. The new-listings feed is rebuilt at most once a minute per server and shared by all visitors, so a page view does not add requests. DexScreener data is only shown when it comes back; if it fails, the list keeps the CoinGecko pools and the DexScreener source counts show 0.
 
-The coin list is built at most once a minute per server and shared by all visitors; a cold build waits at most ~20 seconds and keeps filling the cache in the background. Expected use is roughly 5–8k credits a day — inside a 500k/month plan. Token pages only accept tracked coin ids or real Solana mints. A mint the app does not track is first checked on the free DexScreener API; CoinGecko is only asked about mints that trade somewhere, at most 60 new lookups a minute per server, and each visitor can open at most 40 token pages a minute (`src/proxy.ts`). If a refresh fails, the last list is shown for at most 15 minutes and the top bar says "Live · delayed"; while sectors or liquidity are still loading it says "Live · partial". After an auth error or a persistent rate limit, CoinGecko calls pause briefly instead of piling up. The key is sent only in the `x-cg-pro-api-key` header to the fixed Pro API host.
+The coin list is built at most once a minute per server and shared by all visitors; a cold build waits at most ~20 seconds and keeps filling the cache in the background. Expected use is roughly 5–8k credits a day — inside a 500k/month plan. Token pages only accept tracked coin ids or real Solana mints. A mint the app does not track is first checked on the free DexScreener API; CoinGecko is only asked about mints that trade somewhere, at most 60 new lookups a minute per server, and each visitor can open at most 40 token pages a minute (`src/proxy.ts`). If a refresh fails, the last list is shown for at most 15 minutes and the top bar says "Live · delayed" (it also does when a cached coin page is more than 20 minutes old or the SOL price more than 10); while sectors or liquidity are still loading it says "Live · partial". After an auth error or a persistent rate limit, CoinGecko calls pause briefly instead of piling up; during the pause pages are still served from what is already cached, and only requests that would have to reach CoinGecko fail. The key is sent only in the `x-cg-pro-api-key` header to the fixed Pro API host.
 
 **Not available from CoinGecko**, so shown as "—" or left out on live data: social activity (the "Longtail heat" index), Solana-ecosystem total market cap, new-pool counts, and week-over-week history. Signals on live data are rule-based (e.g. 24h volume above market cap, a 10%+ hourly move, a pool younger than two days) and state the measured value — no narrative is invented.
 
@@ -255,22 +257,22 @@ It also deploys to Vercel or any platform with Next.js support. Set `SITE_URL` (
 
 Security headers: in production every page gets a per-request nonce Content-Security-Policy (`src/proxy.ts`: scripts only from the site, logos only from the CoinGecko/DexScreener image hosts, no framing), plus HSTS, `nosniff`, a strict referrer policy, a locked-down permissions policy and `X-Frame-Options` (`next.config.ts`). `robots.txt` keeps crawlers off token pages, which cost API calls, and off the account pages. Profile photos are served from `/api/avatar/<id>` with `nosniff` and a sandboxing CSP after their type is checked from the file's bytes.
 
-Before going public: the per-visitor limits (token pages in `src/proxy.ts`, AI research in `src/lib/ai/limits.ts`) count per server process and identify visitors by `X-Forwarded-For`, so run behind a proxy that overwrites that header (Vercel does; a bare `next start` on the internet does not), add a platform rate-limit rule (e.g. Vercel WAF) for `/token/*` and `/api/research`, and watch CoinGecko credit and Gemini quota use on a preview deploy first.
+Before going public: the per-visitor limits (token pages in `src/proxy.ts`, AI research in `src/lib/ai/limits.ts`, sign-in per network) count per server process and identify visitors by `X-Forwarded-For`, so run behind a proxy that overwrites that header (Vercel does; a bare `next start` on the internet does not), add a platform rate-limit rule (e.g. Vercel Firewall) for `/token/*`, `/api/research` and `/api/auth/email/start`, and watch CoinGecko credit and Gemini quota use on a preview deploy first.
 
 ### Vercel (free Hobby plan)
 
 1. Import the GitHub repository in Vercel. Before the first deploy, paste the contents of your `.env.local` into **Environment Variables** (Vercel accepts a pasted `.env` file). Leave out `AUTH_DEV_CODES`.
 2. **Storage → Turso**: create a database and connect it to the project. It sets `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN`, which the app reads.
 3. Set `SITE_URL` to the project's https address and redeploy.
-4. Alerts: Hobby cron jobs run at most daily, so `.github/workflows/alerts.yml` calls `GET /api/cron/alerts` every 5 minutes from GitHub Actions. Add the repository secret `CRON_SECRET` (same value as on Vercel) and the repository variable `ALERTS_SITE_URL` (the https address).
+4. Alerts: Hobby cron jobs run at most daily, so `.github/workflows/alerts.yml` calls `GET /api/cron/alerts` every 5 minutes from GitHub Actions. Add the repository secret `CRON_SECRET` (same value as on Vercel) and the repository variable `ALERTS_SITE_URL` (the https address). `vercel.json` adds a daily Vercel cron as a backup (it also runs the database cleanup) and turns off preview builds for Dependabot branches, so they never run with the project's secrets.
 
-Accounts need a database the host can write to. The default local file (`data/app.db`) does not survive on serverless hosts such as Vercel, so set `LIBSQL_URL` and `LIBSQL_AUTH_TOKEN` (for example Turso) before deploying. Sign-in rate limits are also per server process, and read the visitor address from X-Forwarded-For (right-most entry; set `TRUSTED_PROXY_HOPS` if more than one proxy appends to it) — a server reached directly with no proxy cannot tell visitors apart. Set `SITE_URL` before going public: wallet sign-in only works on that address, and cross-site requests are checked against it. AI research routes visitors in the EEA, UK and Switzerland to the backup provider using the host's country header (`x-vercel-ip-country` on Vercel, `cf-ipcountry` behind Cloudflare); without one, every visitor gets Gemini first.
+Accounts need a database the host can write to. The default local file (`data/app.db`) does not survive on serverless hosts such as Vercel, so set `LIBSQL_URL` and `LIBSQL_AUTH_TOKEN` (for example Turso) before deploying. The per-network sign-in limit is also per server process; the per-email, site-wide sending, wrong-code and new-account limits are kept in the database, so they hold across serverless instances. Visitor addresses are read from X-Forwarded-For (right-most entry; set `TRUSTED_PROXY_HOPS` if more than one proxy appends to it) — a server reached directly with no proxy cannot tell visitors apart. Set `SITE_URL` before going public: wallet sign-in only works on that address, and cross-site requests are checked against it. AI research routes visitors in the EEA, UK and Switzerland to the backup provider using the host's country header (`x-vercel-ip-country` on Vercel, `cf-ipcountry` behind Cloudflare); without one, every visitor gets Gemini first.
 
 Pages render on demand (they read the data-source cookie), and CoinGecko responses are cached by Next's fetch cache, so traffic does not multiply API usage.
 
 ## Limitations
 
-A research and discovery tool — it never trades, connects a wallet or signs anything:
+A research and discovery tool — it never trades, holds funds or asks a wallet to sign a transaction (wallet sign-in signs a one-time text message only):
 
 - **Solana ecosystem as CoinGecko defines it.** The ~1,500 coins are CoinGecko's "Solana Ecosystem" category by market cap, which includes stablecoins and bridged majors (USDT, wrapped BTC/ETH); use the tier filter for the long tail.
 - **List view vs token page.** In lists, holders, token age and security checks are not loaded for coin-list tokens (they would cost thousands of calls); they show as "—" / unchecked and the scanner counts them as unverified. Opening a token loads them.
@@ -278,16 +280,16 @@ A research and discovery tool — it never trades, connects a wallet or signs an
 - **First load after a restart is slow.** CoinGecko's 250-coin pages can take 10–50 seconds; the first build waits at most ~20s, then pages are served from cache.
 - **Coverage gaps are real gaps.** About a quarter of pools report no market cap; holder data is a CoinGecko beta; mint/freeze authority and honeypot checks are often "unknown". Missing values are shown as "—", and unknown security checks keep risk at "medium" at best.
 - **AI Research uses free AI tiers.** It needs `GEMINI_API_KEY` and/or `GROQ_API_KEY` on the server and runs only on live data. Groq answers when Gemini fails and for visitors in the EEA, UK or Switzerland. Only public market figures and the app's own derived values are sent (never token descriptions or anything about you); on the free tier Google may use prompts to improve its products. Free quota is small, so runs are limited to 5 an hour per visitor and 300 a day per server, identical questions are answered from a 15-minute cache, and the model has no web access — it can only explain the data the app already shows.
-- **Alerts need an account, live data and a secure address.** The server checks prices every few minutes (not tick by tick), only for signed-in users and only on live data. Notifications need https (or localhost) and permission on each device; on iPhone/iPad only after Add to Home Screen. Phones can't reach a server on your own computer's localhost, so phone alerts start working once the app is hosted.
+- **Alerts need an account, live data and a secure address.** The server checks prices every few minutes (not tick by tick), only for signed-in users and only on live data. Notifications need https (or localhost) and permission on each device; on iPhone/iPad only after Add to Home Screen. Phones can't reach a server on your own computer's localhost, so phone alerts need the hosted https site. On Vercel's free plan the 5-minute checks come from GitHub Actions, which can start runs late or skip them under load.
 - **Sync needs an account.** Signed out, preferences, the watchlist and research history live only in this browser's `localStorage`. Signed in, they are also saved to your account: the first sign-in in a browser merges what was there (the account's settings win), later visits take the account copy so changes made on other devices show up, and signing out removes the account's data from that browser. Edits to the same list on two devices at once are last-write-wins.
 - **Exchange rates.** Prices are fetched in USD. On live data EUR/GBP/SOL use live rates (up to 10 minutes old; Settings shows when they were updated); if they can't be fetched, the app falls back to the fixed demo table and says so.
-- **Accounts are passwordless.** Sign-in is by email code or wallet signature only, so there is no password to reset; losing access to both the email and the wallet means losing the account. Sign-in rate limits are counted per server process.
+- **Accounts are passwordless.** Sign-in is by email code or wallet signature only, so there is no password to reset; losing access to both the email and the wallet means losing the account.
 
 ## Roadmap
 
 - **Done:** live market data across every screen, a New feed, configurable Longtail Score, honest missing-data handling, AI research with Gemini and a Groq backup (phase 5), accounts with email-code and wallet sign-in, profiles and cross-device sync (phase 6).
 - **Also done:** price alerts by Web Push on phones and laptops, self-hosted error and page-view counts (no third-party service, nothing personal), live exchange rates, wallet sign-in on phones.
-- **Next:** hosting (https, managed database, scheduled alert checks).
+- **Hosting:** runs on Vercel (free Hobby plan) with a Turso database; alert checks are scheduled by GitHub Actions.
 
 ## Contributing
 

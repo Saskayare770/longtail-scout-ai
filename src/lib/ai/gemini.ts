@@ -54,10 +54,16 @@ export interface GenerateOptions {
   schema: unknown;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /** Latest time (epoch ms) for the whole call: attempts are cut short and not retried past it. */
+  deadline?: number;
   sleep?: (ms: number) => Promise<void>;
 }
 
-/** One structured-output call. Returns the model's JSON text. One retry on 5xx/timeout/network. */
+/** Shortest attempt worth starting before a deadline. */
+const MIN_ATTEMPT_MS = 3_000;
+const RETRY_DELAY_MS = 1_000;
+
+/** One structured-output call. Returns the model's JSON text. One retry on 5xx/timeout/network, time permitting. */
 export async function generateJson(options: GenerateOptions): Promise<string> {
   const key = apiKey();
   if (!key) throw new GeminiError("not_configured", "GEMINI_API_KEY is not set on the server");
@@ -74,13 +80,18 @@ export async function generateJson(options: GenerateOptions): Promise<string> {
     },
   });
 
+  const deadline = options.deadline ?? Number.POSITIVE_INFINITY;
   for (let attempt = 0; ; attempt += 1) {
+    const left = deadline - Date.now();
+    if (left <= 0) throw new GeminiError("timeout", "Gemini did not answer in time");
     try {
-      return await callOnce(fetchImpl, key, body, options.timeoutMs ?? 30_000);
+      return await callOnce(fetchImpl, key, body, Math.min(options.timeoutMs ?? 30_000, left));
     } catch (error) {
       const retryable = error instanceof GeminiError && ["upstream", "timeout", "network"].includes(error.kind);
       if (!retryable || attempt >= 1) throw error;
-      await sleep(1_000);
+      // Not enough time left for a useful second attempt: report the first failure now.
+      if (deadline - Date.now() < RETRY_DELAY_MS + MIN_ATTEMPT_MS) throw error;
+      await sleep(RETRY_DELAY_MS);
     }
   }
 }
@@ -93,7 +104,7 @@ async function callOnce(fetchImpl: typeof fetch, key: string, body: string, time
       headers: { "content-type": "application/json", "x-goog-api-key": key },
       body,
       cache: "no-store",
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(Math.max(1, Math.ceil(timeoutMs))),
     });
   } catch (error) {
     const name = error instanceof Error ? error.name : "";

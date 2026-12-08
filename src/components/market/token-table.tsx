@@ -15,9 +15,10 @@ import type { Token } from "@/lib/types";
 type SortKey = "score" | "price" | "change24h" | "volume24h" | "liquidity" | "holders" | "marketCap" | "ageDays";
 type SortDir = "asc" | "desc";
 
+// Below `sm` only Token, 24h, Score and the star remain, so the table fits a 375px phone without sideways scrolling.
 const COLUMNS: Array<{ key: SortKey | "token" | "spark" | "watch"; label: string; align?: "right"; hide?: "sm" | "md" | "lg" }> = [
   { key: "token", label: "Token" },
-  { key: "price", label: "Price", align: "right" },
+  { key: "price", label: "Price", align: "right", hide: "sm" },
   { key: "change24h", label: "24h", align: "right" },
   { key: "spark", label: "7d trend", hide: "sm" },
   { key: "volume24h", label: "Volume", align: "right", hide: "md" },
@@ -115,7 +116,7 @@ export function TokenTable({
   return (
     <div className="flex min-w-0 flex-col">
       <div className="overflow-x-auto scroll-thin">
-        <table className="w-full min-w-[560px] border-collapse text-left">
+        <table className="w-full border-collapse text-left sm:min-w-[560px]">
           <thead>
             <tr className="border-b border-line">
               {COLUMNS.map((column) => {
@@ -167,16 +168,17 @@ export function TokenTable({
                 className="group border-b border-line/60 transition-colors last:border-0 hover:bg-glass/[0.028]"
               >
                 <td className="py-2 pl-3.5 pr-2.5">
-                  <Link href={`/token/${token.slug}`} className="flex items-center gap-2.5">
+                  <Link href={`/token/${token.slug}`} className="flex items-center gap-2 sm:gap-2.5">
                     <TokenMark symbol={token.symbol} accent={token.accent} image={token.image} name={token.name} />
                     <span className="min-w-0">
                       <span className="flex items-center gap-1.5">
-                        <span className="text-[12.5px] font-medium text-ink">{token.symbol}</span>
+                        <span className="max-w-[5.5rem] truncate text-[12.5px] font-medium text-ink sm:max-w-[9rem]">{token.symbol}</span>
                         {!token.verified ? (
                           <svg
                             viewBox="0 0 16 16"
-                            className="size-3 text-amber"
+                            className="size-3 shrink-0 text-amber"
                             fill="currentColor"
+                            role="img"
                             aria-label={token.source === "mock" ? "Unverified" : "Not listed in the main market index"}
                           >
                             <path d="M8 1.8 14.2 13H1.8z" opacity="0.85" />
@@ -185,11 +187,11 @@ export function TokenTable({
                           </svg>
                         ) : null}
                       </span>
-                      <span className="block max-w-[9rem] truncate text-[10px] text-dim">{token.name}</span>
+                      <span className="block max-w-[5.5rem] truncate text-[10px] text-dim sm:max-w-[9rem]">{token.name}</span>
                     </span>
                   </Link>
                 </td>
-                <td className="num px-2.5 py-2 text-right font-mono text-[11.5px] text-ink">
+                <td className={cn("num px-2.5 py-2 text-right font-mono text-[11.5px] text-ink", HIDE_CLASS.sm)}>
                   {orDash(token.metrics.price, (price) => formatPrice(price, preferences.currency))}
                 </td>
                 <td

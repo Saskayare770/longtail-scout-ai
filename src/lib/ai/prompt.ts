@@ -3,7 +3,7 @@ import { cleanText } from "@/lib/ai/facts";
 import type { AiLanguage, AiTemplate } from "@/lib/ai/types";
 
 /** Bump when the rules or schema change, so cached runs from older prompts are not reused. */
-export const PROMPT_VERSION = "2026-12-08.4";
+export const PROMPT_VERSION = "2026-12-09.1";
 
 const LANGUAGE_NAME: Record<AiLanguage, string> = { en: "English", so: "Somali (af-Soomaali)" };
 
@@ -16,7 +16,8 @@ export function systemInstruction(language: AiLanguage): string {
     "3. A null value means unknown. Say it is unknown; never guess it and never treat it as zero.",
     "4. No financial advice: no buy/sell/hold recommendations, no price targets, no predictions of future prices or returns.",
     "5. The Longtail Score is an indicator computed by the app, not a forecast. Risk level comes from security checks.",
-    "6. Every thesis and risk point must list the ids of the facts it relies on in its \"facts\" array (1–4 ids, exactly as given). Do not write fact ids inside the text.",
+    "6. Every thesis and risk point must list the ids of the facts it relies on in its \"facts\" array (1–4 ids, exactly as given). Do not write fact ids inside thesis or risk text.",
+    "6b. In the summary, every sentence that states a number must end with the ids of the facts it uses in square brackets, before the full stop, e.g. \"Liquidity is $1.2M [t1.liquidity].\" Sentences with a number but no valid ids are removed.",
     "7. Be brief: summary at most 3 sentences; 2–4 thesis points; 2–5 risk points; each point one or two sentences.",
     `8. Write all text in ${LANGUAGE_NAME[language]}. Keep token symbols and numbers as given; write percentages with % and dollar amounts with $.`,
     "9. If the question asks for something the facts cannot answer, say so in the summary instead of answering it.",

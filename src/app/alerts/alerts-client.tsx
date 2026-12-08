@@ -148,10 +148,11 @@ export function AlertsClient({ liveAvailable, viewingDemo }: { liveAvailable: bo
               </dd>
             </dl>
             <div className="flex flex-wrap gap-2 pt-1">
-              <Link href="/watchlist" className="text-[11.5px] text-accent hover:underline pointer-coarse:min-h-9">
+              {/* inline-flex so pointer-coarse:min-h-9 actually gives touch screens a 36px target. */}
+              <Link href="/watchlist" className="inline-flex items-center text-[11.5px] text-accent hover:underline pointer-coarse:min-h-9">
                 Set price levels on the Watchlist →
               </Link>
-              <Link href="/settings" className="text-[11.5px] text-accent hover:underline pointer-coarse:min-h-9">
+              <Link href="/settings" className="inline-flex items-center text-[11.5px] text-accent hover:underline pointer-coarse:min-h-9">
                 Alert settings →
               </Link>
             </div>

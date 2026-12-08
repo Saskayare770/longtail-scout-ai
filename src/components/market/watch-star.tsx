@@ -28,7 +28,9 @@ export function WatchStar({
     toggle(tokenId, { symbol, name });
     push({
       title: active ? `Removed ${symbol ?? "token"} from watchlist` : `Added ${symbol ?? "token"} to watchlist`,
-      description: active ? "Alerts for this token are now off." : "You’ll see it in Watchlist and scanner highlights.",
+      description: active
+        ? "Alerts for this token are now off."
+        : "Find it on your Watchlist (the star at the top), where you can also set price alerts.",
       tone: active ? "info" : "success",
     });
   };
@@ -37,9 +39,11 @@ export function WatchStar({
     <button
       type="button"
       onClick={onClick}
+      // A toggle keeps one name ("Watch ZETA", starting with the visible "Watch"/"Watching") and
+      // reports its state through aria-pressed, instead of switching between "Add…" and "Remove…".
       aria-pressed={active}
-      aria-label={active ? `Remove ${symbol ?? "token"} from watchlist` : `Add ${symbol ?? "token"} to watchlist`}
-      title={active ? "Remove from watchlist" : "Add to watchlist"}
+      aria-label={`Watch ${symbol ?? "token"}`}
+      title={active ? "On your watchlist · click to remove" : "Add to watchlist"}
       className={cn(
         "inline-flex items-center gap-1.5 rounded-md transition-colors",
         size === "md" ? "h-8 px-2" : "size-6 justify-center",

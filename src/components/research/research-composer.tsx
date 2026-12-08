@@ -192,8 +192,13 @@ export function ResearchComposer({
           </Button>
           {running ? (
             <>
-              <span className="text-[11px] text-muted" role="status">
-                Working · <ElapsedSeconds since={running.startedAt} />
+              {/* Only "Working" is a live status: the per-second counter is visual, so screen readers don't read "1s, 2s, 3s…". */}
+              <span className="text-[11px] text-muted">
+                <span role="status">Working</span>
+                <span aria-hidden>
+                  {" · "}
+                  <ElapsedSeconds since={running.startedAt} />
+                </span>
               </span>
               <Button type="button" variant="secondary" size="sm" onClick={onCancel}>
                 Cancel run

@@ -5,11 +5,48 @@ import { useRouter } from "next/navigation";
 import { NAV_ALL } from "@/components/layout/nav-config";
 import { NavIcon } from "@/components/layout/nav-icon";
 import { cn } from "@/lib/utils";
-import type { PaletteToken } from "@/lib/types";
+import type { DataSourceId, PaletteToken } from "@/lib/types";
 
-interface CommandPaletteProps {
-  onClose: () => void;
-  tokens: PaletteToken[];
+type CommandPaletteProps = { onClose: () => void } & (
+  | {
+      /** A fixed token list (tests, or a page that already has one). */
+      tokens: PaletteToken[];
+      source?: never;
+    }
+  | {
+      /** Source the page was rendered with: the list loads from /api/palette for it on first open. */
+      source: DataSourceId;
+      tokens?: never;
+    }
+);
+
+type TokenState = { status: "ready"; tokens: PaletteToken[] } | { status: "loading" } | { status: "error" };
+
+const NO_TOKENS: PaletteToken[] = [];
+
+/** A loaded list is reused for this long before it is refreshed in the background (the server caches it for a minute). */
+const PALETTE_TTL_MS = 5 * 60_000;
+
+/** Lists loaded in this tab, by source, so reopening the palette is instant. */
+const loadedLists = new Map<DataSourceId, { tokens: PaletteToken[]; at: number }>();
+const inflight = new Map<DataSourceId, Promise<PaletteToken[]>>();
+
+/** Fetches the palette's token list once per source at a time (only public token fields; see the route). */
+function loadPaletteTokens(source: DataSourceId): Promise<PaletteToken[]> {
+  const pending = inflight.get(source);
+  if (pending) return pending;
+  const request = fetch(`/api/palette?source=${source}`, { headers: { accept: "application/json" } })
+    .then(async (response) => {
+      if (!response.ok) throw new Error(`Palette tokens unavailable (${response.status})`);
+      const body = (await response.json()) as { tokens?: unknown };
+      if (!Array.isArray(body.tokens)) throw new Error("Palette tokens: unexpected response");
+      const tokens = body.tokens as PaletteToken[];
+      loadedLists.set(source, { tokens, at: Date.now() });
+      return tokens;
+    })
+    .finally(() => inflight.delete(source));
+  inflight.set(source, request);
+  return request;
 }
 
 interface Item {
@@ -43,8 +80,34 @@ const FOCUSABLE =
  * highlighted result is exposed through aria-activedescendant, Tab cannot leave
  * the dialog, and closing returns focus to whatever opened it.
  */
-export function CommandPalette({ onClose, tokens }: CommandPaletteProps) {
+export function CommandPalette({ onClose, tokens: givenTokens, source }: CommandPaletteProps) {
   const router = useRouter();
+  const [loadedState, setLoadedState] = useState<TokenState>(() => {
+    const cached = source ? loadedLists.get(source) : undefined;
+    return cached ? { status: "ready", tokens: cached.tokens } : { status: "loading" };
+  });
+
+  useEffect(() => {
+    if (givenTokens || !source) return;
+    const cached = loadedLists.get(source);
+    if (cached && Date.now() - cached.at < PALETTE_TTL_MS) return;
+    let active = true;
+    loadPaletteTokens(source).then(
+      (tokens) => {
+        if (active) setLoadedState({ status: "ready", tokens });
+      },
+      () => {
+        // An older list (if any) stays in use; otherwise token search says it is unavailable.
+        if (active && !loadedLists.has(source)) setLoadedState({ status: "error" });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [givenTokens, source]);
+
+  const tokenStatus = givenTokens ? "ready" : loadedState.status;
+  const tokens = givenTokens ?? (loadedState.status === "ready" ? loadedState.tokens : NO_TOKENS);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -156,6 +219,14 @@ export function CommandPalette({ onClose, tokens }: CommandPaletteProps) {
 
   const groups: Array<Item["group"]> = ["Navigate", "Tokens"];
   let runningIndex = -1;
+  const searching = query.trim().length > 0;
+  const tokenNote = !searching
+    ? null
+    : tokenStatus === "loading"
+      ? "Loading tokens…"
+      : tokenStatus === "error"
+        ? "Token search is unavailable right now. Try again shortly."
+        : null;
 
   return (
     <div
@@ -195,7 +266,7 @@ export function CommandPalette({ onClose, tokens }: CommandPaletteProps) {
 
         <div className="max-h-[52vh] overflow-y-auto p-1.5 scroll-thin">
           {items.length === 0 ? (
-            <p className="px-3 py-6 text-center text-[12px] text-dim">No matches for “{query}”.</p>
+            <p className="px-3 py-6 text-center text-[12px] text-dim">{tokenNote ?? `No matches for “${query}”.`}</p>
           ) : (
             <div id={listboxId} role="listbox" aria-label="Results">
               {groups.map((group) => {
@@ -276,6 +347,7 @@ export function CommandPalette({ onClose, tokens }: CommandPaletteProps) {
               })}
             </div>
           )}
+          {items.length > 0 && tokenNote ? <p className="px-2.5 pb-1.5 pt-1 text-[11px] text-dim">{tokenNote}</p> : null}
         </div>
 
         <div className="flex items-center gap-3 border-t border-line bg-surface/60 px-3.5 py-2 text-[9.5px] text-dim">
@@ -286,7 +358,7 @@ export function CommandPalette({ onClose, tokens }: CommandPaletteProps) {
             <kbd className="rounded border border-line px-1 font-mono text-[8.5px]">↵</kbd> open
           </span>
           <span className="ml-auto num" aria-live="polite">
-            {items.length} results
+            {items.length} results{searching && tokenStatus === "loading" ? " · loading tokens" : ""}
           </span>
         </div>
       </div>

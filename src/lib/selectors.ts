@@ -13,9 +13,22 @@ export function sumKnown(values: ReadonlyArray<number | null | undefined>): numb
   return any ? total : null;
 }
 
+/** A sector's average 24h change and breadth (% of tokens up), from the tokens that reported a change; null when none did. */
+export function sectorChange(group: ReadonlyArray<Token>): { change24h: number; breadth: number } | null {
+  const changes = group.map((token) => token.metrics.change24h).filter((value): value is number => value !== null && Number.isFinite(value));
+  if (changes.length === 0) return null;
+  return {
+    change24h: Number((changes.reduce((a, b) => a + b, 0) / changes.length).toFixed(2)),
+    breadth: Number(((changes.filter((value) => value > 0).length / changes.length) * 100).toFixed(0)),
+  };
+}
+
 /**
  * Sector rotation from whatever data is known. Shares are of the known totals;
- * averages and breadth use only tokens that reported a 24h change.
+ * averages and breadth use only tokens that reported a 24h change. A sector in
+ * which no token reported a 24h change is left out: its change and breadth are
+ * unknown, and `SectorRotation` has no way to say so yet (they would read as
+ * a flat 0%). Shares of the sectors shown are still of the full totals.
  */
 export function rotationOf(tokens: ReadonlyArray<Token>): SectorRotation[] {
   const totalCap = sumKnown(tokens.map((token) => token.metrics.marketCap)) ?? 0;
@@ -23,18 +36,21 @@ export function rotationOf(tokens: ReadonlyArray<Token>): SectorRotation[] {
   const bySector = new Map<Sector, Token[]>();
   for (const token of tokens) bySector.set(token.sector, [...(bySector.get(token.sector) ?? []), token]);
   return Array.from(bySector.entries())
-    .map(([sector, group]) => {
-      const changes = group.map((token) => token.metrics.change24h).filter((value): value is number => value !== null);
+    .flatMap(([sector, group]) => {
+      const change = sectorChange(group);
+      if (!change) return [];
       const cap = sumKnown(group.map((token) => token.metrics.marketCap)) ?? 0;
       const volume = sumKnown(group.map((token) => token.metrics.volume24h)) ?? 0;
-      return {
-        sector,
-        change24h: changes.length ? Number((changes.reduce((a, b) => a + b, 0) / changes.length).toFixed(2)) : 0,
-        marketShare: totalCap > 0 ? Number(((cap / totalCap) * 100).toFixed(2)) : 0,
-        volumeShare: totalVolume > 0 ? Number(((volume / totalVolume) * 100).toFixed(2)) : 0,
-        breadth: changes.length ? Number(((changes.filter((value) => value > 0).length / changes.length) * 100).toFixed(0)) : 0,
-        tokens: group.length,
-      };
+      return [
+        {
+          sector,
+          change24h: change.change24h,
+          marketShare: totalCap > 0 ? Number(((cap / totalCap) * 100).toFixed(2)) : 0,
+          volumeShare: totalVolume > 0 ? Number(((volume / totalVolume) * 100).toFixed(2)) : 0,
+          breadth: change.breadth,
+          tokens: group.length,
+        },
+      ];
     })
     .sort((a, b) => b.marketShare - a.marketShare || b.volumeShare - a.volumeShare);
 }

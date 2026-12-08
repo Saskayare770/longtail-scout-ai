@@ -109,21 +109,22 @@ export async function linkIdentity(client: Client, userId: string, identity: Ide
  * Finds or creates the account for a verified email or wallet.
  *
  * With `currentUserId`, links into that account instead (see linkIdentity).
- * `allowCreate` is asked only when a new account would be created; returning
- * false refuses with `signups_paused` (existing accounts still sign in).
+ * `allowCreate` is asked only when a new account would be created (it may
+ * count the sign-up in the database); returning false refuses with
+ * `signups_paused` (existing accounts still sign in).
  */
 export async function signInWith(
   client: Client,
   identity: Identity,
   currentUserId: string | null,
   now = Date.now(),
-  options: { allowCreate?: () => boolean } = {},
+  options: { allowCreate?: () => boolean | Promise<boolean> } = {},
 ): Promise<SignInResult> {
   if (currentUserId) return linkIdentity(client, currentUserId, identity, now);
   const [column, value] = identityColumn(identity);
   const owner = await userWhere(client, column, value);
   if (owner) return { ok: true, user: owner, created: false };
-  if (options.allowCreate && !options.allowCreate()) return { ok: false, reason: "signups_paused" };
+  if (options.allowCreate && !(await options.allowCreate())) return { ok: false, reason: "signups_paused" };
   try {
     return { ok: true, user: await createUser(client, { [column]: value }, now), created: true };
   } catch (error) {
@@ -148,12 +149,21 @@ export async function createSession(client: Client, userId: string, now = Date.n
   return { token, expiresAt };
 }
 
-/** The user for a session token, or null when unknown or expired. Extends active sessions once a day. */
+/**
+ * The user for a session token, or null when unknown, expired or the account
+ * is gone. One read (session joined with its user); extends an active
+ * session once a day.
+ */
 export async function userForSession(client: Client, token: string, now = Date.now()): Promise<SessionUser | null> {
   if (!/^[A-Za-z0-9_-]{20,100}$/.test(token)) return null;
   const id = sha256Hex(token);
-  const result = await client.execute({ sql: "SELECT user_id, expires_at, last_seen_at FROM sessions WHERE id = ?", args: [id] });
-  const row = result.rows[0] as unknown as { user_id: string; expires_at: number; last_seen_at: number } | undefined;
+  const result = await client.execute({
+    sql: `SELECT s.expires_at AS expires_at, s.last_seen_at AS last_seen_at,
+                 u.id AS id, u.email AS email, u.wallet AS wallet, u.name AS name, u.avatar_updated_at AS avatar_updated_at
+          FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?`,
+    args: [id],
+  });
+  const row = result.rows[0] as unknown as (UserRow & { expires_at: number; last_seen_at: number }) | undefined;
   if (!row) return null;
   if (Number(row.expires_at) <= now) {
     await client.batch(endSessionStatements(id), "write");
@@ -162,7 +172,7 @@ export async function userForSession(client: Client, token: string, now = Date.n
   if (now - Number(row.last_seen_at) > 24 * 3_600_000) {
     await client.execute({ sql: "UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?", args: [now, now + SESSION_TTL_MS, id] });
   }
-  return getUserById(client, row.user_id);
+  return toSessionUser(row);
 }
 
 /**
@@ -265,8 +275,8 @@ export async function checkLoginCode(client: Client, email: string, code: string
 
 // ---------------------------------------------------------------- wallet nonces
 
+/** Stores a nonce (expired ones are removed by the scheduled cleanup, src/lib/db/cleanup.ts). */
 export async function storeWalletNonce(client: Client, nonce: string, address: string, message: string, now = Date.now()): Promise<void> {
-  await client.execute({ sql: "DELETE FROM wallet_nonces WHERE expires_at <= ?", args: [now] });
   await client.execute({
     sql: "INSERT INTO wallet_nonces (nonce, address, message, expires_at) VALUES (?, ?, ?, ?)",
     args: [nonce, address, message, now + NONCE_TTL_MS],
@@ -289,15 +299,31 @@ export async function consumeWalletNonce(client: Client, nonce: string, address:
 
 // ---------------------------------------------------------------- profile
 
-export async function updateName(client: Client, userId: string, name: string | null, now = Date.now()): Promise<void> {
-  await client.execute({ sql: "UPDATE users SET name = ?, updated_at = ? WHERE id = ?", args: [name, now, userId] });
+/** Sets the display name; writes nothing when it is already that name. Returns whether a row changed. */
+export async function updateName(client: Client, userId: string, name: string | null, now = Date.now()): Promise<boolean> {
+  const result = await client.execute({
+    sql: "UPDATE users SET name = ?, updated_at = ? WHERE id = ? AND name IS NOT ?",
+    args: [name, now, userId, name],
+  });
+  return result.rowsAffected > 0;
 }
 
-export async function setAvatar(client: Client, userId: string, bytes: Uint8Array | null, type: string | null, now = Date.now()): Promise<void> {
-  await client.execute({
-    sql: "UPDATE users SET avatar = ?, avatar_type = ?, avatar_updated_at = ?, updated_at = ? WHERE id = ?",
-    args: [bytes, type, bytes ? now : null, now, userId],
-  });
+/**
+ * Sets the photo, or removes it with `bytes` null (writing nothing when there
+ * is no photo to remove). Returns whether a row changed.
+ */
+export async function setAvatar(client: Client, userId: string, bytes: Uint8Array | null, type: string | null, now = Date.now()): Promise<boolean> {
+  const result = bytes
+    ? await client.execute({
+        sql: "UPDATE users SET avatar = ?, avatar_type = ?, avatar_updated_at = ?, updated_at = ? WHERE id = ?",
+        args: [bytes, type, now, now, userId],
+      })
+    : await client.execute({
+        sql: `UPDATE users SET avatar = NULL, avatar_type = NULL, avatar_updated_at = NULL, updated_at = ?
+              WHERE id = ? AND (avatar IS NOT NULL OR avatar_type IS NOT NULL OR avatar_updated_at IS NOT NULL)`,
+        args: [now, userId],
+      });
+  return result.rowsAffected > 0;
 }
 
 /**
@@ -316,13 +342,13 @@ export async function getAvatar(client: Client, userId: string): Promise<{ bytes
 
 /**
  * Removes the email or wallet from an account; refused when it is the last
- * way to sign in. One conditional statement, so two parallel removals can
- * never take away both methods.
+ * way to sign in (or already gone: nothing is written then). One conditional
+ * statement, so two parallel removals can never take away both methods.
  */
 export async function unlinkIdentity(client: Client, userId: string, which: "email" | "wallet", now = Date.now()): Promise<boolean> {
   const other = which === "email" ? "wallet" : "email";
   const result = await client.execute({
-    sql: `UPDATE users SET ${which} = NULL, updated_at = ? WHERE id = ? AND ${other} IS NOT NULL`,
+    sql: `UPDATE users SET ${which} = NULL, updated_at = ? WHERE id = ? AND ${other} IS NOT NULL AND ${which} IS NOT NULL`,
     args: [now, userId],
   });
   return result.rowsAffected === 1;
@@ -360,10 +386,19 @@ export async function getUserData(client: Client, userId: string): Promise<Parti
   return out;
 }
 
-export async function putUserData(client: Client, userId: string, kind: DataKind, json: string, now = Date.now()): Promise<void> {
-  await client.execute({
-    sql: `INSERT INTO user_data (user_id, kind, json, updated_at) VALUES (?, ?, ?, ?)
-          ON CONFLICT(user_id, kind) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at`,
-    args: [userId, kind, json, now],
+/**
+ * Stores one synced item. Writes nothing when the stored JSON is identical,
+ * or when the account no longer exists (a save still in flight while the
+ * account is deleted must not leave an orphaned row behind). Returns whether
+ * a row was written.
+ */
+export async function putUserData(client: Client, userId: string, kind: DataKind, json: string, now = Date.now()): Promise<boolean> {
+  const result = await client.execute({
+    sql: `INSERT INTO user_data (user_id, kind, json, updated_at)
+          SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ?)
+          ON CONFLICT(user_id, kind) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at
+          WHERE user_data.json IS NOT excluded.json`,
+    args: [userId, kind, json, now, userId],
   });
+  return result.rowsAffected > 0;
 }

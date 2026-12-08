@@ -39,8 +39,11 @@ export interface AiProvider {
   /** Pinned model id, recorded on each run as the model that answered. */
   readonly model: string;
   configured(): boolean;
-  /** The model's JSON text for RESPONSE_SCHEMA. Throws ProviderError. */
-  generate(system: string, user: string): Promise<string>;
+  /**
+   * The model's JSON text for RESPONSE_SCHEMA. Throws ProviderError. With a
+   * `deadline` (epoch ms), attempts are cut short and not retried past it.
+   */
+  generate(system: string, user: string, options?: { deadline?: number }): Promise<string>;
 }
 
 export const PROVIDERS: Readonly<Record<ProviderId, AiProvider>> = {
@@ -48,9 +51,9 @@ export const PROVIDERS: Readonly<Record<ProviderId, AiProvider>> = {
     id: "gemini",
     model: GEMINI_MODEL,
     configured: () => geminiConfigured(),
-    async generate(system, user) {
+    async generate(system, user, options) {
       try {
-        return await generateJson({ system, user, schema: RESPONSE_SCHEMA });
+        return await generateJson({ system, user, schema: RESPONSE_SCHEMA, deadline: options?.deadline });
       } catch (error) {
         if (error instanceof GeminiError) throw new ProviderError("gemini", error.kind, error.message, error.retryAfterSeconds);
         throw error;
@@ -61,10 +64,10 @@ export const PROVIDERS: Readonly<Record<ProviderId, AiProvider>> = {
     id: "groq",
     model: GROQ_MODEL,
     configured: () => groqConfigured(),
-    async generate(system, user) {
+    async generate(system, user, options) {
       try {
         // generateGroqJson converts the schema to Groq's strict form.
-        return await generateGroqJson({ system, user, schema: RESPONSE_SCHEMA });
+        return await generateGroqJson({ system, user, schema: RESPONSE_SCHEMA, deadline: options?.deadline });
       } catch (error) {
         if (error instanceof GroqError) throw new ProviderError("groq", error.kind, error.message, error.retryAfterSeconds);
         throw error;

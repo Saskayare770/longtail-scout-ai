@@ -53,7 +53,9 @@ const SECTIONS: LegalSection[] = [
         </p>
         <p>
           <strong>Abuse protection:</strong> to limit requests per visitor, the server keeps short-lived counters keyed by
-          your network address in memory (minutes to a day). They are never written to the database.
+          your network address in memory (minutes to a day), which are never written to the database. For sign-in limits it
+          also stores, for up to 24 hours, a keyed one-way hash of the email address you asked a code for (address aliases
+          combined) with the time of each code sent or wrong code entered, so the limits hold across all servers.
         </p>
       </>
     ),
@@ -77,10 +79,10 @@ const SECTIONS: LegalSection[] = [
       <>
         <ul>
           <li>
-            <strong>Hosting</strong> (for example Vercel) receives every request, including your IP address, to deliver the site.
+            <strong>Hosting</strong> (Vercel) receives every request, including your IP address, to deliver the site.
           </li>
           <li>
-            <strong>Database</strong> (for example Turso) stores the account data listed above.
+            <strong>Database</strong> (Turso) stores the account data listed above.
           </li>
           <li>
             <strong>Email</strong> (Google Gmail) delivers sign-in codes, so it receives your email address and the code.
@@ -134,8 +136,11 @@ const SECTIONS: LegalSection[] = [
     body: (
       <ul>
         <li>Account data: until you delete the account.</li>
-        <li>Sessions: until you sign out, or after 30 days without use.</li>
-        <li>Sign-in codes: until used, or 10 minutes; wallet sign-in messages: until used, or 5 minutes.</li>
+        <li>Sessions: until you sign out, or after 30 days without use (expired sessions are deleted automatically, normally within minutes and at most a day later).</li>
+        <li>
+          Sign-in codes: until used, or 10 minutes; wallet sign-in messages: until used, or 5 minutes. Expired ones are deleted
+          automatically, normally within minutes and at most a day later. Sign-in limit records: 24 hours.
+        </li>
         <li>Alerts: the last 100 per account. Notification devices: until you turn them off, sign out on that device, or the push service rejects them.</li>
         <li>Error counts: 30 days after they last occur. Page-view counts: 180 days.</li>
       </ul>

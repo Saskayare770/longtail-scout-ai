@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { PageIntro } from "@/components/ui/page-intro";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Badge, ToneDot } from "@/components/ui/badge";
@@ -249,6 +249,14 @@ function SimulatedResearch({ runs, tokens: baseTokens }: { runs: ResearchRun[]; 
   const [running, setRunning] = useState(false);
   const timerRef = useRef<number | null>(null);
 
+  // Leaving the page mid-run cancels the simulated run, so no "run complete" toast fires afterwards.
+  useEffect(() => {
+    const timer = timerRef;
+    return () => {
+      if (timer.current !== null) window.clearTimeout(timer.current);
+    };
+  }, []);
+
   const stats = useMemo(() => {
     const complete = history.filter((run) => run.status === "complete");
     const avgConfidence = complete.reduce((acc, run) => acc + run.confidence, 0) / Math.max(complete.length, 1);
@@ -283,6 +291,7 @@ function SimulatedResearch({ runs, tokens: baseTokens }: { runs: ResearchRun[]; 
     setRunning(true);
 
     timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
       const finished = synthesizeRun(query, tokens, placeholderId);
       setHistory((current) => current.map((run) => (run.id === placeholderId ? finished : run)));
       setRunning(false);

@@ -16,19 +16,24 @@ const DAY_MS = 86_400_000;
 export const ERROR_RETENTION_MS = 30 * DAY_MS;
 /** Daily view counts older than this many days are deleted. */
 export const VIEW_RETENTION_DAYS = 180;
-/** Retention runs opportunistically on write, at most this often per process. */
+/** Interval of the createPruneGate helper (retention itself runs from the scheduled cleanup, src/lib/db/cleanup.ts). */
 export const PRUNE_INTERVAL_MS = 3_600_000;
 export type ErrorSource = "server" | "client";
 
 /**
  * Distinct error fingerprints kept at most per source. Separate caps, so a
  * flood of client reports (anyone can send them) can never crowd out server
- * errors. When a source is full, its oldest one-off fingerprint (count = 1)
- * makes room; when every one of them has recurred, only known ones are counted.
+ * errors. A full source takes no new fingerprints (known ones are still
+ * counted) until retention frees room: evicting to make room cost two writes
+ * per junk report, which anyone could repeat.
  */
 export const MAX_ERROR_ROWS_PER_SOURCE: Readonly<Record<ErrorSource, number>> = { server: 1_000, client: 1_000 };
 /** Both sources together. */
 export const MAX_ERROR_ROWS = MAX_ERROR_ROWS_PER_SOURCE.server + MAX_ERROR_ROWS_PER_SOURCE.client;
+/** Database-side ceiling: a route's view count for one day stops growing here (no more writes that day). */
+export const MAX_VIEWS_PER_ROUTE_PER_DAY = 5_000;
+/** After a source was found full, new fingerprints are dropped without asking the database for this long. */
+export const FULL_SOURCE_RECHECK_MS = 10 * 60_000;
 
 export interface ErrorReport {
   source: ErrorSource;
@@ -52,17 +57,18 @@ export function errorFingerprint(report: Pick<ErrorReport, "source" | "kind" | "
   return sha256Hex([report.source, report.kind, fingerprintMessage(report.message), report.route].join("\n"));
 }
 
-/** "replaced": added after evicting this source's oldest one-off fingerprint(s). */
-export type RecordErrorResult = "counted" | "added" | "replaced" | "dropped";
+export type RecordErrorResult = "counted" | "added" | "dropped";
+
+/** Per database client: until when each source is known to be full (memory only, per process). */
+const fullUntil = new WeakMap<Client, Partial<Record<ErrorSource, number>>>();
 
 /**
- * Counts one occurrence. A known fingerprint gets count + 1 and the latest
- * sample. A new one is added while its source holds fewer than
- * MAX_ERROR_ROWS_PER_SOURCE[source] fingerprints; at the cap, the source's
- * oldest fingerprints seen only once are evicted to make room (also trimming
- * a source left above its cap by an older, shared limit), and when there are
- * none, the new one is dropped. Neither source can grow without bound or
- * block the other.
+ * Counts one occurrence: at most one write. A known fingerprint gets
+ * count + 1 and the latest sample. A new one is added only while its source
+ * holds fewer than MAX_ERROR_ROWS_PER_SOURCE[source] fingerprints (checked in
+ * the INSERT itself); at the cap it is dropped, and for the next
+ * FULL_SOURCE_RECHECK_MS new fingerprints of that source are dropped without
+ * the count query. Neither source can grow without bound or block the other.
  */
 export async function recordError(client: Client, report: ErrorReport, now: number): Promise<RecordErrorResult> {
   const fingerprint = errorFingerprint(report);
@@ -73,43 +79,34 @@ export async function recordError(client: Client, report: ErrorReport, now: numb
     args: [now, report.message, report.digest, report.agent, fingerprint],
   });
   if (updated.rowsAffected > 0) return "counted";
+  const full = fullUntil.get(client);
+  if ((full?.[report.source] ?? Number.NEGATIVE_INFINITY) > now) return "dropped";
   const cap = MAX_ERROR_ROWS_PER_SOURCE[report.source];
-  // One write transaction, so concurrent reports cannot both evict for the same free slot.
-  const [evicted, inserted] = await client.batch(
-    [
-      {
-        // At or above the cap: drop enough of this source's oldest one-off fingerprints to leave one free slot.
-        sql: `DELETE FROM telemetry_errors
-              WHERE fingerprint IN (
-                SELECT fingerprint FROM telemetry_errors
-                WHERE source = ? AND count = 1
-                ORDER BY last_seen ASC, first_seen ASC, fingerprint ASC
-                LIMIT MAX(0, (SELECT COUNT(*) FROM telemetry_errors WHERE source = ?) - ? + 1)
-              )
-              AND NOT EXISTS (SELECT 1 FROM telemetry_errors WHERE fingerprint = ?)`,
-        args: [report.source, report.source, cap, fingerprint],
-      },
-      {
-        sql: `INSERT INTO telemetry_errors (fingerprint, source, kind, route, message, digest, agent, count, first_seen, last_seen)
-              SELECT ?, ?, ?, ?, ?, ?, ?, 1, ?, ?
-              WHERE (SELECT COUNT(*) FROM telemetry_errors WHERE source = ?) < ?
-              ON CONFLICT(fingerprint) DO UPDATE SET count = count + 1, last_seen = MAX(last_seen, excluded.last_seen)`,
-        args: [fingerprint, report.source, report.kind, report.route, report.message, report.digest, report.agent, now, now, report.source, cap],
-      },
-    ],
-    "write",
-  );
-  if (inserted.rowsAffected === 0) return "dropped";
-  return evicted.rowsAffected > 0 ? "replaced" : "added";
+  const inserted = await client.execute({
+    sql: `INSERT INTO telemetry_errors (fingerprint, source, kind, route, message, digest, agent, count, first_seen, last_seen)
+          SELECT ?, ?, ?, ?, ?, ?, ?, 1, ?, ?
+          WHERE (SELECT COUNT(*) FROM telemetry_errors WHERE source = ?) < ?
+          ON CONFLICT(fingerprint) DO UPDATE SET count = count + 1, last_seen = MAX(last_seen, excluded.last_seen)`,
+    args: [fingerprint, report.source, report.kind, report.route, report.message, report.digest, report.agent, now, now, report.source, cap],
+  });
+  if (inserted.rowsAffected > 0) return "added";
+  fullUntil.set(client, { ...full, [report.source]: now + FULL_SOURCE_RECHECK_MS });
+  return "dropped";
 }
 
-/** Adds one view to today's count for `route` (and to its mobile count when `mobile`). */
-export async function recordView(client: Client, view: { route: string; mobile: boolean }, now: number): Promise<void> {
-  await client.execute({
+/**
+ * Adds one view to today's count for `route` (and to its mobile count when
+ * `mobile`), up to MAX_VIEWS_PER_ROUTE_PER_DAY: past the ceiling the upsert
+ * writes nothing. Returns whether the view was counted.
+ */
+export async function recordView(client: Client, view: { route: string; mobile: boolean }, now: number): Promise<boolean> {
+  const result = await client.execute({
     sql: `INSERT INTO telemetry_views (day, route, views, mobile) VALUES (?, ?, 1, ?)
-          ON CONFLICT(day, route) DO UPDATE SET views = views + 1, mobile = mobile + excluded.mobile`,
-    args: [dayKey(now), view.route, view.mobile ? 1 : 0],
+          ON CONFLICT(day, route) DO UPDATE SET views = views + 1, mobile = mobile + excluded.mobile
+          WHERE telemetry_views.views < ?`,
+    args: [dayKey(now), view.route, view.mobile ? 1 : 0, MAX_VIEWS_PER_ROUTE_PER_DAY],
   });
+  return result.rowsAffected > 0;
 }
 
 /** Deletes error fingerprints not seen for 30 days and view counts older than 180 days. */
@@ -136,6 +133,3 @@ export function createPruneGate(intervalMs = PRUNE_INTERVAL_MS) {
     return true;
   };
 }
-
-/** The process-wide gate used by the write paths. */
-export const maybePrune = createPruneGate();

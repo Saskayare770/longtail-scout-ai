@@ -384,11 +384,17 @@ export interface AlertUserData {
   preferences: unknown;
 }
 
-/** Every account with a synced watchlist, with its preferences (corrupt JSON reads as missing). */
+/**
+ * Every existing account with a synced watchlist, with its preferences
+ * (corrupt JSON reads as missing). Joined with `users`, so data left behind
+ * by a deleted account (a save that raced the deletion) never gets alerts.
+ */
 export async function loadAlertUsers(client: Client): Promise<AlertUserData[]> {
   const result = await client.execute(
     `SELECT w.user_id AS user_id, w.json AS watchlist, p.json AS preferences
-     FROM user_data w LEFT JOIN user_data p ON p.user_id = w.user_id AND p.kind = 'preferences'
+     FROM user_data w
+     JOIN users u ON u.id = w.user_id
+     LEFT JOIN user_data p ON p.user_id = w.user_id AND p.kind = 'preferences'
      WHERE w.kind = 'watchlist' ORDER BY w.user_id`,
   );
   const parse = (value: unknown): unknown => {

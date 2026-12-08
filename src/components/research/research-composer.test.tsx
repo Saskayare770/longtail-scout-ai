@@ -112,7 +112,9 @@ describe("ResearchComposer", () => {
   it("shows elapsed time and a cancel button while running", () => {
     const { onCancel } = setup({ running: { startedAt: Date.now() }, prefill: { template: "risk_review", tokenIds: ["zeta-test"], unmatched: [] } });
     expect(runButton()).toHaveProperty("disabled", true);
-    expect(screen.getByRole("status").textContent).toMatch(/Working · \d+s/);
+    // The live status stays static; the ticking counter is hidden from screen readers.
+    expect(screen.getByRole("status").textContent).toBe("Working");
+    expect(screen.getByText(/^\d+s$/).closest('[aria-hidden="true"]')).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cancel run" }));
     expect(onCancel).toHaveBeenCalled();
   });

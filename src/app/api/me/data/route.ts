@@ -18,7 +18,8 @@ export async function GET() {
 /**
  * PUT /api/me/data { kind, data } — replaces one synced item. The browser
  * validates the shape (the same validators it uses for localStorage); the
- * server enforces kind, JSON and size.
+ * server enforces kind, JSON and size. Saving what is already stored writes
+ * nothing, and nothing is stored for an account deleted meanwhile.
  */
 export async function PUT(request: NextRequest) {
   const body = await readJsonRequest(request, DATA_KINDS.research + 1_024);

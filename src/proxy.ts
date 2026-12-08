@@ -3,13 +3,16 @@ import { IMAGE_HOSTS } from "@/lib/data/coingecko/images";
 import { clientNetwork } from "@/lib/http/request";
 
 /**
- * Runs before every page request (not static files or link prefetches):
+ * Runs before every page request (not static files), prefetches included:
  *
  * 1. Rate limit on token pages and /research?tokens= links, the pages whose
  *    URL can trigger new upstream API calls (any Solana mint is a valid slug). Best effort: the
  *    counter lives in this server process, so with several instances
  *    (serverless) each counts separately; a hosted deploy should also add a
- *    platform rule (e.g. Vercel WAF) on /token/*.
+ *    platform rule (e.g. Vercel WAF) on /token/*. Only genuine Next router
+ *    prefetches (`next-router-prefetch: 1` together with `rsc: 1`, which get
+ *    an RSC payload, not a full page) are not counted; a lone `purpose:
+ *    prefetch` or `next-router-prefetch` header no longer skips the limit.
  * 2. In production, a per-request nonce Content-Security-Policy. Next reads
  *    the nonce from the request header and adds it to its own scripts; the
  *    layout adds it to the pre-paint theme script. Styles allow
@@ -65,8 +68,13 @@ export function contentSecurityPolicy(nonce: string): string {
   ].join("; ");
 }
 
+/** A Next router prefetch: both headers the router sends, which also make Next answer with an RSC payload. */
+function isRouterPrefetch(request: NextRequest): boolean {
+  return request.headers.get("next-router-prefetch") === "1" && request.headers.get("rsc") === "1";
+}
+
 export function proxy(request: NextRequest) {
-  const prefetch = request.headers.get("next-router-prefetch") === "1";
+  const prefetch = isRouterPrefetch(request);
   const { pathname, searchParams } = request.nextUrl;
   // Token pages, and research links that prefill tokens, can trigger upstream lookups.
   const costly = pathname.startsWith("/token/") || (pathname === "/research" && searchParams.has("tokens"));
@@ -93,14 +101,8 @@ export function proxy(request: NextRequest) {
   return response;
 }
 
+// No `missing` header rules: any client can send a prefetch header, and a request that skipped the
+// proxy would get a full render with neither the rate limit nor the CSP.
 export const config = {
-  matcher: [
-    {
-      source: "/((?!api|_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml).*)",
-      missing: [
-        { type: "header", key: "next-router-prefetch" },
-        { type: "header", key: "purpose", value: "prefetch" },
-      ],
-    },
-  ],
+  matcher: [{ source: "/((?!api|_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml).*)" }],
 };

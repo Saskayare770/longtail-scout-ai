@@ -1,6 +1,6 @@
 import "server-only";
 import type { Client } from "@libsql/client";
-import { newPushRun, pushToUser, type PushPayload, type PushRun, type PushSender } from "@/lib/alerts/push";
+import { newPushRun, pushManyToUser, type PushPayload, type PushRun, type PushSender } from "@/lib/alerts/push";
 import { fetchQuotes, planQuotes, type QuoteFetch } from "@/lib/alerts/prices";
 import {
   alertSettingsFrom,
@@ -23,9 +23,10 @@ import {
   releaseRunLease,
   saveEvaluation,
 } from "@/lib/alerts/store";
-import { CoinGeckoError, coinGeckoFromEnv, type CoinGeckoClient } from "@/lib/data/coingecko/client";
-import { coinGeckoPausedFor, guardClient, guardedCoinGeckoFromEnv } from "@/lib/data/coingecko/guard";
+import { CoinGeckoError, createCoinGeckoClient, type CoinGeckoClient } from "@/lib/data/coingecko/client";
+import { coinGeckoPausedFor, guardClient } from "@/lib/data/coingecko/guard";
 import { knownLiveIds, warmKnownLiveIds } from "@/lib/data/coingecko/provider";
+import { runScheduledCleanup } from "@/lib/db/cleanup";
 import { db } from "@/lib/db/client";
 
 /**
@@ -38,17 +39,22 @@ import { db } from "@/lib/db/client";
  * - Only ids the live data already tracks are priced (knownLiveIds: tracked
  *   universe, New feed or daily mint map); anything else — including ids of
  *   the simulated dataset — is skipped and counted as `unconfirmed`. Each
- *   account contributes at most MAX_IDS_PER_USER ids, then ids are ranked by
- *   how many accounts watch them before the per-run caps apply.
+ *   account contributes at most MAX_IDS_PER_USER ids, picked round-robin
+ *   across accounts (each account's ids in its own order, starting from the
+ *   rotating account) before the per-run caps apply — so accounts with long
+ *   lists, fake ones included, cannot crowd out anybody's first tokens.
  * - A long-running server (`next start` / `next dev`) runs it on a timer
  *   started from src/instrumentation.ts (startAlertWorker). Serverless hosts
  *   (Vercel, AWS Lambda, Netlify) call GET /api/cron/alerts instead.
  * - Each run has a time budget (CRON_BUDGET_MS under cron, IN_PROCESS_BUDGET_MS
- *   in-process): it stops starting work when the budget is spent and always
- *   releases the lease. Accounts are visited from a rotating start, so the
- *   same accounts are not always the ones cut off.
+ *   in-process): price calls (no retries, each timeout bounded by the time
+ *   left) end before ACCOUNT_START_CUTOFF_MS + EVALUATION_RESERVE_MS remain,
+ *   no account starts in the last ACCOUNT_START_CUTOFF_MS, and the lease is
+ *   always released. Accounts are visited from a rotating start, so the same
+ *   accounts are not always the ones cut off.
  * - Runs never overlap: one in-flight run per process, plus a lease in the
- *   database so processes sharing it take turns; after a run the lease stays
+ *   database (held for the budget + LEASE_MARGIN_MS, so a killed run frees it
+ *   soon) so processes sharing it take turns; after a run the lease stays
  *   taken until `startedAt + interval − LEASE_SLACK_MS`.
  * - A failed price batch costs only its own tokens; credential and rate-limit
  *   errors skip the run and pause further runs.
@@ -93,14 +99,20 @@ export interface AlertRunDeps {
 
 const FIRST_RUN_DELAY_MS = 30_000;
 const DEFAULT_INTERVAL_MINUTES = 5;
-/** Budget for a run started by GET /api/cron/alerts (its maxDuration is 60 s). */
-export const CRON_BUDGET_MS = 45_000;
+/**
+ * Budget for a run started by GET /api/cron/alerts. Its maxDuration is 60 s:
+ * the rest covers opening the database, the last account's writes and
+ * pushes, and the cleanup.
+ */
+export const CRON_BUDGET_MS = 30_000;
 /** Budget for a run of the in-process timer. */
 export const IN_PROCESS_BUDGET_MS = 3 * 60_000;
-/** Time kept for evaluating accounts after the price calls. */
-const EVALUATION_RESERVE_MS = 10_000;
-/** Longest a run may hold the lease at minimum (a crashed process frees it after this). */
-const LEASE_HOLD_MS = 10 * 60_000;
+/** No account is started this close to the deadline (its writes and pushes, ≤ 10 s each, still fit). */
+export const ACCOUNT_START_CUTOFF_MS = 12_000;
+/** Time kept between the end of the price calls and the account cutoff, for evaluating accounts. */
+const EVALUATION_RESERVE_MS = 6_000;
+/** The lease is held for the run's budget plus this (75 s for a cron run): a run killed at maxDuration frees it soon after. */
+const LEASE_MARGIN_MS = 45_000;
 /** Another process may start this long before a full interval has passed (cron jitter). */
 export const LEASE_SLACK_MS = 30_000;
 const MIN_LEASE_SPACING_MS = 30_000;
@@ -183,7 +195,7 @@ function planUsers(rows: Awaited<ReturnType<typeof loadAlertUsers>>): UserPlan[]
 }
 
 export interface TokenSelection {
-  /** Ids to price, watched by the most accounts first (ties by id). */
+  /** Ids to price, in round-robin order across accounts (the per-run caps keep a prefix of it). */
   ranked: string[];
   /** Distinct ids that could not be confirmed as tracked live ids. */
   unconfirmed: number;
@@ -192,31 +204,54 @@ export interface TokenSelection {
 }
 
 /**
- * Keeps only ids the live data tracks, at most MAX_IDS_PER_USER per account
- * (in watchlist order), then ranks them by the number of accounts watching.
+ * Keeps only ids the live data tracks, at most `perUser` per account (in
+ * watchlist order), then interleaves the accounts round-robin: each turn,
+ * every account adds its next id not taken yet (one another account already
+ * added is skipped, not counted as its turn). The per-run caps (planQuotes) then keep a prefix,
+ * so each account gets its first ids priced however many accounts — real or
+ * fake — watch long lists. Pass the accounts in the run's rotated order so
+ * the first turn moves between runs.
  */
 export function selectTokens(
   plans: ReadonlyArray<{ active: readonly AlertTarget[] }>,
   known: ((id: string) => boolean) | null,
   perUser = MAX_IDS_PER_USER,
 ): TokenSelection {
-  const watchers = new Map<string, number>();
   const unconfirmed = new Set<string>();
   const confirmed = new Set<string>();
+  const queues: string[][] = [];
   for (const plan of plans) {
-    let taken = 0;
+    const own: string[] = [];
+    const seen = new Set<string>();
     for (const { tokenId } of plan.active) {
       if (!known || !known(tokenId)) {
         unconfirmed.add(tokenId);
         continue;
       }
       confirmed.add(tokenId);
-      if (taken >= perUser) continue;
-      taken += 1;
-      watchers.set(tokenId, (watchers.get(tokenId) ?? 0) + 1);
+      if (own.length >= perUser || seen.has(tokenId)) continue;
+      seen.add(tokenId);
+      own.push(tokenId);
     }
+    if (own.length > 0) queues.push(own);
   }
-  const ranked = [...watchers.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([id]) => id);
+  const ranked: string[] = [];
+  const taken = new Set<string>();
+  const cursors = queues.map(() => 0);
+  for (let more = queues.length > 0; more; ) {
+    more = false;
+    queues.forEach((queue, index) => {
+      let position = cursors[index];
+      while (position < queue.length && taken.has(queue[position])) position += 1;
+      if (position < queue.length) {
+        taken.add(queue[position]);
+        ranked.push(queue[position]);
+        position += 1;
+      }
+      cursors[index] = position;
+      if (position < queue.length) more = true;
+    });
+  }
   return { ranked, unconfirmed: unconfirmed.size, confirmed: confirmed.size };
 }
 
@@ -261,27 +296,34 @@ async function evaluateUser(
   }
   await saveEvaluation(client, plan.userId, result, staleTokenIds, now);
   let pushed = 0;
-  for (const payload of payloadsFor(result.fired)) {
-    try {
-      pushed += (await pushToUser(client, plan.userId, payload, { now, send: deps.send, env: deps.env, run: pushRun })).sent;
-    } catch (error) {
-      console.warn("[alerts] push delivery failed:", messageOf(error));
-    }
+  try {
+    // Every notification for this account at once (each device's sends in parallel), not one after another.
+    pushed = (await pushManyToUser(client, plan.userId, payloadsFor(result.fired), { now, send: deps.send, env: deps.env, run: pushRun })).sent;
+  } catch (error) {
+    console.warn("[alerts] push delivery failed:", messageOf(error));
   }
   return { fired: result.fired.length, pushed };
 }
 
-function defaultCoinGecko(env: Record<string, string | undefined> | undefined): CoinGeckoClient | null {
-  if (!env) return guardedCoinGeckoFromEnv();
-  const raw = coinGeckoFromEnv(env);
-  return raw ? guardClient(raw) : null;
+/**
+ * The CoinGecko client for alert runs: no retries (a failed call costs only
+ * its batch, and a retry's backoff could outlive the run), behind the shared
+ * circuit breaker. Null without COINGECKO_API_KEY.
+ */
+export function alertCoinGecko(env: Record<string, string | undefined> = process.env): CoinGeckoClient | null {
+  const apiKey = env.COINGECKO_API_KEY?.trim();
+  if (!apiKey) return null;
+  return guardClient(createCoinGeckoClient({ apiKey, maxRetries: 0 }));
 }
 
 async function runOnce(now: number, deps: AlertRunDeps): Promise<AlertRunSummary> {
   const clock = deps.clock ?? Date.now;
   const budgetMs = Math.max(1_000, deps.budgetMs ?? IN_PROCESS_BUDGET_MS);
   const deadline = clock() + budgetMs;
-  const coingecko = deps.coingecko === undefined ? defaultCoinGecko(deps.env) : deps.coingecko;
+  // No account starts after `accountCutoff`; price calls end by `fetchDeadline`.
+  const accountCutoff = deadline - Math.min(ACCOUNT_START_CUTOFF_MS, Math.floor(budgetMs / 2));
+  const fetchDeadline = accountCutoff - Math.min(EVALUATION_RESERVE_MS, Math.floor(budgetMs / 4));
+  const coingecko = deps.coingecko === undefined ? alertCoinGecko(deps.env) : deps.coingecko;
   if (!coingecko) return { ...EMPTY, skipped: "not_live" };
   const shared = workerState();
   if (now < shared.pausedUntil || coinGeckoPausedFor() > 0) return { ...EMPTY, skipped: "paused" };
@@ -289,7 +331,7 @@ async function runOnce(now: number, deps: AlertRunDeps): Promise<AlertRunSummary
   let client: Client;
   try {
     client = deps.client ?? (await db());
-    if (!(await acquireRunLease(client, now, Math.max(LEASE_HOLD_MS, budgetMs + 2 * 60_000)))) return { ...EMPTY, skipped: "busy" };
+    if (!(await acquireRunLease(client, now, budgetMs + LEASE_MARGIN_MS))) return { ...EMPTY, skipped: "busy" };
   } catch (error) {
     console.warn("[alerts] database unavailable; alert check skipped:", messageOf(error));
     return { ...EMPTY, skipped: "database_error" };
@@ -297,22 +339,28 @@ async function runOnce(now: number, deps: AlertRunDeps): Promise<AlertRunSummary
 
   let nextCursor: string | null = null;
   try {
-    const [rows, allState] = await Promise.all([loadAlertUsers(client), loadAllAlertState(client)]);
+    const [rows, allState, cursor] = await Promise.all([
+      loadAlertUsers(client),
+      loadAllAlertState(client),
+      getAppSecret(client, CURSOR_NAME).catch(() => null),
+    ]);
     const plans = planUsers(rows);
     // Accounts with alerts off or nothing left to check forget their arming, so switching back on starts armed.
     const activeUsers = new Set(plans.map((plan) => plan.userId));
     const idle = [...allState.keys()].filter((userId) => !activeUsers.has(userId));
     if (idle.length > 0) await deleteAlertStateForUsers(client, idle);
     if (plans.length === 0) return { ...EMPTY, skipped: null };
+    // The rotated order decides both who gets the first turn in token selection and who is evaluated first.
+    const order = rotate(plans, cursor);
 
     let known = deps.knownIds === undefined ? knownLiveIds() : deps.knownIds;
     if (known === null && deps.knownIds === undefined) {
       // Nothing loaded in this process yet (no visitors since start, or a cold serverless instance):
       // the daily mint map is enough to confirm tracked coins and mints, at one call a day.
-      await warmKnownLiveIds(coingecko, Math.max(0, Math.min(20_000, deadline - clock() - EVALUATION_RESERVE_MS)));
+      await warmKnownLiveIds(coingecko, Math.max(0, Math.min(20_000, fetchDeadline - clock())));
       known = knownLiveIds();
     }
-    const selection = selectTokens(plans, known);
+    const selection = selectTokens(order, known);
     const plan = planQuotes(selection.ranked);
     const capped = selection.confirmed - plan.coinIds.length - plan.mints.length;
     if (plan.overCap.length > 0) {
@@ -325,7 +373,7 @@ async function runOnce(now: number, deps: AlertRunDeps): Promise<AlertRunSummary
 
     let fetched: QuoteFetch;
     try {
-      fetched = await fetchQuotes(coingecko, plan, now, { deadline: deadline - EVALUATION_RESERVE_MS, clock });
+      fetched = await fetchQuotes(coingecko, plan, now, { deadline: fetchDeadline, clock });
     } catch (error) {
       const pause = error instanceof CoinGeckoError ? PAUSE_MS[error.kind] : undefined;
       if (pause) shared.pausedUntil = Math.max(shared.pausedUntil, now + pause);
@@ -345,11 +393,10 @@ async function runOnce(now: number, deps: AlertRunDeps): Promise<AlertRunSummary
       failedBatches: fetched.failedBatches,
       skipped: null,
     };
-    const order = rotate(plans, await getAppSecret(client, CURSOR_NAME).catch(() => null));
     const pushRun = newPushRun();
     for (let index = 0; index < order.length; index += 1) {
-      if (clock() >= deadline) {
-        // Out of time: the rest go first next run.
+      if (clock() >= accountCutoff) {
+        // Too close to the deadline to start another account: the rest go first next run.
         summary.deferred = order.length - index;
         nextCursor = order[index].userId;
         break;
@@ -406,10 +453,10 @@ export function runAlertCheck(now: number = Date.now(), deps: AlertRunDeps = {})
 }
 
 /**
- * Starts the periodic alert check in a long-running Node server (see
- * src/instrumentation.ts). Once per process; off when ALERTS_WORKER=off or
- * on a serverless host (VERCEL, AWS_LAMBDA_FUNCTION_NAME or NETLIFY set: use
- * the cron route there). First run ~30 s after start, then every
+ * Starts the periodic alert check (followed by the database cleanup) in a
+ * long-running Node server (see src/instrumentation.ts). Once per process;
+ * off when ALERTS_WORKER=off or on a serverless host (VERCEL,
+ * AWS_LAMBDA_FUNCTION_NAME or NETLIFY set: use the cron route there). First run ~30 s after start, then every
  * ALERT_INTERVAL_MINUTES. The next run is scheduled only after the previous
  * one finished, so runs never overlap.
  */
@@ -428,6 +475,8 @@ export function startAlertWorker(): void {
     try {
       const summary = await runAlertCheck(Date.now(), { budgetMs: IN_PROCESS_BUDGET_MS });
       if (summary.fired > 0) console.info(`[alerts] ${summary.fired} alert(s) for ${summary.users} account(s); ${summary.pushed} push message(s) delivered`);
+      // Expired codes, sessions, nonces and old counters (src/lib/db/cleanup.ts); never throws.
+      await runScheduledCleanup();
     } catch (error) {
       console.warn("[alerts] alert check failed:", messageOf(error));
     } finally {

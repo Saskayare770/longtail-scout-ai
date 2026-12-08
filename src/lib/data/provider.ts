@@ -14,13 +14,26 @@ import type {
  */
 /** Health of the live data, for the shell's source badge. */
 export interface DataStatus {
-  /** The last rebuild failed; older data (at most 15 minutes) is being shown. */
+  /**
+   * The data shown is older than it should be: the last rebuild failed, or
+   * upstream answers were older than twice their cache lifetime (an expired
+   * cache entry served because its refresh failed). Show "Live · delayed".
+   */
   stale: boolean;
   /** Some sources were missing in the last build (e.g. sectors or liquidity still loading). */
   partial: boolean;
-  /** When the shown token list was built (ISO), if known. */
+  /** When the shown data was produced upstream (ISO), if known. */
   asOf: string | null;
 }
+
+/**
+ * Result of a cheap id check (no per-token upstream calls):
+ * - "known": the live data already lists this token;
+ * - "unknown": not a valid id, or the complete lookups prove it is not tracked;
+ * - "unverified": cannot be confirmed without looking it up (a fresh mint, or
+ *   the lookups are still loading).
+ */
+export type TokenIdCheck = "known" | "unknown" | "unverified";
 
 export interface DataProvider {
   readonly id: string;
@@ -36,4 +49,8 @@ export interface DataProvider {
   getNewListings(): Promise<NewListing[]>;
   /** Cheap, no upstream calls: reads the state of the last build. */
   getStatus(): Promise<DataStatus>;
+  /** Cheap, no upstream calls: freshness of the New feed (call after getNewListings). */
+  getNewListingsStatus(): Promise<DataStatus>;
+  /** Checks ids against what the data already knows, before any per-token work is started. */
+  checkTokenIds(ids: readonly string[]): Promise<TokenIdCheck[]>;
 }

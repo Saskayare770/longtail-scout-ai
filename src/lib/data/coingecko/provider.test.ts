@@ -1,0 +1,304 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CoinGeckoClient, RequestOptions } from "@/lib/data/coingecko/client";
+import type { DexScreenerClient } from "@/lib/data/dexscreener/client";
+
+/**
+ * The live provider with fake CoinGecko and DexScreener clients: invented
+ * fixtures, no network. unstable_cache is replaced by a small in-memory cache
+ * that, like Next's, keeps only successful results (keyed by key parts and
+ * arguments). Each test loads a fresh provider module (empty memos).
+ */
+
+const nextCache = vi.hoisted(() => ({ store: new Map<string, unknown>() }));
+
+vi.mock("next/cache", () => ({
+  unstable_cache:
+    <A extends unknown[], R>(fn: (...args: A) => Promise<R>, keyParts: string[]) =>
+    async (...args: A): Promise<R> => {
+      const key = JSON.stringify([keyParts, args]);
+      if (nextCache.store.has(key)) return nextCache.store.get(key) as R;
+      const value = await fn(...args);
+      nextCache.store.set(key, value);
+      return value;
+    },
+}));
+
+const NOW = Date.parse("2026-12-09T10:00:00.000Z");
+const MINT_BONK = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
+const MINT_NEW = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
+const POOL_NEW = "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1";
+
+const iso = (ms: number) => new Date(ms).toISOString();
+
+type Call = { path: string; query?: Record<string, unknown>; options?: RequestOptions };
+
+interface FakeOptions {
+  /** When the market pages were produced upstream. */
+  marketsAt?: () => number;
+  solPriceAt?: () => number;
+  newPoolsAt?: () => number;
+  /** Sector pages ("category:page") that fail. */
+  failingSectorPages?: Set<string>;
+}
+
+function fakeCoinGecko(options: FakeOptions = {}) {
+  const calls: Call[] = [];
+  const get = vi.fn(async (path: string, query?: Record<string, unknown>, requestOptions?: RequestOptions) => {
+    calls.push({ path, query, options: requestOptions });
+    const at = (fn?: () => number) => iso(fn ? fn() : Date.now());
+    if (path === "/coins/markets" && query?.category === "solana-ecosystem") {
+      const rows =
+        query.page === 1
+          ? [
+              {
+                id: "bonk",
+                symbol: "bonk",
+                name: "Bonk",
+                current_price: 0.00002,
+                market_cap: 1_500_000_000,
+                total_volume: 120_000_000,
+                price_change_percentage_24h_in_currency: 4.2,
+              },
+            ]
+          : [];
+      return { data: rows, fetchedAt: at(options.marketsAt) };
+    }
+    if (path === "/coins/markets") {
+      const key = `${String(query?.category)}:${String(query?.page)}`;
+      if (options.failingSectorPages?.has(key)) {
+        const { CoinGeckoError } = await import("@/lib/data/coingecko/client");
+        throw new CoinGeckoError("upstream", `CoinGecko server error 502 (${key})`);
+      }
+      return { data: query?.category === "solana-meme-coins" && query.page === 1 ? [{ id: "bonk" }] : [], fetchedAt: at() };
+    }
+    if (path === "/coins/list") return { data: [{ id: "bonk", platforms: { solana: MINT_BONK } }], fetchedAt: at() };
+    if (path === "/simple/price") return { data: { solana: { usd: 180, usd_24h_change: 1.5 } }, fetchedAt: at(options.solPriceAt) };
+    if (path === "/coins/solana/market_chart") return { data: { prices: [], total_volumes: [] }, fetchedAt: at() };
+    if (path === "/onchain/networks/solana/new_pools") return { data: { data: [] }, fetchedAt: at(options.newPoolsAt) };
+    if (path.startsWith("/onchain/networks/solana/trending_pools") || path.includes("/tokens/multi/")) {
+      return { data: { data: [] }, fetchedAt: at() };
+    }
+    if (path === `/onchain/networks/solana/tokens/${MINT_NEW}`) {
+      return {
+        data: {
+          data: { id: `solana_${MINT_NEW}`, attributes: { address: MINT_NEW, symbol: "NEWT", name: "New Token" } },
+          included: [{ type: "pool", id: `solana_${POOL_NEW}`, attributes: { address: POOL_NEW, name: "NEWT / SOL", reserve_in_usd: "25000" } }],
+        },
+        fetchedAt: at(),
+      };
+    }
+    if (path.includes("/ohlcv/")) return { data: { data: { attributes: { ohlcv_list: [] } } }, fetchedAt: at() };
+    if (path.endsWith("/trades")) return { data: { data: [] }, fetchedAt: at() };
+    const { CoinGeckoError } = await import("@/lib/data/coingecko/client");
+    throw new CoinGeckoError("not_found", `Not found on CoinGecko (${path})`);
+  });
+  const count = (match: (call: Call) => boolean) => calls.filter(match).length;
+  return { client: { get: get as unknown as CoinGeckoClient["get"] }, calls, count };
+}
+
+function fakeDex(options: { failing?: Set<string> } = {}) {
+  const calls: string[] = [];
+  const get = vi.fn(async (path: string) => {
+    calls.push(path);
+    if (options.failing?.has(path)) {
+      const { DexScreenerError } = await import("@/lib/data/dexscreener/client");
+      throw new DexScreenerError("upstream", `DexScreener server error 502 (${path})`);
+    }
+    if (path === `/tokens/v1/solana/${MINT_NEW}`) {
+      return {
+        data: [
+          {
+            chainId: "solana",
+            dexId: "raydium",
+            url: `https://dexscreener.com/solana/${POOL_NEW}`,
+            pairAddress: POOL_NEW,
+            baseToken: { address: MINT_NEW, symbol: "NEWT", name: "New Token" },
+            quoteToken: { address: "So11111111111111111111111111111111111111112", symbol: "SOL", name: "Wrapped SOL" },
+            priceUsd: "0.0012",
+            liquidity: { usd: 25_000 },
+          },
+        ],
+        fetchedAt: iso(Date.now()),
+      };
+    }
+    return { data: [], fetchedAt: iso(Date.now()) };
+  });
+  return { client: { get: get as unknown as DexScreenerClient["get"] }, calls };
+}
+
+async function loadProvider(cg: ReturnType<typeof fakeCoinGecko>, dex = fakeDex()) {
+  vi.resetModules();
+  const { createCoinGeckoProvider } = await import("@/lib/data/coingecko/provider");
+  return createCoinGeckoProvider(cg.client, dex.client);
+}
+
+const advance = (ms: number) => vi.setSystemTime(Date.now() + ms);
+
+beforeEach(() => {
+  nextCache.store.clear();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("freshness of the token list", () => {
+  it("reports current market pages as plain live", async () => {
+    const provider = await loadProvider(fakeCoinGecko());
+    expect((await provider.getTokens()).map((token) => token.id)).toEqual(["bonk"]);
+    expect(await provider.getStatus()).toEqual({ stale: false, partial: false, asOf: iso(NOW) });
+  });
+
+  it("marks market pages older than twice their cache lifetime as stale (an expired cache entry whose refresh failed)", async () => {
+    let marketsAt = NOW - 25 * 60_000;
+    const cg = fakeCoinGecko({ marketsAt: () => marketsAt });
+    const provider = await loadProvider(cg);
+    await provider.getTokens();
+    expect(await provider.getStatus()).toEqual({ stale: true, partial: false, asOf: iso(NOW - 25 * 60_000) });
+
+    // Like a failed rebuild: no new build before the retry pause is over.
+    const builds = () => cg.count((call) => call.path === "/coins/markets" && call.query?.category === "solana-ecosystem");
+    const before = builds();
+    advance(20_000);
+    await provider.getTokens();
+    expect(builds()).toBe(before);
+
+    // Once the cache has refreshed, the next build is live again.
+    advance(15_000);
+    marketsAt = Date.now() - 60_000;
+    await provider.getTokens();
+    expect(builds()).toBeGreaterThan(before);
+    expect(await provider.getStatus()).toMatchObject({ stale: false, partial: false });
+  });
+
+  it("does not flag pages that are only past their lifetime once (normal stale-while-revalidate)", async () => {
+    const provider = await loadProvider(fakeCoinGecko({ marketsAt: () => NOW - 15 * 60_000 }));
+    await provider.getTokens();
+    expect((await provider.getStatus()).stale).toBe(false);
+  });
+
+  it("marks an old SOL price in the market snapshot as stale", async () => {
+    const provider = await loadProvider(fakeCoinGecko({ solPriceAt: () => NOW - 11 * 60_000 }));
+    const market = await provider.getMarket();
+    expect(market.solPrice).toBe(180);
+    expect((await provider.getStatus()).stale).toBe(true);
+  });
+});
+
+describe("daily maps", () => {
+  it("loads the coin list once, retries a failed sector page alone after 30 minutes, and reports the gap as partial", async () => {
+    const failing = new Set(["meme-token:2"]);
+    const cg = fakeCoinGecko({ failingSectorPages: failing });
+    const provider = await loadProvider(cg);
+    const page = (key: string) =>
+      cg.count((call) => call.path === "/coins/markets" && `${String(call.query?.category)}:${String(call.query?.page)}` === key);
+    const coinList = () => cg.count((call) => call.path === "/coins/list");
+
+    const [first] = await Promise.all([provider.getTokens(), provider.getTokens(), provider.getTokens()]);
+    expect(first[0]?.sector).toBe("Meme");
+    expect(await provider.getStatus()).toMatchObject({ partial: true });
+    expect(page("meme-token:2")).toBe(1);
+    expect(page("solana-meme-coins:1")).toBe(1);
+    expect(coinList()).toBe(1);
+
+    // Rebuilds within the backoff do not touch the failed page (or any category page) again.
+    for (let i = 0; i < 3; i += 1) {
+      advance(20_000);
+      await provider.getTokens();
+    }
+    expect(page("meme-token:2")).toBe(1);
+    expect(coinList()).toBe(1);
+
+    // After the backoff only the failed page is fetched again; the others come from their own cache entries.
+    failing.clear();
+    advance(30 * 60_000);
+    await provider.getTokens();
+    // The refresh runs in the background (the previous map is served meanwhile); the next build uses the complete map.
+    await vi.waitFor(() => expect(page("meme-token:2")).toBe(2));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(page("solana-meme-coins:1")).toBe(1);
+    advance(20_000);
+    await provider.getTokens();
+    expect(await provider.getStatus()).toMatchObject({ partial: false });
+    expect(coinList()).toBe(1);
+  });
+});
+
+describe("token pages", () => {
+  it("remembers a confirmed untracked mint, so repeat views skip the lookup budget and the DexScreener check", async () => {
+    const cg = fakeCoinGecko();
+    const dex = fakeDex();
+    const provider = await loadProvider(cg, dex);
+    // More views than the 60-a-minute budget for new lookups.
+    for (let i = 0; i < 70; i += 1) {
+      const token = await provider.getToken(MINT_NEW);
+      expect(token?.id).toBe(MINT_NEW);
+    }
+    // One existence check on the first view; later views only load the pair for the page itself.
+    expect(dex.calls.filter((path) => path === `/tokens/v1/solana/${MINT_NEW}`).length).toBe(71);
+  });
+
+  it("loads trades with a 10-minute cache and the page's budget (deadline, one retry)", async () => {
+    const cg = fakeCoinGecko();
+    const provider = await loadProvider(cg);
+    await provider.getTrades(MINT_NEW);
+    const trades = cg.calls.find((call) => call.path.endsWith("/trades"));
+    expect(trades?.path).toBe(`/onchain/networks/solana/pools/${POOL_NEW}/trades`);
+    expect(trades?.options).toMatchObject({ revalidateSeconds: 600, maxRetries: 1 });
+    expect(trades?.options?.deadline).toBeGreaterThan(NOW);
+    expect(trades?.options?.deadline).toBeLessThanOrEqual(NOW + 25_000);
+  });
+});
+
+describe("id checks before work is reserved", () => {
+  it("answers from the shared lookups only, never with a per-token call", async () => {
+    const cg = fakeCoinGecko();
+    const provider = await loadProvider(cg);
+    const checks = await provider.checkTokenIds(["bonk", "no-such-coin", "../etc", MINT_BONK, MINT_NEW]);
+    expect(checks).toEqual(["known", "unknown", "unknown", "known", "unverified"]);
+    expect(cg.calls.some((call) => call.path.startsWith("/coins/bonk") || call.path.includes(`/tokens/${MINT_NEW}`))).toBe(false);
+  });
+});
+
+describe("New feed status", () => {
+  it("is partial when a source did not answer", async () => {
+    const provider = await loadProvider(fakeCoinGecko(), fakeDex({ failing: new Set(["/token-boosts/latest/v1"]) }));
+    await provider.getNewListings();
+    expect(await provider.getNewListingsStatus()).toEqual({ stale: false, partial: true, asOf: iso(NOW) });
+  });
+
+  it("is stale when the shown feed is older than twice the new-pools cache lifetime", async () => {
+    const provider = await loadProvider(fakeCoinGecko({ newPoolsAt: () => NOW - 7 * 60_000 }));
+    await provider.getNewListings();
+    expect(await provider.getNewListingsStatus()).toMatchObject({ stale: true, partial: false, asOf: iso(NOW - 7 * 60_000) });
+  });
+
+  it("is stale when a refresh failed and the previous feed is still shown", async () => {
+    let down = false;
+    const cg = fakeCoinGecko();
+    const failing = new Set<string>();
+    const dex = fakeDex({ failing });
+    const get = cg.client.get;
+    cg.client.get = (async (...args: Parameters<CoinGeckoClient["get"]>) => {
+      if (down && args[0] === "/onchain/networks/solana/new_pools") {
+        const { CoinGeckoError } = await import("@/lib/data/coingecko/client");
+        throw new CoinGeckoError("upstream", "CoinGecko server error 503");
+      }
+      return get(...args);
+    }) as CoinGeckoClient["get"];
+    const provider = await loadProvider(cg, dex);
+    await provider.getNewListings();
+    expect((await provider.getNewListingsStatus()).stale).toBe(false);
+
+    down = true;
+    for (const path of ["/token-profiles/latest/v1", "/token-boosts/latest/v1", "/community-takeovers/latest/v1"]) failing.add(path);
+    advance(2 * 60_000);
+    // Served from the memo while the rebuild runs (and fails) in the background.
+    await provider.getNewListings();
+    await vi.waitFor(async () => expect((await provider.getNewListingsStatus()).stale).toBe(true));
+  });
+});

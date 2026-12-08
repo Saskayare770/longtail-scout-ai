@@ -12,7 +12,6 @@ import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { useAlertsFeed } from "@/components/alerts/alerts-feed";
 import { useSessionUser } from "@/components/providers/session-provider";
 import { formatPct, formatPrice } from "@/lib/format";
-import type { PaletteToken } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useEffect, useState } from "react";
 
@@ -44,12 +43,10 @@ export interface ShellTicker {
 
 export function AppShell({
   children,
-  tokens,
   ticker,
   source,
 }: {
   children: React.ReactNode;
-  tokens: PaletteToken[];
   ticker: ShellTicker;
   /** Resolved on the server: the source actually serving this request. */
   source: SourceInfo;
@@ -228,7 +225,8 @@ export function AppShell({
       <BottomNav />
 
       {paletteOpen ? (
-        <CommandPalette onClose={() => setPaletteOpen(false)} tokens={tokens} />
+        // Loads its token list on first open (GET /api/palette) for the source this page was rendered with.
+        <CommandPalette onClose={() => setPaletteOpen(false)} source={source.active} />
       ) : null}
     </div>
   );

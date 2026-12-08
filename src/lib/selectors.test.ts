@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterLongtail, priceSeries, resample, rotationOf, sectorsIn, sumKnown, unverifiedChecks } from "@/lib/selectors";
+import { filterLongtail, priceSeries, resample, rotationOf, sectorChange, sectorsIn, sumKnown, unverifiedChecks } from "@/lib/selectors";
 import { MOCK_MARKET, marketWindow } from "@/lib/mock/market";
 import { TOKENS } from "@/lib/mock/tokens";
 import { computeScore } from "@/lib/score";
@@ -254,6 +254,17 @@ describe("missing data in filters and totals", () => {
     ]);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ marketShare: 100, volumeShare: 100, change24h: 5, breadth: 100, tokens: 2 });
+  });
+
+  it("never reports a flat 0% change or 0% breadth for a sector with no known 24h change", () => {
+    const known = { ...withMetrics({ marketCap: 300, volume24h: 30, change24h: -2 }), sector: "Meme" as const };
+    const unknown = { ...withMetrics({ marketCap: 100, volume24h: 10, change24h: null }), sector: "AI" as const };
+    const rows = rotationOf([known, unknown]);
+    expect(rows.map((row) => row.sector)).toEqual(["Meme"]);
+    // Shares stay of the full known totals, so the hidden sector is not silently redistributed.
+    expect(rows[0]).toMatchObject({ change24h: -2, breadth: 0, marketShare: 75, volumeShare: 75 });
+    expect(sectorChange([unknown])).toBeNull();
+    expect(sectorChange([known, unknown])).toEqual({ change24h: -2, breadth: 0 });
   });
 
   it("sectorsIn lists each sector once, sorted", () => {

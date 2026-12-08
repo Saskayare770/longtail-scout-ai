@@ -230,7 +230,37 @@ export interface PushOptions {
 }
 
 /** Sends one notification to every deliverable device of the user. Never throws for a single device's failure. */
-export async function pushToUser(client: Client, userId: string, payload: PushPayload, options: PushOptions = {}): Promise<{ sent: number; failed: number }> {
+export function pushToUser(client: Client, userId: string, payload: PushPayload, options: PushOptions = {}): Promise<{ sent: number; failed: number }> {
+  return pushManyToUser(client, userId, [payload], options);
+}
+
+/** The worst failure among one device's sends: gone beats refused beats transient. */
+function worstFailure(errors: readonly unknown[]): { kind: "gone" | "refused" | "transient"; error: unknown } {
+  let worst: { kind: "gone" | "refused" | "transient"; error: unknown } = { kind: "transient", error: errors[0] };
+  for (const error of errors) {
+    const kind = pushFailureKind(error);
+    if (kind === "gone") return { kind, error };
+    if (kind === "refused" && worst.kind === "transient") worst = { kind, error };
+  }
+  return worst;
+}
+
+/**
+ * Sends several notifications to every deliverable device of the user, all at
+ * once (every device, every payload in parallel), so one account's alerts
+ * take one push round trip, not one per alert. Devices are pruned and listed
+ * once; a failing device is counted at most once per run and its bookkeeping
+ * is written once; a delivered device is marked once. `sent` / `failed`
+ * count deliveries (device × payload). Never throws for a single device's
+ * failure.
+ */
+export async function pushManyToUser(
+  client: Client,
+  userId: string,
+  payloads: readonly PushPayload[],
+  options: PushOptions = {},
+): Promise<{ sent: number; failed: number }> {
+  if (payloads.length === 0) return { sent: 0, failed: 0 };
   const env = options.env ?? process.env;
   const send = options.send ?? sendNotification;
   const now = options.now ?? Date.now();
@@ -240,45 +270,65 @@ export async function pushToUser(client: Client, userId: string, payload: PushPa
   await pruneUndeliverable(client, userId, keys.publicKey, now);
   const subscriptions = (await listSubscriptions(client, userId)).filter((subscription) => !run.failed.has(subscription.id));
   if (subscriptions.length === 0) return { sent: 0, failed: 0 };
-  const clean = cleanPayload(payload);
-  const body = JSON.stringify(clean);
-  const requestOptions: RequestOptions = {
-    vapidDetails: { subject: vapidSubject(env), publicKey: keys.publicKey, privateKey: keys.privateKey },
-    TTL: PUSH_TTL_SECONDS,
-    urgency: "normal",
-    topic: topicFor(await topicKey(client), clean.tag),
-    timeout: PUSH_TIMEOUT_MS,
-  };
+  const topicSecret = await topicKey(client);
+  const vapidDetails = { subject: vapidSubject(env), publicKey: keys.publicKey, privateKey: keys.privateKey };
+  const messages = payloads.map((payload) => {
+    const clean = cleanPayload(payload);
+    const requestOptions: RequestOptions = {
+      vapidDetails,
+      TTL: PUSH_TTL_SECONDS,
+      urgency: "normal",
+      topic: topicFor(topicSecret, clean.tag),
+      timeout: PUSH_TIMEOUT_MS,
+    };
+    return { body: JSON.stringify(clean), requestOptions };
+  });
 
   const outcomes = await Promise.all(
     subscriptions.map(async (subscription) => {
       if (!isAllowedPushEndpoint(subscription.endpoint)) {
         await deleteSubscriptionById(client, subscription.id);
-        return false;
+        return { sent: 0, failed: messages.length };
       }
-      try {
-        await send({ endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } }, body, requestOptions);
-      } catch (error) {
-        logPushFailure(subscription.endpoint, error, now);
+      const target = { endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } };
+      const errors = (
+        await Promise.all(
+          messages.map(async ({ body, requestOptions }) => {
+            try {
+              await send(target, body, requestOptions);
+              return null;
+            } catch (error) {
+              return { error };
+            }
+          }),
+        )
+      ).filter((result): result is { error: unknown } => result !== null);
+      const delivered = messages.length - errors.length;
+      const worst = errors.length > 0 ? worstFailure(errors.map((item) => item.error)) : null;
+      if (worst) {
+        logPushFailure(subscription.endpoint, worst.error, now);
         // Not tried again in this run, so it is counted at most once per run.
+        const firstThisRun = !run.failed.has(subscription.id);
         run.failed.add(subscription.id);
-        try {
-          const kind = pushFailureKind(error);
-          if (kind === "gone") await deleteSubscriptionById(client, subscription.id);
-          else if (kind === "refused") await recordPushFailure(client, subscription.id);
-        } catch {
-          // Bookkeeping is best effort; the next send tries again.
+        if (firstThisRun) {
+          try {
+            if (worst.kind === "gone") await deleteSubscriptionById(client, subscription.id);
+            else if (worst.kind === "refused") await recordPushFailure(client, subscription.id);
+          } catch {
+            // Bookkeeping is best effort; the next send tries again.
+          }
         }
-        return false;
       }
-      try {
-        await markPushDelivered(client, subscription.id, now);
-      } catch {
-        // Delivered anyway.
+      // A partial delivery never resets a refusal just counted (or revives a deleted device).
+      if (delivered > 0 && (!worst || worst.kind === "transient")) {
+        try {
+          await markPushDelivered(client, subscription.id, now);
+        } catch {
+          // Delivered anyway.
+        }
       }
-      return true;
+      return { sent: delivered, failed: errors.length };
     }),
   );
-  const sent = outcomes.filter(Boolean).length;
-  return { sent, failed: outcomes.length - sent };
+  return outcomes.reduce((total, outcome) => ({ sent: total.sent + outcome.sent, failed: total.failed + outcome.failed }), { sent: 0, failed: 0 });
 }

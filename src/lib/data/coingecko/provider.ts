@@ -3,8 +3,8 @@ import "server-only";
 import { unstable_cache } from "next/cache";
 import { after } from "next/server";
 import { cache } from "react";
-import { CoinGeckoError, type CoinGeckoClient } from "@/lib/data/coingecko/client";
-import { guardClient } from "@/lib/data/coingecko/guard";
+import { CoinGeckoError, withBudget, type BudgetedClient, type CoinGeckoClient } from "@/lib/data/coingecko/client";
+import { coinGeckoPausedFor, guardClient } from "@/lib/data/coingecko/guard";
 import {
   coinChartWindows,
   coinDetailFrom,
@@ -42,7 +42,7 @@ import {
   snapshotFromDexPair,
   type DexPair,
 } from "@/lib/data/dexscreener/normalize";
-import type { DataProvider, DataStatus } from "@/lib/data/provider";
+import type { DataProvider, DataStatus, TokenIdCheck } from "@/lib/data/provider";
 import { averageScore, computeScore, riskFor } from "@/lib/score";
 import { rotationOf, sumKnown } from "@/lib/selectors";
 import type { MarketSnapshot, NewListing, Sector, Token, TokenLink, TokenProfile, Trade } from "@/lib/types";
@@ -59,11 +59,19 @@ import { hashString } from "@/lib/utils";
  *   hash-bucketed batches so the 15-min cache survives rank reshuffles)
  * - trending Solana pools for tokens not on the coin index, merged by mint or
  *   CoinGecko id so nothing is counted twice
- * - coin → mint map and sector membership: built once a day; when not ready,
- *   pages render without them; incomplete results are never cached
+ * - coin → mint map and sector membership: daily, shared through the Data
+ *   Cache (sector category pages each cached on their own), re-read at most
+ *   hourly per process with one refresh in flight and a 30-minute backoff
+ *   after a failure; when not ready, pages render without them
+ *
+ * Freshness: every upstream answer carries the time CoinGecko produced it
+ * (Date − Age). Next's Data Cache keeps serving an expired entry when its
+ * background refresh fails, so market pages older than twice their lifetime
+ * mark the data stale ("Live · delayed") instead of plain live.
  *
  * Token pages accept only tracked coin ids or Solana mints that exist; unknown
- * slugs are remembered for 5 minutes and never reach CoinGecko again.
+ * slugs are remembered for 5 minutes and never reach CoinGecko again. Each
+ * token page request has a 25s budget with at most one retry per call.
  */
 
 const NETWORK = "solana";
@@ -75,6 +83,7 @@ const MINT_BUCKETS = 40;
 const TTL = {
   markets: 600,
   pools: 300,
+  newPools: 180,
   multi: 3_600,
   info: 3_600,
   coinDetail: 600,
@@ -82,12 +91,23 @@ const TTL = {
   coinChartLong: 1_800,
   ohlcvHour: 300,
   ohlcvDay: 900,
-  trades: 120,
+  // Trades were about half of each token page's credit cost at 120s; the list is a sample, not a live tape.
+  trades: 600,
   solPrice: 300,
   solChartHourly: 900,
   solChartDaily: 3_600,
   daily: 86_400,
 } as const;
+
+/** Market pages older than this (twice their cache lifetime) were served from an expired cache entry whose refresh failed. */
+const MARKETS_STALE_MS = 2 * TTL.markets * 1000;
+/** Same rule for the SOL price shown in the shell. */
+const SOL_PRICE_STALE_MS = 2 * TTL.solPrice * 1000;
+
+/** Overall time a token page (or a research run's token load) may spend on upstream data. */
+const PAGE_BUDGET_MS = 25_000;
+/** Retries per upstream call inside a page request. */
+const PAGE_RETRIES = 1;
 
 const DEADLINE = {
   /** Longest a page render waits for the 6 market pages. */
@@ -199,15 +219,42 @@ function isKnownMissing(slug: string): boolean {
   return true;
 }
 
-function rememberMissing(slug: string): void {
-  missingSlugs.delete(slug);
-  // Bounded LRU: drop the oldest entries instead of forgetting everything at once.
-  while (missingSlugs.size >= 2_000) {
-    const oldest = missingSlugs.keys().next().value;
+/** Bounded LRU insert: drops the oldest entries instead of forgetting everything at once. */
+function rememberFor(memo: Map<string, number>, key: string, ttlMs: number): void {
+  memo.delete(key);
+  while (memo.size >= 2_000) {
+    const oldest = memo.keys().next().value;
     if (oldest === undefined) break;
-    missingSlugs.delete(oldest);
+    memo.delete(oldest);
   }
-  missingSlugs.set(slug, Date.now() + MISSING_TTL_MS);
+  memo.set(key, Date.now() + ttlMs);
+}
+
+function rememberMissing(slug: string): void {
+  foundMints.delete(slug);
+  rememberFor(missingSlugs, slug, MISSING_TTL_MS);
+}
+
+/**
+ * Untracked mints that were confirmed to exist (a DexScreener pair or a
+ * CoinGecko on-chain record), remembered briefly so repeat views skip the
+ * lookup budget and the DexScreener check.
+ */
+const foundMints = new Map<string, number>();
+const FOUND_TTL_MS = 10 * 60_000;
+
+function isRecentlyFound(mint: string): boolean {
+  const expires = foundMints.get(mint);
+  if (expires === undefined) return false;
+  if (expires < Date.now()) {
+    foundMints.delete(mint);
+    return false;
+  }
+  return true;
+}
+
+function rememberFound(mint: string): void {
+  rememberFor(foundMints, mint, FOUND_TTL_MS);
 }
 
 /**
@@ -263,45 +310,137 @@ function mintMapLoader(client: CoinGeckoClient) {
   );
 }
 
-/** coinId → Sector, from CoinGecko category lists (see SECTOR_CATEGORIES for depth). Incomplete runs are not cached. */
-function sectorMapLoader(client: CoinGeckoClient) {
+/**
+ * Coin ids of one CoinGecko category page, cached on its own for a day, so a
+ * retry after a failed page refetches only that page. (Fetches inside
+ * unstable_cache bypass the fetch cache, so the page is cached here, ids only.)
+ */
+function sectorPageLoader(client: CoinGeckoClient) {
   return unstable_cache(
-    async () => {
-      let failed = 0;
-      const results = await mapLimit(
-        SECTOR_CATEGORIES.flatMap(([category, sector, pages]) => Array.from({ length: pages }, (_, index) => index + 1).map((page) => ({ category, sector, page }))),
-        4,
-        async ({ category, sector, page }) => {
-          const response = await optional(
-            client.get<unknown>(
-              "/coins/markets",
-              { vs_currency: "usd", category, order: "market_cap_desc", per_page: 250, page, sparkline: false },
-              { revalidateSeconds: 0, timeoutMs: 90_000 },
-            ),
-          );
-          if (!response) failed += 1;
-          // Only ids are kept, so the cached value stays small.
-          const ids = Array.isArray(response?.data)
-            ? (response.data as Array<{ id?: unknown }>).map((row) => ({ id: row?.id }))
-            : [];
-          return { sector, body: ids };
-        },
+    async (category: string, page: number): Promise<string[]> => {
+      const response = await client.get<unknown>(
+        "/coins/markets",
+        { vs_currency: "usd", category, order: "market_cap_desc", per_page: 250, page, sparkline: false },
+        { revalidateSeconds: 0, timeoutMs: 90_000 },
       );
-      // A partial map would be served for 24h; throwing keeps the previous map (or none) and retries later.
-      if (failed > 0) throw new CoinGeckoError("upstream", `Sector map incomplete (${failed} category pages failed)`);
-      return sectorMembership(results);
+      if (!Array.isArray(response.data)) throw new CoinGeckoError("invalid_response", `Category ${category} page ${page} was not a list`);
+      return (response.data as Array<{ id?: unknown } | null>)
+        .map((row) => row?.id)
+        .filter((id): id is string => typeof id === "string" && isCoinId(id));
     },
-    ["coingecko:sector-map:v2"],
+    ["coingecko:sector-page:v1"],
     { revalidate: TTL.daily },
   );
 }
 
-function dailyMintMap(client: CoinGeckoClient, waitMs: number) {
-  return within(once("mint-map", () => mintMapLoader(client)().then(rememberKnown("mintMap"))), waitMs);
+const SECTOR_JOBS = SECTOR_CATEGORIES.flatMap(([category, sector, pages]) =>
+  Array.from({ length: pages }, (_, index) => ({ category, sector, page: index + 1 })),
+);
+
+/** coinId → Sector from the category pages. Partial (some pages failed) when `complete` is false. */
+async function buildSectorMap(client: CoinGeckoClient): Promise<{ value: Record<string, Sector>; complete: boolean }> {
+  const loadPage = sectorPageLoader(client);
+  let failed = 0;
+  let lastError: unknown = null;
+  const results = await mapLimit(SECTOR_JOBS, 4, async ({ category, sector, page }) => {
+    try {
+      return { sector, body: (await loadPage(category, page)).map((id) => ({ id })) };
+    } catch (error) {
+      failed += 1;
+      lastError = error;
+      return { sector, body: [] };
+    }
+  });
+  if (failed === SECTOR_JOBS.length) throw lastError ?? new CoinGeckoError("upstream", "No sector category page could be loaded");
+  if (failed > 0) logUpstream("coingecko", new CoinGeckoError("upstream", `Sector map incomplete (${failed} category pages failed)`));
+  return { value: sectorMembership(results), complete: failed === 0 };
 }
 
-function dailySectorMap(client: CoinGeckoClient, waitMs: number) {
-  return within(once("sector-map", () => sectorMapLoader(client)()), waitMs);
+/**
+ * Process memo for one daily map. The shared copy lives in the Data Cache;
+ * this process re-reads it at most hourly (a read past its day makes Next
+ * refresh it in the background), keeps one refresh in flight, and after a
+ * failure waits 30 minutes (or until the CoinGecko pause ends) before trying
+ * again, instead of starting a refresh on every request.
+ */
+interface DailyState<T> {
+  value: T | null;
+  /** False when the last stored value was built with some sources missing. */
+  complete: boolean;
+  nextCheckAt: number;
+  inflight: Promise<T | null> | null;
+}
+
+const DAILY_CHECK_MS = 60 * 60_000;
+const DAILY_RETRY_MS = 30 * 60_000;
+
+function dailyState<T>(): DailyState<T> {
+  return { value: null, complete: false, nextCheckAt: 0, inflight: null };
+}
+
+const mintMapState = dailyState<Record<string, string>>();
+const sectorMapState = dailyState<Record<string, Sector>>();
+
+/** When to try again after a failure: right after the shared CoinGecko pause, otherwise in 30 minutes. */
+function retryDelay(): number {
+  const paused = coinGeckoPausedFor();
+  return paused > 0 ? paused + 1_000 : DAILY_RETRY_MS;
+}
+
+function readDaily<T>(
+  state: DailyState<T>,
+  load: () => Promise<{ value: T; complete: boolean }>,
+  waitMs: number,
+  onStored?: (value: T) => void,
+): Promise<T | null> {
+  if (!state.inflight && Date.now() >= state.nextCheckAt) {
+    state.inflight = load()
+      .then(
+        ({ value, complete }) => {
+          // A partial result never replaces a complete one.
+          if (complete || !state.complete || state.value === null) {
+            state.value = value;
+            state.complete = complete;
+            onStored?.(value);
+          }
+          state.nextCheckAt = Date.now() + (complete ? DAILY_CHECK_MS : retryDelay());
+          return state.value;
+        },
+        (error: unknown) => {
+          state.nextCheckAt = Date.now() + retryDelay();
+          logUpstream("coingecko", error);
+          return state.value;
+        },
+      )
+      .finally(() => {
+        state.inflight = null;
+      });
+  }
+  if (state.value !== null) {
+    // Serve what this process has; a refresh in flight fills the memo for later requests.
+    if (state.inflight) keepAlive(state.inflight);
+    return Promise.resolve(state.value);
+  }
+  return state.inflight ? within(state.inflight, waitMs) : Promise.resolve(null);
+}
+
+function dailyMintMap(client: CoinGeckoClient, waitMs: number): Promise<Record<string, string> | null> {
+  return readDaily(mintMapState, async () => ({ value: await mintMapLoader(client)(), complete: true }), waitMs, rememberKnown("mintMap"));
+}
+
+function dailySectorMap(client: CoinGeckoClient, waitMs: number): Promise<Record<string, Sector> | null> {
+  return readDaily(sectorMapState, () => buildSectorMap(client), waitMs);
+}
+
+/** Mint → known, for a mint map (built once per map). */
+const mintSets = new WeakMap<object, Set<string>>();
+function mintSetOf(map: Readonly<Record<string, string>>): Set<string> {
+  let set = mintSets.get(map);
+  if (!set) {
+    set = new Set(Object.values(map));
+    mintSets.set(map, set);
+  }
+  return set;
 }
 
 // ---------------------------------------------------------------- known live ids (read-only)
@@ -344,7 +483,7 @@ function rememberKnown<K extends "universe" | "listings" | "mintMap">(key: K) {
 /**
  * For background jobs on a server nobody has visited yet (cold start, idle
  * self-hosted server, serverless cron): loads the daily coin→mint map — one
- * /coins/list call per day, shared with the pages through once() — so
+ * /coins/list call per day, shared with the pages (one refresh in flight) — so
  * knownLiveIds() can confirm tracked coins and mints without a full universe
  * build. Waits at most `waitMs`; never throws.
  */
@@ -475,6 +614,17 @@ interface UniverseBuild {
   complete: boolean;
   /** True when all market pages arrived, i.e. the coin list itself is whole (sectors may still be missing). */
   listComplete: boolean;
+  /** When CoinGecko produced the oldest market page that arrived (epoch ms); null without market pages. */
+  observedAt: number | null;
+}
+
+/** Oldest valid `fetchedAt` among the responses that arrived (epoch ms), or null. */
+function oldestObserved(responses: ReadonlyArray<{ fetchedAt: string } | null | undefined>): number | null {
+  const times = responses.flatMap((response) => {
+    const at = response ? Date.parse(response.fetchedAt) : Number.NaN;
+    return Number.isFinite(at) ? [at] : [];
+  });
+  return times.length > 0 ? Math.min(...times) : null;
 }
 
 async function buildUniverse(client: CoinGeckoClient): Promise<UniverseBuild> {
@@ -561,20 +711,39 @@ async function buildUniverse(client: CoinGeckoClient): Promise<UniverseBuild> {
     }
   }
 
+  const listComplete = pages.every((page) => page !== null);
   return {
     tokens: tokens.sort((a, b) => (b.metrics.volume24h ?? -1) - (a.metrics.volume24h ?? -1)),
-    complete: pages.every((page) => page !== null) && mintMap !== null && sectorMap !== null,
-    listComplete: pages.every((page) => page !== null),
+    complete: listComplete && mintMap !== null && sectorMap !== null && sectorMapState.complete,
+    listComplete,
+    observedAt: oldestObserved(pages),
   };
 }
 
 /**
- * Last universe build. A complete build is reused for a minute, a partial one
- * for 15s (so it fills in soon). If a rebuild fails, the last list is served
- * for at most 15 minutes, with a 30s pause between rebuild attempts, and the
- * shell shows the data as delayed (see getStatus).
+ * Last universe build. A complete, current build is reused for a minute; a
+ * partial or stale one for 15s (so it fills in soon). If a rebuild fails, the
+ * last list is served for at most 15 minutes, with a 30s pause between
+ * rebuild attempts, and the shell shows the data as delayed (see getStatus).
+ *
+ * A build whose market pages are older than MARKETS_STALE_MS counts as a
+ * failed rebuild for the status and the retry pause: Next's Data Cache served
+ * expired entries because their background refresh failed (it answers 200
+ * with the old body, so nothing else would notice).
  */
-let universeMemo: { value: Token[]; at: number; complete: boolean; listComplete: boolean } | null = null;
+interface UniverseMemo {
+  value: Token[];
+  /** When this process built it. */
+  at: number;
+  complete: boolean;
+  listComplete: boolean;
+  /** When CoinGecko produced the oldest market page in it (epoch ms). */
+  observedAt: number | null;
+  /** The market pages were older than MARKETS_STALE_MS when it was built. */
+  stale: boolean;
+}
+
+let universeMemo: UniverseMemo | null = null;
 let universeFailing = false;
 let universeRetryAt = 0;
 const UNIVERSE_FRESH_MS = 60_000;
@@ -586,14 +755,28 @@ const loadUniverse = cache(async (client: CoinGeckoClient): Promise<Token[]> => 
   const now = Date.now();
   if (universeMemo) {
     const age = now - universeMemo.at;
-    if (age < (universeMemo.complete ? UNIVERSE_FRESH_MS : UNIVERSE_PARTIAL_MS)) return universeMemo.value;
+    if (age < (universeMemo.complete && !universeMemo.stale ? UNIVERSE_FRESH_MS : UNIVERSE_PARTIAL_MS)) return universeMemo.value;
     if (now < universeRetryAt && age < UNIVERSE_MAX_STALE_MS) return universeMemo.value;
   }
   try {
     const built = await once("universe", () => buildUniverse(client));
-    universeMemo = { value: built.tokens, at: Date.now(), complete: built.complete, listComplete: built.listComplete };
+    const builtAt = Date.now();
+    const stale = built.observedAt !== null && builtAt - built.observedAt > MARKETS_STALE_MS;
+    universeMemo = {
+      value: built.tokens,
+      at: builtAt,
+      complete: built.complete,
+      listComplete: built.listComplete,
+      observedAt: built.observedAt,
+      stale,
+    };
     rememberKnown("universe")(built.tokens);
-    universeFailing = false;
+    universeFailing = stale;
+    if (stale) {
+      universeRetryAt = builtAt + UNIVERSE_RETRY_MS;
+      const minutes = Math.round((builtAt - (built.observedAt ?? builtAt)) / 60_000);
+      logUpstream("coingecko", new CoinGeckoError("upstream", `Market list is ${minutes} min old: the cache refresh is failing`));
+    }
     return built.tokens;
   } catch (error) {
     universeFailing = true;
@@ -604,17 +787,35 @@ const loadUniverse = cache(async (client: CoinGeckoClient): Promise<Token[]> => 
   }
 });
 
+/** True when the SOL price last shown was older than SOL_PRICE_STALE_MS (see loadMarket). */
+let solPriceStale = false;
+
 /** What the shell should say about the live data right now. */
 function universeStatus(): DataStatus {
-  if (!universeMemo) return { stale: universeFailing, partial: false, asOf: null };
+  if (!universeMemo) return { stale: universeFailing || solPriceStale, partial: false, asOf: null };
   return {
-    stale: universeFailing,
+    stale: universeFailing || solPriceStale,
     partial: !universeMemo.complete,
-    asOf: new Date(universeMemo.at).toISOString(),
+    asOf: new Date(universeMemo.observedAt ?? universeMemo.at).toISOString(),
   };
 }
 
 // ---------------------------------------------------------------- token pages
+
+/**
+ * The budgeted client for this request: one per request (React cache), so
+ * generateMetadata, the page and its trades share one 25s deadline and the
+ * request-scoped caches below (keyed by this client) dedupe between them.
+ * Outside a React request (route handlers) each call gets its own budget.
+ */
+const pageClientFor = cache(
+  (client: CoinGeckoClient): BudgetedClient => withBudget(client, Date.now() + PAGE_BUDGET_MS, PAGE_RETRIES),
+);
+
+/** Milliseconds left in a page budget (never negative). */
+function timeLeft(page: BudgetedClient): number {
+  return Math.max(0, page.deadline - Date.now());
+}
 
 /** On-chain snapshot for a mint. Null when CoinGecko does not know it. */
 const loadTokenSnapshot = cache(async (client: CoinGeckoClient, address: string): Promise<LiveTokenSnapshot | null> => {
@@ -642,10 +843,11 @@ async function loadOnChainFacts(client: CoinGeckoClient, address: string): Promi
   return info ? applyTokenInfo(snapshot, info.data.data) : snapshot;
 }
 
-async function loadCoinDetail(client: CoinGeckoClient, id: string): Promise<Token | null> {
+/** A coin page: `page` (budgeted) for this coin's own calls, `client` for the shared daily sector map. */
+async function loadCoinDetail(client: CoinGeckoClient, page: BudgetedClient, id: string): Promise<Token | null> {
   let detailResponse;
   try {
-    detailResponse = await client.get<unknown>(
+    detailResponse = await page.get<unknown>(
       `/coins/${id}`,
       { localization: false, tickers: false, market_data: true, community_data: false, developer_data: false, sparkline: false },
       { revalidateSeconds: TTL.coinDetail },
@@ -660,10 +862,10 @@ async function loadCoinDetail(client: CoinGeckoClient, id: string): Promise<Toke
   const chartPath = `/coins/${id}/market_chart`;
   // No separate 1-day request: coinChartWindows takes the 24H window from the 7-day hourly series.
   const [day7, day90, onChain, sectorMap] = await Promise.all([
-    optional(client.get<unknown>(chartPath, { vs_currency: "usd", days: 7 }, { revalidateSeconds: TTL.coinChartShort })),
-    optional(client.get<unknown>(chartPath, { vs_currency: "usd", days: 90, interval: "daily" }, { revalidateSeconds: TTL.coinChartLong })),
-    detail.mint ? loadOnChainFacts(client, detail.mint) : Promise.resolve(null),
-    dailySectorMap(client, 1_500),
+    optional(page.get<unknown>(chartPath, { vs_currency: "usd", days: 7 }, { revalidateSeconds: TTL.coinChartShort })),
+    optional(page.get<unknown>(chartPath, { vs_currency: "usd", days: 90, interval: "daily" }, { revalidateSeconds: TTL.coinChartLong })),
+    detail.mint ? loadOnChainFacts(page, detail.mint) : Promise.resolve(null),
+    dailySectorMap(client, Math.min(1_500, timeLeft(page))),
   ]);
 
   // Sector before building the token, so its accent matches.
@@ -698,13 +900,18 @@ async function loadCoinDetail(client: CoinGeckoClient, id: string): Promise<Toke
 
 const loadTokenDetail = cache(async (client: CoinGeckoClient, dex: DexScreenerClient, slug: string): Promise<Token | null> => {
   if (isKnownMissing(slug)) return null;
+  const page = pageClientFor(client);
 
   if (isCoinId(slug)) {
     // Only coins the app tracks (or Solana coins in the daily mint map) reach CoinGecko.
-    const [universe, mintMap] = await Promise.all([optional(loadUniverse(client)), dailyMintMap(client, DEADLINE.dailyMaps)]);
+    // Shared lookups are awaited only within the page budget; they keep loading for later requests.
+    const [universe, mintMap] = await Promise.all([
+      within(loadUniverse(client), timeLeft(page)),
+      dailyMintMap(client, Math.min(DEADLINE.dailyMaps, timeLeft(page))),
+    ]);
     const inList = Boolean(universe?.some((token) => token.slug === slug));
     // On a cold start the mint map may need longer than the page's usual 3s; wait for it before deciding.
-    const map = inList || mintMap ? mintMap : await dailyMintMap(client, 10_000);
+    const map = inList || mintMap ? mintMap : await dailyMintMap(client, Math.min(10_000, timeLeft(page)));
     const known = inList || Boolean(map?.[slug]);
     if (!known) {
       // Only a complete answer from both lookups proves the slug is not a tracked coin. While either is
@@ -715,13 +922,13 @@ const loadTokenDetail = cache(async (client: CoinGeckoClient, dex: DexScreenerCl
       }
       throw new CoinGeckoError("upstream", "The token list is still loading; try again in a moment");
     }
-    const token = await loadCoinDetail(client, slug);
+    const token = await loadCoinDetail(client, page, slug);
     if (!token) rememberMissing(slug);
     return token;
   }
 
   if (!isSolanaAddress(slug)) return null;
-  if (!(await isTrackedMint(client, slug))) {
+  if (!isRecentlyFound(slug) && !(await isTrackedMint(client, slug, timeLeft(page)))) {
     // Any base58 string is a valid URL, so untracked mints are budgeted and checked on the free
     // DexScreener API first. CoinGecko is only asked about mints that actually trade somewhere.
     takeLookup();
@@ -730,20 +937,22 @@ const loadTokenDetail = cache(async (client: CoinGeckoClient, dex: DexScreenerCl
       if (check.answered) rememberMissing(slug);
       return null;
     }
+    rememberFound(slug);
   }
   // Transient CoinGecko errors propagate (error page) instead of being cached as "not found".
-  const snapshot = await loadTokenSnapshot(client, slug);
+  const snapshot = await loadTokenSnapshot(page, slug);
   if (!snapshot) return loadDexOnlyToken(dex, slug);
+  rememberFound(slug);
   const info = await optional(
-    client.get<JsonData>(`/onchain/networks/${NETWORK}/tokens/${slug}/info`, undefined, { revalidateSeconds: TTL.info }),
+    page.get<JsonData>(`/onchain/networks/${NETWORK}/tokens/${slug}/info`, undefined, { revalidateSeconds: TTL.info }),
   );
   const facts = info ? applyTokenInfo(snapshot, info.data.data) : snapshot;
   const base = `/onchain/networks/${NETWORK}/tokens/${slug}`;
   const [daily, hourly, pair] = await Promise.all([
-    optional(client.get<unknown>(`${base}/ohlcv/day`, { limit: 90 }, { revalidateSeconds: TTL.ohlcvDay })),
-    optional(client.get<unknown>(`${base}/ohlcv/hour`, { limit: 168 }, { revalidateSeconds: TTL.ohlcvHour })),
+    optional(page.get<unknown>(`${base}/ohlcv/day`, { limit: 90 }, { revalidateSeconds: TTL.ohlcvDay })),
+    optional(page.get<unknown>(`${base}/ohlcv/hour`, { limit: 168 }, { revalidateSeconds: TTL.ohlcvHour })),
     // Optional extras: the page never waits more than 2s for DexScreener.
-    within(loadDexPair(dex, slug), 2_000),
+    within(loadDexPair(dex, slug), Math.min(2_000, timeLeft(page))),
   ]);
   const enriched = daily ? applyDailyOhlcv(facts, daily.data) : facts;
   const token = toToken(enriched);
@@ -763,13 +972,46 @@ const loadTokenDetail = cache(async (client: CoinGeckoClient, dex: DexScreenerCl
   };
 });
 
-/** True when the app already knows this mint (coin list, new-listings feed or the daily mint map). */
-async function isTrackedMint(client: CoinGeckoClient, mint: string): Promise<boolean> {
+/** True when the app already knows this mint (coin list, new-listings feed or the daily mint map); waits at most `waitMs`. */
+async function isTrackedMint(client: CoinGeckoClient, mint: string, waitMs: number): Promise<boolean> {
   if (listingsMemo?.value.some((listing) => listing.address === mint)) return true;
-  const universe = universeMemo?.value ?? (await optional(loadUniverse(client)));
+  const universe = universeMemo?.value ?? (await within(loadUniverse(client), waitMs));
   if (universe?.some((token) => token.mint === mint || token.id === mint)) return true;
-  const mintMap = await dailyMintMap(client, DEADLINE.dailyMaps);
-  return mintMap ? Object.values(mintMap).includes(mint) : false;
+  const mintMap = await dailyMintMap(client, Math.min(DEADLINE.dailyMaps, waitMs));
+  return mintMap ? mintSetOf(mintMap).has(mint) : false;
+}
+
+/**
+ * Cheap check before work is reserved (AI research): is each id one the live
+ * data already knows? Uses only the shared lookups (token list, daily mint
+ * map, New feed, recently confirmed mints) — never a per-token upstream call.
+ * A mint none of them knows is "unverified": it may be minutes old.
+ */
+async function checkTokenIds(client: CoinGeckoClient, ids: readonly string[], waitMs = 5_000): Promise<TokenIdCheck[]> {
+  const valid = ids.map((id) => (isCoinId(id) || isSolanaAddress(id)) && !isKnownMissing(id));
+  if (!valid.some(Boolean)) return ids.map(() => "unknown");
+  const [universe, mintMap] = await Promise.all([
+    universeMemo?.value ?? within(loadUniverse(client), waitMs),
+    dailyMintMap(client, waitMs),
+  ]);
+  const listed = new Set<string>();
+  for (const token of universe ?? []) {
+    listed.add(token.id);
+    listed.add(token.slug);
+    if (token.mint) listed.add(token.mint);
+  }
+  return ids.map((id, index): TokenIdCheck => {
+    if (!valid[index]) return "unknown";
+    if (listed.has(id)) return "known";
+    if (isSolanaAddress(id)) {
+      const known =
+        isRecentlyFound(id) || Boolean(listingsMemo?.value.some((listing) => listing.address === id)) || Boolean(mintMap && mintSetOf(mintMap).has(id));
+      return known ? "known" : "unverified";
+    }
+    if (mintMap?.[id]) return "known";
+    // Only a complete answer from both lookups proves a coin id is not tracked.
+    return universe && universeMemo?.listComplete && mintMap ? "unknown" : "unverified";
+  });
 }
 
 /** DexScreener pair for a mint (4s at most). `answered` is false when DexScreener failed or was slow. */
@@ -798,6 +1040,7 @@ async function loadDexOnlyToken(dex: DexScreenerClient, mint: string): Promise<T
     if (pair.answered) rememberMissing(mint);
     return null;
   }
+  rememberFound(mint);
   const token = toToken(snapshotFromDexPair(pair.pair, pair.fetchedAt ?? new Date().toISOString()));
   return {
     ...token,
@@ -887,7 +1130,15 @@ async function loadDexPairs(dex: DexScreenerClient, addresses: readonly string[]
 /** Longest the first stage (new pools + DexScreener lists) may take; the whole build ends ~9s in. */
 const LISTINGS_DEADLINE = { sources: 5_000, total: 9_000 } as const;
 
-async function buildNewListings(client: CoinGeckoClient, dex: DexScreenerClient): Promise<NewListing[]> {
+interface ListingsBuild {
+  listings: NewListing[];
+  /** A pool page or DexScreener list was missing (failed or late). */
+  partial: boolean;
+  /** When the oldest source that arrived was produced upstream (epoch ms), or null. */
+  observedAt: number | null;
+}
+
+async function buildNewListings(client: CoinGeckoClient, dex: DexScreenerClient): Promise<ListingsBuild> {
   const start = Date.now();
   const sourcesBy = start + LISTINGS_DEADLINE.sources;
   // Late sources count as missing; their requests keep running and warm the fetch cache.
@@ -896,7 +1147,11 @@ async function buildNewListings(client: CoinGeckoClient, dex: DexScreenerClient)
     Promise.all(
       Array.from({ length: NEW_POOL_PAGES }, (_, index) =>
         bounded(
-          client.get<JsonData>(`/onchain/networks/${NETWORK}/new_pools`, { include: "base_token", page: index + 1 }, { revalidateSeconds: 180 }),
+          client.get<JsonData>(
+            `/onchain/networks/${NETWORK}/new_pools`,
+            { include: "base_token", page: index + 1 },
+            { revalidateSeconds: TTL.newPools },
+          ),
         ),
       ),
     ),
@@ -924,21 +1179,55 @@ async function buildNewListings(client: CoinGeckoClient, dex: DexScreenerClient)
     [...newPools.map((snapshot) => snapshot.address), ...dexProfiles.map((profile) => profile.address)],
     start + LISTINGS_DEADLINE.total,
   );
-  return buildListings({ newPools, profiles: dexProfiles, pairs, fetchedAt });
+  return {
+    listings: buildListings({ newPools, profiles: dexProfiles, pairs, fetchedAt }),
+    partial: poolPages.some((page) => page === null) || !profiles || !boosts || !takeovers,
+    observedAt: oldestObserved([...poolPages, profiles, boosts, takeovers]),
+  };
 }
 
-let listingsMemo: { value: NewListing[]; at: number } | null = null;
+interface ListingsMemo {
+  value: NewListing[];
+  /** When this process built it. */
+  at: number;
+  /** When the oldest source in it was produced upstream (epoch ms). */
+  observedAt: number | null;
+  partial: boolean;
+}
+
+let listingsMemo: ListingsMemo | null = null;
+/** The last rebuild failed (the previous feed, if any, is being served). */
+let listingsFailing = false;
 /** Served as-is for a minute, then served while a rebuild runs in the background, for at most 10 minutes. */
 const LISTINGS_FRESH_MS = 60_000;
 const LISTINGS_MAX_STALE_MS = 10 * 60_000;
+/** Feed data older than this (twice the new-pools cache lifetime) is shown as delayed. */
+const LISTINGS_STALE_MS = 2 * TTL.newPools * 1000;
 
 function refreshListings(client: CoinGeckoClient, dex: DexScreenerClient): Promise<NewListing[]> {
   return once("new-listings", async () => {
-    const value = await buildNewListings(client, dex);
-    listingsMemo = { value, at: Date.now() };
-    rememberKnown("listings")(value);
-    return value;
+    try {
+      const built = await buildNewListings(client, dex);
+      listingsMemo = { value: built.listings, at: Date.now(), observedAt: built.observedAt, partial: built.partial };
+      listingsFailing = false;
+      rememberKnown("listings")(built.listings);
+      return built.listings;
+    } catch (error) {
+      listingsFailing = true;
+      throw error;
+    }
   });
+}
+
+/** Freshness of the New feed: stale when the last rebuild failed or the shown data is old, partial when a source was missing. */
+function listingsStatus(): DataStatus {
+  if (!listingsMemo) return { stale: listingsFailing, partial: false, asOf: null };
+  const observed = listingsMemo.observedAt ?? listingsMemo.at;
+  return {
+    stale: listingsFailing || Date.now() - observed > LISTINGS_STALE_MS,
+    partial: listingsMemo.partial,
+    asOf: new Date(observed).toISOString(),
+  };
 }
 
 const loadNewListings = cache(async (client: CoinGeckoClient, dex: DexScreenerClient): Promise<NewListing[]> => {
@@ -958,11 +1247,13 @@ async function loadTrades(client: CoinGeckoClient, dex: DexScreenerClient, slug:
   if (!token || token.dataProvider === "dexscreener") return [];
   const mint = token.mint || null;
   if (!mint) return [];
-  const snapshot = await optional(loadTokenSnapshot(client, mint));
+  // The page's budgeted client: same snapshot cache entry as the token load, same deadline.
+  const page = pageClientFor(client);
+  const snapshot = await optional(loadTokenSnapshot(page, mint));
   const pool = snapshot?.topPool?.address;
   if (!pool) return [];
   const response = await optional(
-    client.get<unknown>(`/onchain/networks/${NETWORK}/pools/${pool}/trades`, undefined, { revalidateSeconds: TTL.trades }),
+    page.get<unknown>(`/onchain/networks/${NETWORK}/pools/${pool}/trades`, undefined, { revalidateSeconds: TTL.trades }),
   );
   return response ? tradesFrom(response.data, mint) : [];
 }
@@ -984,6 +1275,9 @@ async function loadMarket(client: CoinGeckoClient): Promise<MarketSnapshot> {
   ]);
   const dailyPoints = marketChartPoints(daily?.data, "day");
   const hourlyPoints = marketChartPoints(hourly?.data, "hour");
+  // An old SOL quote (expired cache entry whose refresh failed) makes the shell say "delayed".
+  const solObserved = oldestObserved([solPrice]);
+  solPriceStale = solObserved !== null && Date.now() - solObserved > SOL_PRICE_STALE_MS;
   const price = solPrice?.data.solana?.usd;
   const change = solPrice?.data.solana?.usd_24h_change;
   const avg = averageScore(tokens);
@@ -1023,5 +1317,7 @@ export function createCoinGeckoProvider(rawClient: CoinGeckoClient, dex: DexScre
     getTrades: (slug) => loadTrades(client, dex, slug),
     getNewListings: () => loadNewListings(client, dex),
     getStatus: async () => universeStatus(),
+    getNewListingsStatus: async () => listingsStatus(),
+    checkTokenIds: (ids) => checkTokenIds(client, ids),
   };
 }

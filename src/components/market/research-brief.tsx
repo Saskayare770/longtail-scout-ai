@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { formatAgo } from "@/lib/format";
@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
  */
 export function ResearchBrief({ run, compact }: { run: ResearchRun; compact?: boolean }) {
   const [expanded, setExpanded] = useState(false);
+  const thesisId = useId();
 
   return (
     <Card tone="ai">
@@ -39,7 +40,7 @@ export function ResearchBrief({ run, compact }: { run: ResearchRun; compact?: bo
         <p className="mt-2.5 text-[11.5px] leading-relaxed text-ink/85">{run.summary}</p>
 
         {expanded ? (
-          <ul className="mt-2.5 space-y-1.5">
+          <ul id={thesisId} className="mt-2.5 space-y-1.5">
             {run.thesis.map((line) => (
               <li key={line} className="flex gap-2 text-[10.5px] leading-relaxed text-muted">
                 <span className="mt-1.5 size-1 shrink-0 rounded-full bg-violet/70" />
@@ -58,6 +59,8 @@ export function ResearchBrief({ run, compact }: { run: ResearchRun; compact?: bo
           <button
             type="button"
             onClick={() => setExpanded((value) => !value)}
+            aria-expanded={expanded}
+            aria-controls={expanded ? thesisId : undefined}
             className="ml-auto text-[10px] font-medium text-violet/90 hover:text-violet pointer-coarse:inline-flex pointer-coarse:min-h-8 pointer-coarse:items-center"
           >
             {expanded ? "Collapse" : "Read thesis"}

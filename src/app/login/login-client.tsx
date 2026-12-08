@@ -9,6 +9,7 @@ import { useToast } from "@/components/providers/toast-provider";
 
 const BENEFITS = [
   "Your watchlist, settings and AI research history on every device",
+  "Price alerts for your watchlist, even when the app is closed",
   "A profile with your name and photo",
   "No password: a one-time code by email, or your Solana wallet",
 ];

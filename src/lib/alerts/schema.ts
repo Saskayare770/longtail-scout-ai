@@ -1,4 +1,5 @@
 import type { Client } from "@libsql/client";
+import { tableColumns } from "@/lib/db/columns";
 
 /**
  * Alert tables, applied idempotently from src/lib/db/schema.ts migrate().
@@ -71,29 +72,33 @@ const ADDED_COLUMNS: ReadonlyArray<[table: string, column: string, type: string]
   ["alert_events", "direction", "TEXT"],
 ];
 
-async function columnsOf(client: Client, table: string): Promise<Set<string>> {
-  const result = await client.execute(`PRAGMA table_info(${table})`);
-  return new Set((result.rows as unknown as Array<{ name: string }>).map((row) => String(row.name)));
-}
+/** Indexes on added columns: created after the columns exist. */
+const LATE_STATEMENTS = ["CREATE INDEX IF NOT EXISTS push_subscriptions_session ON push_subscriptions(session_id)"];
 
-/** ALTER TABLE … ADD COLUMN only when the column is missing (a parallel migration adding it first is fine). */
-async function addMissingColumns(client: Client): Promise<void> {
+/** Tables whose columns must be read (PRAGMA table_info) before alertSchemaStatements can be built. */
+export const ALERT_INSPECTED_TABLES: readonly string[] = [...new Set(ADDED_COLUMNS.map(([table]) => table))];
+
+/**
+ * DDL for the alert tables, given the columns the inspected tables already
+ * have (a missing table is an empty set: CREATE TABLE gives it every column).
+ * Run in one batch from src/lib/db/schema.ts migrate().
+ *
+ * Devices registered before subscriptions were bound to a session are no
+ * longer deleted here (that was a full scan on every open): the scheduled
+ * cleanup (src/lib/db/cleanup.ts) removes them, and pushToUser never sends
+ * to them.
+ */
+export function alertSchemaStatements(columns: ReadonlyMap<string, ReadonlySet<string>>): string[] {
+  const out = [...STATEMENTS];
   for (const [table, column, type] of ADDED_COLUMNS) {
-    if ((await columnsOf(client, table)).has(column)) continue;
-    try {
-      await client.execute(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
-    } catch (error) {
-      if (!(await columnsOf(client, table)).has(column)) throw error;
-    }
+    const existing = columns.get(table);
+    if (!existing || existing.size === 0 || existing.has(column)) continue;
+    out.push(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
   }
+  return [...out, ...LATE_STATEMENTS];
 }
 
-/** Alert tables (push subscriptions, alert events, alert state, app secrets). Called from src/lib/db/schema.ts migrate(). */
+/** Alert tables on their own (tests, tools): reads the columns once, then one batch. Idempotent. */
 export async function migrateAlerts(client: Client): Promise<void> {
-  for (const sql of STATEMENTS) await client.execute(sql);
-  await addMissingColumns(client);
-  await client.execute("CREATE INDEX IF NOT EXISTS push_subscriptions_session ON push_subscriptions(session_id)");
-  // Devices registered before subscriptions were bound to a session cannot be tied to a sign-in:
-  // drop them (the browser registers again on its next signed-in visit).
-  await client.execute("DELETE FROM push_subscriptions WHERE session_id IS NULL");
+  await client.batch(alertSchemaStatements(await tableColumns(client, ALERT_INSPECTED_TABLES)), "write");
 }

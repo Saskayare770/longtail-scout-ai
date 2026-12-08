@@ -2,7 +2,16 @@ import { createECDH, createHash, randomBytes } from "node:crypto";
 import { createClient, type Client } from "@libsql/client";
 import type { PushSubscription, RequestOptions } from "web-push";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getVapidKeys, newPushRun, projectUrl, pushFailureKind, pushToUser, vapidKeysFromEnv, vapidSubject, type PushSender } from "@/lib/alerts/push";
+
+// The worker's own database is never opened here: every run gets `client` explicitly, and the
+// in-process timer's cleanup must not create a local database file.
+vi.mock("@/lib/db/client", () => ({
+  db: async () => {
+    throw new Error("no app database in this test");
+  },
+}));
+
+import { getVapidKeys, newPushRun, projectUrl, pushFailureKind, pushManyToUser, pushToUser, vapidKeysFromEnv, vapidSubject, type PushSender } from "@/lib/alerts/push";
 import { migrateAlerts } from "@/lib/alerts/schema";
 import {
   acquireRunLease,
@@ -10,6 +19,7 @@ import {
   deleteSubscription,
   listAlertEvents,
   listSubscriptions,
+  loadAlertUsers,
   markAlertsRead,
   MAX_EVENTS_PER_USER,
   MAX_PUSH_FAILURES,
@@ -18,7 +28,10 @@ import {
   subscriptionId,
 } from "@/lib/alerts/store";
 import {
+  ACCOUNT_START_CUTOFF_MS,
+  alertCoinGecko,
   alertIntervalMs,
+  CRON_BUDGET_MS,
   inProcessWorkerAllowed,
   leaseSpacingMs,
   MAX_IDS_PER_USER,
@@ -27,10 +40,12 @@ import {
   startAlertWorker,
   type AlertRunDeps,
 } from "@/lib/alerts/worker";
+import { planQuotes } from "@/lib/alerts/prices";
 import type { AlertTarget, FiredAlert } from "@/lib/alerts/rules";
 import { sha256Hex } from "@/lib/auth/crypto";
 import { createSession, deleteAllSessions, deleteOtherSessions, deleteSession, deleteUser, putUserData, SESSION_TTL_MS, signInWith, userForSession } from "@/lib/auth/store";
-import { CoinGeckoError, type CoinGeckoClient, type QueryValue } from "@/lib/data/coingecko/client";
+import { CoinGeckoError, type CoinGeckoClient, type QueryValue, type RequestOptions as CoinGeckoRequestOptions } from "@/lib/data/coingecko/client";
+import { runCleanup } from "@/lib/db/cleanup";
 import { migrate } from "@/lib/db/schema";
 
 const NOW = Date.UTC(2026, 11, 8, 12);
@@ -222,7 +237,7 @@ describe("push subscriptions", () => {
 });
 
 describe("schema migration", () => {
-  it("adds the session, key and direction columns once and drops devices not bound to a session", async () => {
+  it("adds the session, key and direction columns once; the scheduled cleanup drops devices not bound to a session", async () => {
     const old = createClient({ url: ":memory:" });
     await old.execute("CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT UNIQUE, wallet TEXT UNIQUE, name TEXT, avatar BLOB, avatar_type TEXT, avatar_updated_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)");
     await old.execute(`CREATE TABLE push_subscriptions (
@@ -237,11 +252,15 @@ describe("schema migration", () => {
       "INSERT INTO alert_events (id, user_id, token_id, kind, title, body, url, created_at) VALUES ('e1', 'u1', 'bonk', 'move_24h', 'BONK moved −12.0% in 24h', 'b', '/token/bonk', 1)",
     );
 
-    await migrate(old);
+    expect(await migrate(old)).toBe(true);
     await migrateAlerts(old);
+    expect(await migrate(old)).toBe(false);
     const columns = async (table: string) => (await old.execute(`PRAGMA table_info(${table})`)).rows.map((row) => String(row.name));
     expect(await columns("push_subscriptions")).toEqual(expect.arrayContaining(["session_id", "vapid_key"]));
     expect(await columns("alert_events")).toContain("direction");
+    // Opening no longer scans for unbound devices; the cleanup does, bounded.
+    expect((await old.execute("SELECT COUNT(*) AS n FROM push_subscriptions")).rows[0].n).toBe(1);
+    expect((await runCleanup(old, NOW)).devices).toBe(1);
     expect((await old.execute("SELECT COUNT(*) AS n FROM push_subscriptions")).rows[0].n).toBe(0);
     // Old rows keep working; the direction is derived from the stored kind and title.
     expect((await listAlertEvents(old, "u1", 10)).map((event) => event.direction)).toEqual(["down"]);
@@ -516,6 +535,12 @@ function deps(extra: AlertRunDeps): AlertRunDeps {
 
 const IDLE = { users: 0, tokens: 0, fired: 0, pushed: 0, unconfirmed: 0, capped: 0, failedBatches: 0, deferred: 0 };
 
+/** A run clock that reads `start` once (when the run sets its deadline) and `then` afterwards. */
+function steppedClock(start: number, then: number): () => number {
+  let calls = 0;
+  return () => (calls++ === 0 ? start : then);
+}
+
 describe("runAlertCheck", () => {
   it("does nothing without live data (simulated data never alerts)", async () => {
     const alice = await newUser("alice@example.com");
@@ -589,16 +614,31 @@ describe("runAlertCheck", () => {
     expect(cold.calls).toEqual([]);
   });
 
-  it("caps each account's ids and ranks the rest by how many accounts watch them", () => {
+  it("caps each account's ids and interleaves accounts round-robin, each in its own order", () => {
     const targets = (ids: string[]): AlertTarget[] => ids.map((tokenId) => ({ tokenId, alertAbove: 1, alertBelow: null }));
     const heavy = targets(Array.from({ length: 150 }, (_, index) => `heavy-${String(index).padStart(3, "0")}`));
-    const plans = [{ active: heavy }, { active: targets(["shared", "solo"]) }, { active: targets(["shared"]) }];
+    const plans = [{ active: heavy }, { active: targets(["shared", "solo"]) }, { active: targets(["shared", "third"]) }];
     const selection = selectTokens(plans, ALL_KNOWN);
-    expect(selection.ranked[0]).toBe("shared");
-    expect(selection.ranked).toHaveLength(MAX_IDS_PER_USER + 2);
+    // Turn 1: each account's first id ("shared" once; the third account then takes its next one).
+    expect(selection.ranked.slice(0, 5)).toEqual(["heavy-000", "shared", "third", "heavy-001", "solo"]);
+    expect(selection.ranked).toHaveLength(MAX_IDS_PER_USER + 3);
     expect(selection.ranked).not.toContain("heavy-100");
-    expect(selection.confirmed).toBe(152);
+    expect(selection.confirmed).toBe(153);
     expect(selectTokens(plans, (id) => id !== "solo")).toMatchObject({ unconfirmed: 1 });
+    expect(selectTokens([{ active: targets(["x", "y", "z"]) }, { active: targets(["p", "q"]) }], ALL_KNOWN).ranked).toEqual(["x", "p", "y", "q", "z"]);
+  });
+
+  it("never lets many accounts with long lists crowd out another account's first tokens", () => {
+    const targets = (ids: string[]): AlertTarget[] => ids.map((tokenId) => ({ tokenId, alertAbove: 1, alertBelow: null }));
+    // 12 accounts × 100 junk ids (sorted before the real ones, and more than the 1,000-per-run cap) …
+    const fakes = Array.from({ length: 12 }, (_, account) => ({
+      active: targets(Array.from({ length: 100 }, (_, index) => `aaa-fake-${account}-${String(index).padStart(3, "0")}`)),
+    }));
+    // … and one real account, last in line.
+    const selection = selectTokens([...fakes, { active: targets(["bonk", "dogwifcoin"]) }], ALL_KNOWN);
+    const plan = planQuotes(selection.ranked);
+    expect(plan.coinIds).toHaveLength(1_000);
+    expect(plan.coinIds).toEqual(expect.arrayContaining(["bonk", "dogwifcoin"]));
   });
 
   it("keeps going when one price call fails, and stops only on credential or rate-limit errors", async () => {
@@ -690,10 +730,10 @@ describe("runAlertCheck", () => {
     }
     let clock = 0;
     const order: string[] = [];
-    // Every delivered push takes 40 s of wall time; the budget is 45 s.
+    // Every delivered push takes 20 s of wall time; the budget is 45 s, so no account starts after 33 s.
     const send: PushSender = async (subscription) => {
       order.push(owner.get(subscription.endpoint) ?? "?");
-      clock += 40_000;
+      clock += 20_000;
       return { statusCode: 201 };
     };
     const { coingecko } = fakeCoinGecko({ bonk: { usd: 2 } });
@@ -706,6 +746,127 @@ describe("runAlertCheck", () => {
     const second = await runAlertCheck(NOW + leaseSpacingMs(NO_ENV), deps({ coingecko, send, budgetMs: 45_000, clock: () => clock }));
     expect(second).toMatchObject({ fired: 1, deferred: 0, skipped: null });
     expect(order).toEqual([...users.slice(0, 2), users[2]]);
+  });
+
+  it("starts no account in the last 12 s, ends price calls before that, and holds the cron lease for 75 s only", async () => {
+    expect(CRON_BUDGET_MS).toBe(30_000);
+    expect(ACCOUNT_START_CUTOFF_MS).toBe(12_000);
+    const users = [await newUser("a@example.com"), await newUser("b@example.com")].sort();
+    for (const userId of users) await watch(userId, [{ tokenId: "bonk", alertAbove: 1 }], { alerts: { enabled: true, priceMovePct: 0 } });
+    let clock = 0;
+    const timeouts: Array<number | undefined> = [];
+    const base = fakeCoinGecko({ bonk: { usd: 2 } });
+    const coingecko: CoinGeckoClient = {
+      get<T>(path: string, query?: Record<string, QueryValue>, options?: CoinGeckoRequestOptions) {
+        timeouts.push(options?.timeoutMs);
+        // The price call itself takes until 17 s: past the price deadline (12 s), before the account cutoff (18 s).
+        clock = 17_000;
+        return base.coingecko.get<T>(path, query, options);
+      },
+    };
+    const leaseUntil = async () => Number((await client.execute("SELECT value FROM app_secrets WHERE name = 'alerts_run_lease'")).rows[0]?.value);
+    let leaseDuringRun = 0;
+    const send: PushSender = async () => {
+      leaseDuringRun = await leaseUntil();
+      clock += 2_000; // the first account's push ends at 19 s: the second one may not start
+      return { statusCode: 201 };
+    };
+    for (const userId of users) await register(userId);
+    const summary = await runAlertCheck(NOW, deps({ coingecko, send, budgetMs: CRON_BUDGET_MS, clock: () => clock }));
+    expect(summary).toMatchObject({ fired: 1, pushed: 1, deferred: 1, skipped: null });
+    // The one price call's timeout was bounded by the time left before the price deadline (30 − 12 − 6 = 12 s).
+    expect(timeouts).toEqual([10_000]);
+    expect(leaseDuringRun).toBe(NOW + CRON_BUDGET_MS + 45_000);
+    // Released afterwards to the usual spacing.
+    expect(await leaseUntil()).toBe(NOW + leaseSpacingMs(NO_ENV));
+
+    // With less than a second left before the price deadline, no price call starts; the run still completes.
+    const late = fakeCoinGecko({ bonk: { usd: 2 } });
+    const startLate = await runAlertCheck(
+      NOW + leaseSpacingMs(NO_ENV),
+      deps({ coingecko: late.coingecko, budgetMs: CRON_BUDGET_MS, clock: steppedClock(0, 11_500) }),
+    );
+    expect(late.calls).toEqual([]);
+    expect(startLate).toMatchObject({ tokens: 0, skipped: null });
+  });
+
+  it("bounds each price call's timeout by the time left", async () => {
+    const alice = await newUser("alice@example.com");
+    await watch(alice, [{ tokenId: "bonk", alertAbove: 1 }], { alerts: { enabled: true, priceMovePct: 0 } });
+    const timeouts: Array<number | undefined> = [];
+    const base = fakeCoinGecko({ bonk: { usd: 2 } });
+    const coingecko: CoinGeckoClient = {
+      get<T>(path: string, query?: Record<string, QueryValue>, options?: CoinGeckoRequestOptions) {
+        timeouts.push(options?.timeoutMs);
+        return base.coingecko.get<T>(path, query, options);
+      },
+    };
+    // 30 s budget: prices must be done by 12 s; the call starts at 9.5 s, so its timeout is 2.5 s.
+    await runAlertCheck(NOW, deps({ coingecko, budgetMs: CRON_BUDGET_MS, clock: steppedClock(0, 9_500) }));
+    expect(timeouts).toEqual([2_500]);
+  });
+
+  it("uses a CoinGecko client without retries for alert runs", async () => {
+    expect(alertCoinGecko({})).toBeNull();
+    const calls: string[] = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      calls.push(String(input));
+      return new Response("busy", { status: 503 });
+    });
+    const coingecko = alertCoinGecko({ COINGECKO_API_KEY: "test-key-not-real" });
+    expect(coingecko).not.toBeNull();
+    await expect(coingecko?.get("/simple/price", { ids: "bonk", vs_currencies: "usd" })).rejects.toMatchObject({ kind: "upstream" });
+    // One attempt: no retry with backoff that could outlive the run.
+    expect(calls).toHaveLength(1);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends one account's notifications in parallel", async () => {
+    const alice = await newUser("alice@example.com");
+    await watch(alice, ["aaa", "bbb", "ccc"].map((tokenId) => ({ tokenId, alertAbove: 1, symbol: tokenId.toUpperCase() })), { alerts: { enabled: true, priceMovePct: 0 } });
+    await register(alice);
+    let inFlight = 0;
+    let most = 0;
+    const send: PushSender = async () => {
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight -= 1;
+      return { statusCode: 201 };
+    };
+    const { coingecko } = fakeCoinGecko({ aaa: { usd: 2 }, bbb: { usd: 2 }, ccc: { usd: 2 } });
+    expect(await runAlertCheck(NOW, deps({ coingecko, send }))).toMatchObject({ fired: 3, pushed: 3 });
+    expect(most).toBe(3);
+  });
+
+  it("counts a device refused by several parallel sends once, and never marks it delivered", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const alice = await newUser("alice@example.com");
+    const refused = device("refused");
+    await register(alice, refused);
+    let call = 0;
+    const send: PushSender = async () => {
+      call += 1;
+      if (call === 1) return { statusCode: 201 };
+      throw Object.assign(new Error("bad"), { statusCode: 400 });
+    };
+    const payloads = ["a", "b", "c"].map((tag) => ({ title: "t", body: "b", url: "/", tag }));
+    expect(await pushManyToUser(client, alice, payloads, { now: NOW, send, env: NO_ENV })).toEqual({ sent: 1, failed: 2 });
+    expect((await listSubscriptions(client, alice))[0]).toMatchObject({ failures: 1, lastOkAt: null });
+  });
+
+  it("never checks alerts for data left behind by a deleted account", async () => {
+    const alice = await newUser("alice@example.com");
+    const ghost = await newUser("ghost@example.com");
+    await watch(alice, [{ tokenId: "bonk", alertAbove: 1 }], { alerts: { enabled: true, priceMovePct: 0 } });
+    await watch(ghost, [{ tokenId: "bonk", alertAbove: 1 }], { alerts: { enabled: true, priceMovePct: 0 } });
+    // The account row is gone but its synced data stayed (no cascade on a remote database).
+    await client.execute("PRAGMA foreign_keys = OFF");
+    await client.execute({ sql: "DELETE FROM users WHERE id = ?", args: [ghost] });
+    expect((await loadAlertUsers(client)).map((row) => row.userId)).toEqual([alice]);
+    const { coingecko } = fakeCoinGecko({ bonk: { usd: 2 } });
+    expect(await runAlertCheck(NOW, deps({ coingecko }))).toMatchObject({ users: 1, fired: 1 });
+    expect(await count("alert_events")).toBe(1);
   });
 
   it("rotates the first account between complete runs", async () => {
@@ -757,6 +918,7 @@ describe("worker scheduling", () => {
   });
 
   it("starts once per process, first run after 30 s", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined); // the cleanup after the run finds no database here
     vi.useFakeTimers();
     for (const name of ["ALERTS_WORKER", "VERCEL", "AWS_LAMBDA_FUNCTION_NAME", "NETLIFY", "COINGECKO_API_KEY"]) vi.stubEnv(name, "");
     startAlertWorker();

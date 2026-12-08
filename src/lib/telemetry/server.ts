@@ -1,9 +1,10 @@
 import "server-only";
 import { db } from "@/lib/db/client";
 import { agentLabel, headerValue } from "@/lib/telemetry/agent";
+import { SERVER_ERROR_LIMIT, telemetryLimits, WINDOW_MS } from "@/lib/telemetry/limits";
 import { normaliseRoute, OTHER_ROUTE, routeFromRoutePath } from "@/lib/telemetry/route";
 import { cleanDigest, errorKind, isFrameworkSignal, scrubMessage } from "@/lib/telemetry/scrub";
-import { maybePrune, recordError, type ErrorReport } from "@/lib/telemetry/store";
+import { recordError, type ErrorReport } from "@/lib/telemetry/store";
 
 /** Longest a telemetry write may hold up Next's error path. */
 const WRITE_DEADLINE_MS = 3_000;
@@ -57,7 +58,11 @@ function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
 }
 
-/** Records a server-side request error (see onRequestError in src/instrumentation.ts). Never throws. */
+/**
+ * Records a server-side request error (see onRequestError in
+ * src/instrumentation.ts): at most SERVER_ERROR_LIMIT a minute per instance,
+ * one write each. Never throws.
+ */
 export async function recordServerError(
   error: unknown,
   request: { path: string; method: string; headers: Record<string, string | string[] | undefined> },
@@ -66,12 +71,10 @@ export async function recordServerError(
   try {
     const report = serverErrorReport(error, request, context);
     if (!report) return;
+    if (!telemetryLimits.hit("server-error:all", SERVER_ERROR_LIMIT, WINDOW_MS).ok) return;
     await withDeadline(
       (async () => {
-        const client = await db();
-        const now = Date.now();
-        await recordError(client, report, now);
-        await maybePrune(client, now);
+        await recordError(await db(), report, Date.now());
       })(),
       WRITE_DEADLINE_MS,
     );

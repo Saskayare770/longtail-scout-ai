@@ -16,7 +16,6 @@ import { CoinGeckoError } from "@/lib/data/coingecko/client";
 import { getDataSource } from "@/lib/data/resolve";
 import { siteUrl } from "@/lib/site";
 import type { SourceInfo } from "@/lib/data/source";
-import type { PaletteToken } from "@/lib/types";
 
 /**
  * Runs before first paint so a saved light theme never flashes dark and the
@@ -84,22 +83,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const user = await getCurrentUser();
   // The shell (top bar, command palette) must render even if the live source is down;
   // the page itself then shows the error. Nothing is substituted with simulated data.
-  let tokens: PaletteToken[] = [];
+  // The command palette loads its token list from /api/palette the first time it opens,
+  // so the 1,500+ entries no longer ride along with every page.
   let ticker: ShellTicker = { solPrice: null, solChange24h: null };
   let source: SourceInfo = info;
   try {
-    const [loadedTokens, market] = await Promise.all([provider.getTokens(), provider.getMarket()]);
-    // Only what the shell needs: the full list (1,500+ tokens) stays on the pages that use it.
-    tokens = loadedTokens.map((token) => ({
-      id: token.id,
-      slug: token.slug,
-      symbol: token.symbol,
-      name: token.name,
-      sector: token.sector,
-      accent: token.accent,
-      mint: token.mint,
-      change24h: token.metrics.change24h,
-    }));
+    const market = await provider.getMarket();
     ticker = { solPrice: market.solPrice, solChange24h: market.solChange24h };
     const status = await provider.getStatus();
     source = { ...source, stale: status.stale, partial: status.partial };
@@ -122,7 +111,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <PageViewBeacon />
             <ToastProvider>
               <FxRatesProvider value={fx}>
-                <AppShell tokens={tokens} ticker={ticker} source={source}>
+                <AppShell ticker={ticker} source={source}>
                   {children}
                 </AppShell>
               </FxRatesProvider>

@@ -45,6 +45,107 @@ function money(value: number | null, currency: Currency): string {
   return orDash(value, (known) => formatMoneyCompact(known, currency));
 }
 
+/** Market cap, or FDV labelled as such when only that is known (FDV is never shown as market cap). */
+function marketCapLabel(listing: NewListing, currency: Currency): string {
+  if (listing.marketCap !== null) return money(listing.marketCap, currency);
+  if (listing.fdv !== null) return `${money(listing.fdv, currency)} FDV`;
+  return "—";
+}
+
+/** "buys/sells" over the last hour; "—" for a side that was not reported. */
+function tradesLabel(listing: NewListing): string {
+  if (listing.buys1h === null && listing.sells1h === null) return "—";
+  return `${listing.buys1h ?? "—"}/${listing.sells1h ?? "—"}`;
+}
+
+/** DEX and feed-source badges; a paid boost is always labelled as paid. */
+function ListingBadges({ listing }: { listing: NewListing }) {
+  return (
+    <>
+      {listing.dex ? (
+        <Badge tone="outline" size="xs" mono>
+          {listing.dex}
+        </Badge>
+      ) : null}
+      {listing.sources.map((item) => (
+        <span key={item} title={SOURCE_META[item].title}>
+          <Badge tone={SOURCE_META[item].tone} size="xs">
+            {SOURCE_META[item].label}
+            {item === "boosted" && listing.boostAmount ? ` ×${listing.boostAmount}` : ""}
+          </Badge>
+        </span>
+      ))}
+    </>
+  );
+}
+
+/** External chart link (DexScreener pair page); opens in a new tab. */
+function ChartLink({ listing }: { listing: NewListing }) {
+  if (!listing.pairUrl) return null;
+  return (
+    <a
+      href={listing.pairUrl}
+      target="_blank"
+      rel="noopener noreferrer nofollow"
+      aria-label={`${listing.symbol} chart (opens in a new tab)`}
+      className="text-[10.5px] text-muted hover:text-accent pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
+    >
+      Chart ↗
+    </a>
+  );
+}
+
+/** One token as a compact card (below `md`): the same figures as a table row, without sideways scrolling. */
+function ListingCard({ listing, currency }: { listing: NewListing; currency: Currency }) {
+  // Four columns; the longest label takes two so nothing is cut at 360px.
+  const stats: Array<{ label: string; value: string; tone?: string; wide?: boolean }> = [
+    { label: "Age", value: ageLabel(listing.createdAt, listing.dataAsOf) },
+    { label: "5m", value: orDash(listing.change5m, (value) => formatPct(value, { decimals: 1 })), tone: changeTone(listing.change5m) },
+    { label: "24h", value: orDash(listing.change24h, (value) => formatPct(value, { decimals: 1 })), tone: changeTone(listing.change24h) },
+    { label: "Liquidity", value: money(listing.liquidity, currency) },
+    { label: "Mkt cap", value: marketCapLabel(listing, currency) },
+    { label: "Vol 1h", value: money(listing.volume1h, currency) },
+    { label: "Buys/sells 1h", value: tradesLabel(listing), wide: true },
+  ];
+  return (
+    <li className="px-3.5 py-2.5">
+      <div className="flex items-start gap-2.5">
+        <Link href={`/token/${listing.address}`} className="flex min-w-0 flex-1 items-center gap-2.5 pointer-coarse:min-h-9">
+          <TokenMark symbol={listing.symbol} accent="var(--color-violet)" image={listing.image} size={26} name={listing.name} />
+          <span className="min-w-0">
+            <span className="block truncate text-[12px] font-medium text-ink">{listing.symbol}</span>
+            <span className="block truncate text-[10px] text-dim" title={listing.address}>
+              {listing.name} · {shortAddress(listing.address)}
+            </span>
+          </span>
+        </Link>
+        <div className="shrink-0 text-right">
+          <p className="num font-mono text-[11.5px] text-ink">{orDash(listing.price, (price) => formatPrice(price, currency))}</p>
+          <p className={cn("num font-mono text-[10.5px]", changeTone(listing.change1h))}>
+            <span className="text-dim">1h </span>
+            {orDash(listing.change1h, (value) => formatPct(value, { decimals: 1 }))}
+          </p>
+        </div>
+        <ScorePill score={listing.score.total} grade={listing.score.grade} size="xs" className="mt-0.5 shrink-0" />
+      </div>
+      <dl className="mt-2 grid grid-cols-4 gap-x-2 gap-y-1.5">
+        {stats.map((stat) => (
+          <div key={stat.label} className={cn("min-w-0", stat.wide && "col-span-2")}>
+            <dt className="truncate text-[9px] uppercase tracking-[0.08em] text-dim">{stat.label}</dt>
+            <dd className={cn("num truncate font-mono text-[11px]", stat.tone ?? "text-muted")}>{stat.value}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="mt-2 flex flex-wrap items-center gap-1">
+        <ListingBadges listing={listing} />
+        <span className="ml-auto">
+          <ChartLink listing={listing} />
+        </span>
+      </div>
+    </li>
+  );
+}
+
 export function NewListingsClient({
   listings: baseListings,
   live,
@@ -153,6 +254,8 @@ export function NewListingsClient({
               }}
               size="xs"
               ariaLabel="Listing source"
+              // Five options: on phones they wrap onto a second line instead of squeezing or being cut off.
+              className="max-w-full flex-wrap"
             />
             <div className="flex flex-wrap items-center gap-2">
               <TextInput
@@ -163,7 +266,7 @@ export function NewListingsClient({
                 }}
                 placeholder="Symbol, name or mint…"
                 aria-label="Search new tokens"
-                className="w-[13rem]"
+                className="w-full sm:w-[13rem]"
               />
               <Select
                 value={sort}
@@ -176,7 +279,7 @@ export function NewListingsClient({
                   { value: "score", label: "Longtail Score" },
                 ]}
                 ariaLabel="Sort new tokens"
-                className="w-[9rem]"
+                className="w-full sm:w-[9rem]"
               />
             </div>
           </div>
@@ -195,7 +298,14 @@ export function NewListingsClient({
           {rows.length === 0 ? (
             <p className="p-6 text-center text-[12px] text-muted">No tokens match these filters.</p>
           ) : (
-            <div className="overflow-x-auto scroll-thin">
+            <>
+            {/* Phones and small tablets: one compact card per token instead of a 920px table. */}
+            <ul className="divide-y divide-line/50 md:hidden">
+              {rows.slice(0, visible).map((listing) => (
+                <ListingCard key={listing.address} listing={listing} currency={currency} />
+              ))}
+            </ul>
+            <div className="hidden overflow-x-auto scroll-thin md:block">
               <table className="w-full min-w-[920px] text-left">
                 <thead>
                   <tr className="border-b border-line text-[9px] uppercase tracking-[0.1em] text-dim">
@@ -227,19 +337,7 @@ export function NewListingsClient({
                           </span>
                         </Link>
                         <div className="mt-1 flex flex-wrap gap-1">
-                          {listing.dex ? (
-                            <Badge tone="outline" size="xs" mono>
-                              {listing.dex}
-                            </Badge>
-                          ) : null}
-                          {listing.sources.map((item) => (
-                            <span key={item} title={SOURCE_META[item].title}>
-                              <Badge tone={SOURCE_META[item].tone} size="xs">
-                                {SOURCE_META[item].label}
-                                {item === "boosted" && listing.boostAmount ? ` ×${listing.boostAmount}` : ""}
-                              </Badge>
-                            </span>
-                          ))}
+                          <ListingBadges listing={listing} />
                         </div>
                       </td>
                       <td className="num px-2 py-2 text-right font-mono text-[11px] text-muted">{ageLabel(listing.createdAt, listing.dataAsOf)}</td>
@@ -252,38 +350,21 @@ export function NewListingsClient({
                         </td>
                       ))}
                       <td className="num px-2 py-2 text-right font-mono text-[11px] text-muted">{money(listing.liquidity, currency)}</td>
-                      <td className="num px-2 py-2 text-right font-mono text-[11px] text-muted">
-                        {listing.marketCap !== null
-                          ? money(listing.marketCap, currency)
-                          : listing.fdv !== null
-                            ? `${money(listing.fdv, currency)} FDV`
-                            : "—"}
-                      </td>
+                      <td className="num px-2 py-2 text-right font-mono text-[11px] text-muted">{marketCapLabel(listing, currency)}</td>
                       <td className="num px-2 py-2 text-right font-mono text-[11px] text-muted">{money(listing.volume1h, currency)}</td>
-                      <td className="num px-2 py-2 text-right font-mono text-[11px] text-muted">
-                        {listing.buys1h === null && listing.sells1h === null ? "—" : `${listing.buys1h ?? "—"}/${listing.sells1h ?? "—"}`}
-                      </td>
+                      <td className="num px-2 py-2 text-right font-mono text-[11px] text-muted">{tradesLabel(listing)}</td>
                       <td className="px-2 py-2 text-right">
                         <ScorePill score={listing.score.total} grade={listing.score.grade} size="xs" />
                       </td>
                       <td className="px-3.5 py-2 text-right">
-                        {listing.pairUrl ? (
-                          <a
-                            href={listing.pairUrl}
-                            target="_blank"
-                            rel="noopener noreferrer nofollow"
-                            aria-label={`${listing.symbol} chart (opens in a new tab)`}
-                            className="text-[10.5px] text-muted hover:text-accent pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
-                          >
-                            Chart ↗
-                          </a>
-                        ) : null}
+                        <ChartLink listing={listing} />
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            </>
           )}
 
           {rows.length > visible ? (

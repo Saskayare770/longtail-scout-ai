@@ -1,13 +1,27 @@
-import type { Client } from "@libsql/client";
-import { migrateAlerts } from "@/lib/alerts/schema";
-import { migrateTelemetry } from "@/lib/telemetry/schema";
+import type { Client, InStatement } from "@libsql/client";
+import { ALERT_INSPECTED_TABLES, alertSchemaStatements } from "@/lib/alerts/schema";
+import { tableColumns } from "@/lib/db/columns";
+import { TELEMETRY_STATEMENTS } from "@/lib/telemetry/schema";
 
 /**
  * Schema, applied idempotently. Times are epoch milliseconds. Secrets are
  * never stored in plain form: sessions are kept by the SHA-256 of their
- * token, login codes by a keyed hash.
+ * token, login codes by a keyed hash, sign-in limit keys by a keyed hash of
+ * the (normalised) email.
+ *
+ * Versioned: `schema_meta.version` records the last SCHEMA_VERSION applied.
+ * Opening a database that is current costs one read; otherwise the columns
+ * of the tables that gained columns are read (one round trip) and every
+ * statement runs in one write batch. Bump SCHEMA_VERSION whenever a statement
+ * here or in a feature module's schema (alerts, telemetry) changes.
+ *
+ * Cleanups (expired codes, sessions, nonces, old counters, telemetry
+ * retention) never run here: see src/lib/db/cleanup.ts, called by the
+ * scheduled alert run.
  */
-const STATEMENTS = [
+export const SCHEMA_VERSION = 1;
+
+const CORE_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     email TEXT UNIQUE,
@@ -27,18 +41,21 @@ const STATEMENTS = [
     last_seen_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id)`,
+  `CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires_at)`,
   `CREATE TABLE IF NOT EXISTS email_codes (
     email TEXT PRIMARY KEY,
     code_hash TEXT NOT NULL,
     expires_at INTEGER NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0
   )`,
+  `CREATE INDEX IF NOT EXISTS email_codes_expires ON email_codes(expires_at)`,
   `CREATE TABLE IF NOT EXISTS wallet_nonces (
     nonce TEXT PRIMARY KEY,
     address TEXT NOT NULL,
     message TEXT NOT NULL,
     expires_at INTEGER NOT NULL
   )`,
+  `CREATE INDEX IF NOT EXISTS wallet_nonces_expires ON wallet_nonces(expires_at)`,
   `CREATE TABLE IF NOT EXISTS user_data (
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     kind TEXT NOT NULL,
@@ -46,12 +63,71 @@ const STATEMENTS = [
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (user_id, kind)
   )`,
+  // Sign-in limits shared by every server instance (src/lib/auth/counters.ts): one row per
+  // code sent ("send"), wrong code ("wrong") or account created ("signup"). `key` is a keyed
+  // hash of the normalised email, or "all". Rows older than a day are deleted by the cleanup.
+  `CREATE TABLE IF NOT EXISTS auth_events (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    key TEXT NOT NULL,
+    at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS auth_events_key ON auth_events(kind, key, at)`,
+  `CREATE INDEX IF NOT EXISTS auth_events_kind_at ON auth_events(kind, at)`,
+  `CREATE TABLE IF NOT EXISTS schema_meta (
+    name TEXT PRIMARY KEY,
+    value INTEGER NOT NULL
+  )`,
 ];
 
-export async function migrate(client: Client): Promise<void> {
-  await client.execute("PRAGMA foreign_keys = ON");
-  for (const sql of STATEMENTS) await client.execute(sql);
-  // Feature modules own their tables.
-  await migrateAlerts(client);
-  await migrateTelemetry(client);
+/** The schema version stored in the database; 0 when it was never versioned (or is empty). */
+export async function storedSchemaVersion(client: Client): Promise<number> {
+  try {
+    const result = await client.execute("SELECT value FROM schema_meta WHERE name = 'version'");
+    const value = Number((result.rows[0] as unknown as { value: unknown } | undefined)?.value ?? 0);
+    return Number.isFinite(value) ? value : 0;
+  } catch (error) {
+    if (/no such table/i.test(error instanceof Error ? error.message : String(error))) return 0;
+    throw error;
+  }
+}
+
+/** Every DDL statement plus the version stamp, given the columns of ALERT_INSPECTED_TABLES. */
+export function schemaStatements(columns: ReadonlyMap<string, ReadonlySet<string>>): InStatement[] {
+  return [
+    ...CORE_STATEMENTS,
+    ...alertSchemaStatements(columns),
+    ...TELEMETRY_STATEMENTS,
+    {
+      sql: "INSERT INTO schema_meta (name, value) VALUES ('version', ?) ON CONFLICT(name) DO UPDATE SET value = MAX(value, excluded.value)",
+      args: [SCHEMA_VERSION],
+    },
+  ];
+}
+
+async function applySchema(client: Client): Promise<void> {
+  await client.batch(schemaStatements(await tableColumns(client, ALERT_INSPECTED_TABLES)), "write");
+}
+
+/**
+ * Brings the schema up to SCHEMA_VERSION. Returns false when it already was
+ * (one read), true when the migration batch ran.
+ */
+export async function migrate(client: Client): Promise<boolean> {
+  // Per connection, and only meaningful for a local file (remote HTTP requests keep no connection state).
+  if (client.protocol === "file") await client.execute("PRAGMA foreign_keys = ON");
+  if ((await storedSchemaVersion(client)) >= SCHEMA_VERSION) return false;
+  try {
+    await applySchema(client);
+  } catch (error) {
+    // A parallel cold start may have migrated first (e.g. its ALTER TABLE won the race and ours failed).
+    if ((await storedSchemaVersion(client).catch(() => 0)) >= SCHEMA_VERSION) return false;
+    // Otherwise read the columns again and try once more; a second failure is real.
+    try {
+      await applySchema(client);
+    } catch {
+      throw error;
+    }
+  }
+  return true;
 }

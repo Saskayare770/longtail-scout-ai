@@ -472,7 +472,7 @@ export function OverviewClient({
                     <li key={listing.address}>
                       <Link
                         href={`/token/${listing.address}`}
-                        className="flex items-center justify-between gap-2 text-[10.5px] hover:text-accent"
+                        className="flex items-center justify-between gap-2 text-[10.5px] hover:text-accent pointer-coarse:min-h-9"
                       >
                         <span className="flex min-w-0 items-center gap-1.5">
                           <span className="truncate text-ink">{listing.symbol}</span>
@@ -491,7 +491,10 @@ export function OverviewClient({
                     </li>
                   ))}
                 </ul>
-                <Link href="/new" className="mt-2 inline-block text-[10.5px] text-muted hover:text-accent pointer-coarse:min-h-9">
+                <Link
+                  href="/new"
+                  className="mt-2 inline-block text-[10.5px] text-muted hover:text-accent pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
+                >
                   See all new tokens →
                 </Link>
               </>

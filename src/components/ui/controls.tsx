@@ -92,12 +92,15 @@ export function RangeInput({
         className={cn(
           "relative z-10 h-6 w-full cursor-pointer appearance-none bg-transparent outline-none pointer-coarse:h-8",
           "[&::-webkit-slider-runnable-track]:h-full [&::-webkit-slider-runnable-track]:bg-transparent",
+          // Solid brand thumb in every engine (WebKit/Blink drew a hollow ring without a background), with a
+          // void-coloured rim so it stands out on the filled track in both themes.
           "[&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full",
-          "[&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-void [&::-webkit-slider-thumb]:shadow",
-          "[&::-webkit-slider-thumb]:mt-[0.3rem]",
+          "[&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-void [&::-webkit-slider-thumb]:bg-brand [&::-webkit-slider-thumb]:shadow",
+          // Centred on the track: (24px band − 14px thumb) / 2; on touch, (32px − 20px) / 2 with a larger thumb.
+          "[&::-webkit-slider-thumb]:mt-[0.3125rem] pointer-coarse:[&::-webkit-slider-thumb]:mt-1.5 pointer-coarse:[&::-webkit-slider-thumb]:size-5",
           "[&::-moz-range-track]:h-full [&::-moz-range-track]:bg-transparent",
           "[&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2",
-          "[&::-moz-range-thumb]:border-void [&::-moz-range-thumb]:bg-brand",
+          "[&::-moz-range-thumb]:border-void [&::-moz-range-thumb]:bg-brand pointer-coarse:[&::-moz-range-thumb]:size-5",
         )}
         style={{ accentColor: accent }}
       />

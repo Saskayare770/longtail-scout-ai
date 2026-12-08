@@ -6,10 +6,12 @@ import {
   fetchQuotes,
   MAX_IDS_PER_RUN,
   MAX_MINTS_PER_RUN,
+  MIN_CALL_MS,
   parseOnchainPrice,
   parseSimplePrice,
   planQuotes,
   QUOTE_MAX_AGE_MS,
+  TIMEOUT_MS,
 } from "@/lib/alerts/prices";
 import { isSolanaMint } from "@/lib/alerts/rules";
 import { CoinGeckoError, type CoinGeckoClient, type QueryValue } from "@/lib/data/coingecko/client";
@@ -224,5 +226,28 @@ describe("fetchQuotes", () => {
     // The first call starts at t=0 and takes 5 s; by then the deadline has passed, so the other five never start.
     expect(calls).toHaveLength(1);
     expect(result.skippedBatches).toBe(5);
+  });
+
+  it("bounds every call's timeout by the time left, and starts none with less than a second left", async () => {
+    let clock = 0;
+    const timeouts: Array<number | undefined> = [];
+    const client: CoinGeckoClient = {
+      async get<T>(_path: string, _query?: Record<string, QueryValue>, options?: { timeoutMs?: number }) {
+        timeouts.push(options?.timeoutMs);
+        clock += 3_000;
+        return { data: {} as T, fetchedAt: new Date(NOW).toISOString() };
+      },
+    };
+    const mints = Array.from({ length: 30 * 6 }, (_, index) => fakeMint(index));
+    // Four calls start back to back (each moves the clock 3 s): 10 s (capped), then the time left before 12.5 s;
+    // at 12 s less than a second is left, so the last two never start.
+    const result = await fetchQuotes(client, { coinIds: [], mints, overCap: [] }, NOW, { deadline: 12_500, clock: () => clock });
+    expect(timeouts).toEqual([TIMEOUT_MS, 9_500, 6_500, 3_500]);
+    expect(timeouts.every((timeout) => (timeout ?? 0) >= MIN_CALL_MS)).toBe(true);
+    expect(result.skippedBatches).toBe(2);
+    // Without a deadline, the default timeout.
+    timeouts.length = 0;
+    await fetchQuotes(client, { coinIds: ["bonk"], mints: [], overCap: [] }, NOW);
+    expect(timeouts).toEqual([TIMEOUT_MS]);
   });
 });

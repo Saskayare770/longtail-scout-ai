@@ -62,7 +62,9 @@ export class ResearchLimiter {
 
   /**
    * Reserves one run, or says why not. Call release() when the run ends, or
-   * refund() when it failed before reaching the model (it then costs nothing).
+   * refund() when it failed before any upstream work started (it then costs
+   * nothing). Research reserves a run only right before loading token data,
+   * so a reserved run is always released, never refunded.
    */
   acquire(visitor: string): { release: () => void; refund: () => void; remaining: number } | Rejection {
     const now = this.now();

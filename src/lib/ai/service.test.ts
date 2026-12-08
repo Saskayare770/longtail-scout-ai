@@ -11,6 +11,7 @@ import { TOKENS } from "@/lib/mock/tokens";
  */
 
 type Generate = (options: unknown) => Promise<string>;
+type IdCheck = "known" | "unknown" | "unverified";
 
 const state = vi.hoisted(() => ({
   geminiKey: true,
@@ -18,6 +19,8 @@ const state = vi.hoisted(() => ({
   live: true,
   gemini: undefined as unknown as Mock<Generate>,
   groq: undefined as unknown as Mock<Generate>,
+  getToken: undefined as unknown as Mock<(id: string) => Promise<unknown>>,
+  check: undefined as unknown as Mock<(id: string) => IdCheck>,
 }));
 
 vi.mock("@/lib/ai/gemini", async (importOriginal) => {
@@ -32,7 +35,11 @@ vi.mock("@/lib/ai/groq", async (importOriginal) => {
 
 vi.mock("@/lib/data/resolve", () => ({
   getDataSource: async () => ({
-    provider: { live: state.live, getToken: async (id: string) => ({ ...TOKENS[0], id }) },
+    provider: {
+      live: state.live,
+      getToken: (id: string) => state.getToken(id),
+      checkTokenIds: async (ids: readonly string[]) => ids.map((id) => state.check(id)),
+    },
     info: { active: "coingecko", liveAvailable: true, error: null },
   }),
 }));
@@ -59,6 +66,8 @@ beforeEach(() => {
   state.live = true;
   state.gemini = vi.fn<Generate>(async () => VALID);
   state.groq = vi.fn<Generate>(async () => VALID);
+  state.getToken = vi.fn(async (id: string) => ({ ...TOKENS[0], id }));
+  state.check = vi.fn((): IdCheck => "known");
 });
 
 describe("research provider fallback", () => {
@@ -219,5 +228,88 @@ describe("research provider fallback", () => {
     const result = await runResearch(request("wif"), "eu", "US");
     expect(result.run.model).toBe(GEMINI_MODEL);
     expect(result.remainingThisHour).toBe(3);
+  });
+});
+
+const MINT_A = "So11111111111111111111111111111111111111112";
+const MINT_B = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
+const compare = (...tokenIds: string[]): AiResearchRequest => ({ template: "compare", tokenIds, language: "en" });
+
+describe("research cost rules", () => {
+  it("rejects a request with an unknown id before reserving a run or loading any token", async () => {
+    const { runResearch } = await load();
+    state.check.mockImplementation((id) => (id === "bogus-coin" ? "unknown" : "known"));
+    // More attempts than the hourly allowance: none of them is charged or loads anything.
+    for (let i = 0; i < 8; i += 1) {
+      await expect(runResearch(compare("bonk", "wif", "jup", "pyth", "bogus-coin"), "v1", null)).rejects.toMatchObject({
+        kind: "bad_request",
+        message: "Token not found: bogus-coin",
+      });
+    }
+    expect(state.getToken).not.toHaveBeenCalled();
+    expect(state.gemini).not.toHaveBeenCalled();
+    const { remainingThisHour } = await runResearch(request("bonk"), "v1", null);
+    expect(remainingThisHour).toBe(4);
+  });
+
+  it("does not look up coin ids the token list cannot confirm yet, and allows one unlisted mint per run", async () => {
+    let service = await load();
+    state.check.mockImplementation((id) => (id === "brand-new-coin" ? "unverified" : "known"));
+    await expect(service.runResearch(compare("bonk", "brand-new-coin"), "v1", null)).rejects.toMatchObject({ kind: "upstream" });
+    expect(state.getToken).not.toHaveBeenCalled();
+
+    service = await load();
+    state.check.mockImplementation((id) => (id === MINT_A || id === MINT_B ? "unverified" : "known"));
+    await expect(service.runResearch(compare(MINT_A, MINT_B), "v1", null)).rejects.toMatchObject({ kind: "bad_request" });
+    expect(state.getToken).not.toHaveBeenCalled();
+
+    const { run } = await service.runResearch(compare("bonk", MINT_A), "v1", null);
+    expect(run.tokens.map((token) => token.id)).toEqual(["bonk", MINT_A]);
+    expect(state.getToken).toHaveBeenCalledWith(MINT_A);
+  });
+
+  it("charges a run that loaded token data even when it fails afterwards (no free token loads)", async () => {
+    const { runResearch } = await load();
+    // The unlisted mint turns out not to exist after the other tokens were loaded.
+    state.check.mockImplementation((id) => (id === MINT_A ? "unverified" : "known"));
+    state.getToken.mockImplementation(async (id: string) => (id === MINT_A ? null : { ...TOKENS[0], id }));
+    for (let i = 0; i < 5; i += 1) {
+      await expect(runResearch(compare("bonk", "wif", MINT_A), "v1", null)).rejects.toMatchObject({ kind: "bad_request" });
+    }
+    // Five failed runs used up the hour: the sixth is refused before loading anything.
+    const loads = state.getToken.mock.calls.length;
+    await expect(runResearch(compare("bonk", "wif", MINT_A), "v1", null)).rejects.toMatchObject({ kind: "rate_limited" });
+    expect(state.getToken.mock.calls.length).toBe(loads);
+    expect(state.gemini).not.toHaveBeenCalled();
+  });
+
+  it("charges a run whose market data failed to load", async () => {
+    const { runResearch } = await load();
+    const { CoinGeckoError } = await import("@/lib/data/coingecko/client");
+    state.getToken.mockRejectedValueOnce(new CoinGeckoError("rate_limited", "CoinGecko rate limit reached"));
+    await expect(runResearch(request("bonk"), "v1", null)).rejects.toMatchObject({ kind: "upstream" });
+    const { remainingThisHour } = await runResearch(request("wif"), "v1", null);
+    expect(remainingThisHour).toBe(3);
+  });
+
+  it("passes the run's deadline to the model and stops when no time is left", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.parse("2026-12-09T10:00:00.000Z"));
+      const { runResearch, RESEARCH_BUDGET_MS } = await load();
+      await runResearch(request("bonk"), "v1", null);
+      const options = state.gemini.mock.calls[0]?.[0] as { deadline?: number };
+      expect(options.deadline).toBe(Date.parse("2026-12-09T10:00:00.000Z") + RESEARCH_BUDGET_MS);
+
+      // Token data that takes the whole budget: no model call is started.
+      state.getToken.mockImplementation(async (id: string) => {
+        vi.setSystemTime(Date.now() + RESEARCH_BUDGET_MS);
+        return { ...TOKENS[0], id };
+      });
+      await expect(runResearch(request("wif"), "v2", null)).rejects.toMatchObject({ kind: "upstream" });
+      expect(state.gemini).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

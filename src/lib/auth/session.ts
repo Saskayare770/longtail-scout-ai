@@ -25,7 +25,7 @@ export function sessionCookieName(): string {
  */
 export const SESSION_COOKIE_MAX_AGE_SECONDS = 400 * 24 * 3_600;
 
-/** Longest the page may wait for the session lookup before treating the visitor as signed out. */
+/** Longest the page may wait for the session query (not the database opening) before treating the visitor as signed out. */
 export const SESSION_LOOKUP_DEADLINE_MS = 1_500;
 
 export async function sessionToken(): Promise<string | null> {
@@ -64,17 +64,19 @@ function warnSessionLookup(error: unknown): void {
 
 /**
  * The signed-in user for this request, or null. A database problem or a slow
- * database (over SESSION_LOOKUP_DEADLINE_MS) means "signed out", never an
- * error page or a stalled render.
+ * session query (over SESSION_LOOKUP_DEADLINE_MS) means "signed out", never
+ * an error page or a stalled render.
+ *
+ * The deadline covers the session query only. Opening the database (a cold
+ * start reads the schema version, or migrates once) has its own deadline in
+ * src/lib/db/client.ts, so a cold instance does not sign everybody out.
  */
 export async function getCurrentUser(): Promise<SessionUser | null> {
   const token = await sessionToken();
   if (!token) return null;
   try {
-    return await withDeadline(
-      (async () => userForSession(await db(), token))(),
-      SESSION_LOOKUP_DEADLINE_MS,
-    );
+    const client = await db();
+    return await withDeadline(userForSession(client, token), SESSION_LOOKUP_DEADLINE_MS);
   } catch (error) {
     warnSessionLookup(error);
     return null;
@@ -89,7 +91,8 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
 export async function getCurrentUserStrict(): Promise<SessionUser | null> {
   const token = await sessionToken();
   if (!token) return null;
-  return withDeadline((async () => userForSession(await db(), token))(), 8_000);
+  const client = await db();
+  return withDeadline(userForSession(client, token), 8_000);
 }
 
 function cookieOptions() {

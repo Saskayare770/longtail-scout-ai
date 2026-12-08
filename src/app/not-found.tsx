@@ -7,9 +7,12 @@ export default function NotFound() {
     <Card className="mx-auto mt-6 max-w-xl">
       <div className="p-5">
         <p className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-accent">404</p>
-        <h1 className="mt-1 text-[18px] font-semibold text-ink">This page doesn&apos;t exist</h1>
+        {/* h2: the shell's top bar already holds the page's h1. */}
+        <h2 className="mt-1 text-[18px] font-semibold text-ink">This page doesn&apos;t exist</h2>
         <p className="mt-2 text-[12px] leading-relaxed text-muted">
-          The link may be mistyped or out of date. Pick a screen below, or search for a token with Ctrl+K / ⌘K.
+          The link may be mistyped or out of date. Pick a screen below, or find a token in the Token explorer
+          {/* The shortcut only where there is likely a keyboard (phones have none). */}
+          <span className="hidden pointer-fine:inline"> or with Ctrl+K / ⌘K</span>.
         </p>
         <div className="mt-4 flex flex-wrap gap-2">
           <Link href="/" className="btn-brand inline-flex h-8 items-center rounded-lg px-3 text-[12px] font-semibold pointer-coarse:h-9">

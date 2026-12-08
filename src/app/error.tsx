@@ -41,7 +41,8 @@ export default function PageError({ error, reset }: { error: Error & { digest?: 
     <Card className="mx-auto mt-6 max-w-xl">
       <div className="p-5">
         <p className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-rose">Data unavailable</p>
-        <h1 className="mt-1 text-[18px] font-semibold text-ink">This page could not load its data</h1>
+        {/* h2: this renders inside the shell, whose top bar already holds the page's h1. */}
+        <h2 className="mt-1 text-[18px] font-semibold text-ink">This page could not load its data</h2>
         <p className="mt-2 text-[12px] leading-relaxed text-muted">
           {live
             ? "The live data service may be busy, temporarily unreachable, or misconfigured on the server. Longtail Scout does not fill the gap with simulated numbers — try again in a moment, or switch to the clearly labelled simulated dataset."

@@ -1,13 +1,13 @@
 import type { Client } from "@libsql/client";
 
 /**
- * Telemetry tables (error reports, page-view counts). Called from
- * src/lib/db/schema.ts migrate(). Times are epoch milliseconds; days are UTC
+ * Telemetry tables (error reports, page-view counts), part of the one
+ * migration batch in src/lib/db/schema.ts migrate(). Times are epoch milliseconds; days are UTC
  * "YYYY-MM-DD". Nothing here identifies a visitor: no IP addresses, user ids,
  * emails, cookies, query strings or full URLs — routes are templates
  * ("/token/[slug]"), user agents are reduced to "Chrome · mobile".
  */
-const STATEMENTS = [
+export const TELEMETRY_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS telemetry_errors (
     fingerprint TEXT PRIMARY KEY,
     source TEXT NOT NULL CHECK (source IN ('server', 'client')),
@@ -21,6 +21,8 @@ const STATEMENTS = [
     last_seen INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS telemetry_errors_last_seen ON telemetry_errors(last_seen)`,
+  // The per-source fingerprint cap counts rows of one source.
+  `CREATE INDEX IF NOT EXISTS telemetry_errors_source ON telemetry_errors(source)`,
   `CREATE TABLE IF NOT EXISTS telemetry_views (
     day TEXT NOT NULL,
     route TEXT NOT NULL,
@@ -30,6 +32,7 @@ const STATEMENTS = [
   )`,
 ];
 
+/** Telemetry tables on their own (tests, tools), in one batch. src/lib/db/schema.ts migrate() includes TELEMETRY_STATEMENTS in its batch. */
 export async function migrateTelemetry(client: Client): Promise<void> {
-  for (const sql of STATEMENTS) await client.execute(sql);
+  await client.batch([...TELEMETRY_STATEMENTS], "write");
 }

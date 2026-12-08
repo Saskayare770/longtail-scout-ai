@@ -4,6 +4,8 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({ client: null as unknown, cookie: null as string | null, dbFails: false }));
+// Never reach a real mail server: sends are recorded (or fail on demand).
+const mail = vi.hoisted(() => ({ sent: [] as Array<{ email: string; code: string }>, fail: null as unknown }));
 
 vi.mock("@/lib/db/client", () => ({
   db: async () => {
@@ -16,14 +18,67 @@ vi.mock("next/headers", () => ({
     get: (name: string) => (name === "ltsai_session" && state.cookie ? { name, value: state.cookie } : undefined),
   }),
 }));
+vi.mock("@/lib/auth/mailer", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/auth/mailer")>()),
+  sendLoginCode: async (email: string, code: string) => {
+    if (mail.fail) throw mail.fail;
+    mail.sent.push({ email, code });
+    return "sent" as const;
+  },
+}));
 
 import { POST as emailVerify } from "@/app/api/auth/email/verify/route";
 import { POST as logout } from "@/app/api/auth/logout/route";
 import { POST as walletNonce } from "@/app/api/auth/wallet/nonce/route";
 import { POST as walletVerify } from "@/app/api/auth/wallet/verify/route";
 import { GET as avatarGet } from "@/app/api/avatar/[id]/route";
-import { createSession, setAvatar, storeLoginCode, userForSession } from "@/lib/auth/store";
+import { DELETE as avatarDelete } from "@/app/api/me/avatar/route";
+import { PATCH as mePatch } from "@/app/api/me/route";
+import { createSession, setAvatar, signInWith, storeLoginCode, userForSession } from "@/lib/auth/store";
 import { migrate } from "@/lib/db/schema";
+
+/**
+ * Route handlers as a fresh serverless instance would load them: new
+ * in-memory limiters, the same database. Proves a limit is enforced by the
+ * database, not by this process's memory.
+ */
+async function coldEmailStart() {
+  vi.resetModules();
+  return (await import("@/app/api/auth/email/start/route")).POST;
+}
+async function coldEmailVerify() {
+  vi.resetModules();
+  return (await import("@/app/api/auth/email/verify/route")).POST;
+}
+
+async function countRows(sql: string): Promise<number> {
+  return Number((await (state.client as Client).execute(sql)).rows[0].n);
+}
+
+/** Inserts `rows` sign-in events of `kind` for `key`, `ageMs` ago. */
+async function seedEvents(kind: string, key: string, rows: number, ageMs: number) {
+  await (state.client as Client).execute({
+    sql: `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+          INSERT INTO auth_events (kind, key, at) SELECT ?, ?, ? FROM n`,
+    args: [rows, kind, key, Date.now() - ageMs],
+  });
+}
+
+function request(method: string, path: string, body: unknown) {
+  const text = JSON.stringify(body);
+  ipCounter += 1;
+  return new NextRequest(`http://localhost:3000${path}`, {
+    method,
+    headers: {
+      origin: "http://localhost:3000",
+      host: "localhost:3000",
+      "content-type": "application/json",
+      "content-length": String(Buffer.byteLength(text)),
+      "x-forwarded-for": `198.51.100.${ipCounter % 250}`,
+    },
+    body: text,
+  });
+}
 
 const SECRET = "x".repeat(40);
 const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -80,6 +135,8 @@ beforeEach(async () => {
   state.client = fresh;
   state.cookie = null;
   state.dbFails = false;
+  mail.sent = [];
+  mail.fail = null;
   vi.stubEnv("SITE_URL", "");
   vi.stubEnv("AUTH_SECRET", SECRET);
 });
@@ -226,7 +283,7 @@ describe("avatar caching", () => {
     await setAvatar(client(), id, new Uint8Array([0xff, 0xd8, 0xff, 0]), "image/jpeg", 1_700_000_000_000);
     const current = await get("?v=1700000000000");
     expect(current.status).toBe(200);
-    expect(current.headers.get("cache-control")).toBe("public, max-age=86400, immutable");
+    expect(current.headers.get("cache-control")).toBe("private, max-age=86400, immutable");
     expect(current.headers.get("content-type")).toBe("image/jpeg");
     const stale = await get("?v=1");
     expect(stale.headers.get("cache-control")).toBe("no-cache");
@@ -239,5 +296,121 @@ describe("avatar caching", () => {
     const deleted = await get("?v=1700000000000");
     expect(deleted.status).toBe(404);
     expect(deleted.headers.get("cache-control")).toBe("no-store");
+  });
+});
+
+describe("sign-in limits shared through the database", () => {
+  it("counts codes per mailbox across instances and aliases, sends to the address as typed, and stores no readable email", async () => {
+    const aliases = ["victim+1@gmail.com", "Vic.Tim@gmail.com", "victim@googlemail.com", "v.i.c.t.i.m+x@gmail.com", "victim@gmail.com"];
+    for (const email of aliases) {
+      const start = await coldEmailStart();
+      expect((await start(post("/api/auth/email/start", { email }))).status).toBe(200);
+    }
+    const sixth = await (await coldEmailStart())(post("/api/auth/email/start", { email: "victim+again@gmail.com" }));
+    expect(sixth.status).toBe(429);
+    expect(Number(sixth.headers.get("retry-after"))).toBeGreaterThan(3_000);
+    expect(mail.sent.map((item) => item.email)).toEqual(aliases.map((email) => email.toLowerCase()));
+    // The code is stored for the address as typed; the counters hold only keyed hashes.
+    expect(await countRows("SELECT COUNT(*) AS n FROM email_codes WHERE email = 'vic.tim@gmail.com'")).toBe(1);
+    const keys = (await client().execute("SELECT DISTINCT key FROM auth_events")).rows.map((row) => String(row.key));
+    expect(keys).toHaveLength(1);
+    expect(keys[0]).toMatch(/^email:[0-9a-f]{40}$/);
+    // Another mailbox is not affected.
+    expect((await (await coldEmailStart())(post("/api/auth/email/start", { email: "someone@gmail.com" }))).status).toBe(200);
+  });
+
+  it("stops sending at the site-wide cap for the last 24 hours, on any instance", async () => {
+    await seedEvents("send", "email:others", 400, 2 * 3_600_000);
+    const busy = await (await coldEmailStart())(post("/api/auth/email/start", { email: "new@example.com" }));
+    expect(busy.status).toBe(503);
+    expect(mail.sent).toEqual([]);
+    expect(await countRows("SELECT COUNT(*) AS n FROM email_codes")).toBe(0);
+    // A rolling window: once those sends are a day old, sending resumes.
+    await client().execute({ sql: "UPDATE auth_events SET at = ?", args: [Date.now() - 24 * 3_600_000 - 1] });
+    expect((await (await coldEmailStart())(post("/api/auth/email/start", { email: "new@example.com" }))).status).toBe(200);
+  });
+
+  it("refunds a failed send and logs only the SMTP code, never the address", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    mail.fail = Object.assign(new Error("Can't send mail - all recipients were rejected: 550 <target@example.com> unknown"), {
+      code: "EENVELOPE",
+      responseCode: 550,
+    });
+    const response = await (await coldEmailStart())(post("/api/auth/email/start", { email: "target@example.com" }));
+    expect(response.status).toBe(502);
+    expect(await countRows("SELECT COUNT(*) AS n FROM auth_events")).toBe(0);
+    expect(warn).toHaveBeenCalledWith("[auth] could not send a sign-in code:", "code EENVELOPE, SMTP 550");
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("target");
+  });
+
+  it("counts wrong codes per mailbox per day across instances", async () => {
+    for (let i = 0; i < 20; i += 1) {
+      if (i % 5 === 0) await storeLoginCode(client(), "victim+a@example.com", "123456", SECRET);
+      const verify = await coldEmailVerify();
+      expect((await verify(post("/api/auth/email/verify", { email: "victim+a@example.com", code: "000000" }))).status).toBeGreaterThanOrEqual(400);
+    }
+    expect(await countRows("SELECT COUNT(*) AS n FROM auth_events WHERE kind = 'wrong'")).toBe(20);
+    // A fresh instance, another alias of the same mailbox, and the right code: still refused today.
+    await storeLoginCode(client(), "victim+b@example.com", "654321", SECRET);
+    const refused = await (await coldEmailVerify())(post("/api/auth/email/verify", { email: "victim+b@example.com", code: "654321" }));
+    expect(refused.status).toBe(429);
+    // The code was not used up by the refused try.
+    expect(await countRows("SELECT COUNT(*) AS n FROM email_codes WHERE email = 'victim+b@example.com' AND attempts = 0")).toBe(1);
+  });
+
+  it("caps new accounts per hour across instances; existing accounts still sign in", async () => {
+    await seedEvents("signup", "all", 200, 10 * 60_000);
+    await storeLoginCode(client(), "brand-new@example.com", "111111", SECRET);
+    const paused = await (await coldEmailVerify())(post("/api/auth/email/verify", { email: "brand-new@example.com", code: "111111" }));
+    expect(paused.status).toBe(503);
+    expect(Number(paused.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(await countRows("SELECT COUNT(*) AS n FROM users")).toBe(0);
+
+    await signInWith(client(), { email: "known@example.com" }, null);
+    await storeLoginCode(client(), "known@example.com", "222222", SECRET);
+    expect((await (await coldEmailVerify())(post("/api/auth/email/verify", { email: "known@example.com", code: "222222" }))).status).toBe(200);
+  });
+});
+
+describe("profile writes", () => {
+  async function signedIn(email: string) {
+    const result = await signInWith(client(), { email }, null);
+    if (!result.ok) throw new Error("sign-in failed");
+    state.cookie = (await createSession(client(), result.user.id)).token;
+    return result.user.id;
+  }
+  const updatedAt = async (id: string) =>
+    Number((await client().execute({ sql: "SELECT updated_at FROM users WHERE id = ?", args: [id] })).rows[0].updated_at);
+
+  it("PATCH /api/me writes nothing for an unchanged name or an empty slot, and is limited per account", async () => {
+    const id = await signedIn("me@example.com");
+    const other = await createSession(client(), id);
+    expect((await mePatch(request("PATCH", "/api/me", { name: "Ayaan" }))).status).toBe(200);
+    await client().execute({ sql: "UPDATE users SET updated_at = 1 WHERE id = ?", args: [id] });
+    const same = await mePatch(request("PATCH", "/api/me", { name: " Ayaan " }));
+    expect(await same.json()).toMatchObject({ user: { name: "Ayaan" } });
+    // No wallet to remove: no write, and the other device stays signed in.
+    expect((await mePatch(request("PATCH", "/api/me", { unlink: "wallet" }))).status).toBe(200);
+    expect(await updatedAt(id)).toBe(1);
+    expect((await userForSession(client(), other.token))?.id).toBe(id);
+    // The last sign-in method stays.
+    expect((await mePatch(request("PATCH", "/api/me", { unlink: "email" }))).status).toBe(409);
+
+    for (let i = 0; i < 26; i += 1) expect((await mePatch(request("PATCH", "/api/me", { name: `n${i}` }))).status).toBe(200);
+    const limited = await mePatch(request("PATCH", "/api/me", { name: "one more" }));
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("retry-after")).toBeTruthy();
+  });
+
+  it("DELETE /api/me/avatar writes nothing without a photo and shares the photo limit", async () => {
+    const id = await signedIn("pic@example.com");
+    await client().execute({ sql: "UPDATE users SET updated_at = 1 WHERE id = ?", args: [id] });
+    expect((await avatarDelete(request("DELETE", "/api/me/avatar", {}))).status).toBe(200);
+    expect(await updatedAt(id)).toBe(1);
+    await setAvatar(client(), id, new Uint8Array([0xff, 0xd8, 0xff, 0]), "image/jpeg", 5);
+    const removed = await avatarDelete(request("DELETE", "/api/me/avatar", {}));
+    expect(await removed.json()).toMatchObject({ user: { avatarUrl: null } });
+    for (let i = 0; i < 18; i += 1) expect((await avatarDelete(request("DELETE", "/api/me/avatar", {}))).status).toBe(200);
+    expect((await avatarDelete(request("DELETE", "/api/me/avatar", {}))).status).toBe(429);
   });
 });

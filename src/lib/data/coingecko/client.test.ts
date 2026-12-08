@@ -4,6 +4,9 @@ import {
   coinGeckoFromEnv,
   createCoinGeckoClient,
   errorFromResponse,
+  PAUSED_MESSAGE,
+  withBudget,
+  type CoinGeckoClient,
   type CoinGeckoClientOptions,
 } from "@/lib/data/coingecko/client";
 
@@ -163,5 +166,75 @@ describe("per-request options", () => {
     expect(first.next).toEqual({ revalidate: 3600 });
     expect(second.next).toBeUndefined();
     expect(second.cache).toBe("no-store");
+  });
+});
+
+describe("cache-only requests (the guard's pause)", () => {
+  it("keeps the cache key (same URL, headers and revalidate) but sends an already-aborted signal", async () => {
+    const { client, calls } = setup([jsonResponse(200, { cached: true })]);
+    await expect(client.get("/coins/markets", { page: 1 }, { revalidateSeconds: 600, cacheOnly: true })).resolves.toMatchObject({
+      data: { cached: true },
+    });
+    const init = calls[0].init as RequestInit & { next?: { revalidate?: number } };
+    expect(calls[0].url).toBe("https://pro-api.coingecko.com/api/v3/coins/markets?page=1");
+    expect(init.next).toEqual({ revalidate: 600 });
+    expect(init.cache).toBeUndefined();
+    expect((init.headers as Record<string, string>)["x-cg-pro-api-key"]).toBe(KEY);
+    expect(init.signal?.aborted).toBe(true);
+  });
+
+  it("fails at once on a cache miss, without retrying", async () => {
+    const abort = Object.assign(new Error("This operation was aborted"), { name: "AbortError" });
+    const { client, calls, sleeps } = setup([abort, jsonResponse(200, {})]);
+    const error = await caught(client.get("/coins/markets", undefined, { revalidateSeconds: 600, cacheOnly: true }));
+    expect(error.kind).toBe("rate_limited");
+    expect(error.message).toContain(PAUSED_MESSAGE);
+    expect(calls).toHaveLength(1);
+    expect(sleeps).toEqual([]);
+  });
+
+  it("never fetches an uncached request", async () => {
+    const { client, calls } = setup([jsonResponse(200, {})]);
+    const error = await caught(client.get("/coins/list", undefined, { revalidateSeconds: 0, cacheOnly: true }));
+    expect(error.message).toContain(PAUSED_MESSAGE);
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe("time budget", () => {
+  it("does not wait for a Retry-After longer than the time left, and fails at once instead", async () => {
+    const start = Date.parse("2026-12-07T12:00:00.000Z");
+    const { client, calls, sleeps } = setup([jsonResponse(429, {}, { "retry-after": "30" }), jsonResponse(200, { ok: true })]);
+    const error = await caught(client.get("/key", undefined, { deadline: start + 10_000 }));
+    expect(error.kind).toBe("rate_limited");
+    expect(calls).toHaveLength(1);
+    expect(sleeps).toEqual([]);
+  });
+
+  it("caps each attempt's timeout at the time left and refuses to start after the deadline", async () => {
+    let clock = Date.parse("2026-12-07T12:00:00.000Z");
+    const deadline = clock + 2_000;
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    const { client, calls } = setup([jsonResponse(200, {})], { now: () => clock });
+    await client.get("/key", undefined, { deadline, timeoutMs: 60_000 });
+    expect(timeout).toHaveBeenLastCalledWith(2_000);
+    clock = deadline;
+    expect((await caught(client.get("/key", undefined, { deadline }))).kind).toBe("timeout");
+    expect(calls).toHaveLength(1);
+    timeout.mockRestore();
+  });
+
+  it("withBudget limits retries and passes the earlier deadline", async () => {
+    const start = Date.parse("2026-12-07T12:00:00.000Z");
+    const { client, calls, sleeps } = setup([jsonResponse(502, {}), jsonResponse(502, {}), jsonResponse(200, {})]);
+    const page = withBudget(client, start + 25_000, 1);
+    expect(page.deadline).toBe(start + 25_000);
+    expect((await caught(page.get("/key"))).kind).toBe("upstream");
+    expect(calls).toHaveLength(2); // one retry, not the client's default two
+    expect(sleeps).toEqual([500]);
+
+    const inner = vi.fn(async () => ({ data: {}, fetchedAt: "2026-12-07T12:00:00.000Z" }));
+    await withBudget({ get: inner as unknown as CoinGeckoClient["get"] }, start + 25_000).get("/x", undefined, { deadline: start + 5_000, maxRetries: 3 });
+    expect(inner).toHaveBeenCalledWith("/x", undefined, { deadline: start + 5_000, maxRetries: 1 });
   });
 });

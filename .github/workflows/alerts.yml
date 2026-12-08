@@ -15,7 +15,8 @@ name: Price alerts
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    # Off the :00/:05 marks, where GitHub delays or drops the most scheduled runs.
+    - cron: "2-59/5 * * * *"
   workflow_dispatch:
 
 permissions: {}
@@ -43,10 +44,12 @@ jobs:
             https://*) ;;
             *) echo "::error::ALERTS_SITE_URL must start with https://"; exit 1 ;;
           esac
-          status=$(curl --silent --show-error --max-time 75 --output response.json --write-out '%{http_code}' \
+          # No retries: a retry within the run's 75 s lease answers "busy" (200) and would hide a real failure.
+          # The next scheduled run is 5 minutes away.
+          status=$(curl --silent --show-error --max-time 75 \
+            --output response.json --write-out '%{http_code}' \
             --header "Authorization: Bearer $CRON_SECRET" "${SITE_URL%/}/api/cron/alerts")
           echo "HTTP $status"
-          # The summary holds counts only (users, tokens, fired, pushed, …), never personal data.
-          cat response.json
-          echo
+          # Only whether alerts fired and why a run was skipped; the log of a public repo is public.
+          node -e 'const r=JSON.parse(require("fs").readFileSync("response.json","utf8"));console.log(JSON.stringify({fired:r.fired,pushed:r.pushed,skipped:r.skipped??null}))' || true
           [ "$status" = "200" ]

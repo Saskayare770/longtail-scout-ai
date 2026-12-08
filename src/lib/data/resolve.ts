@@ -15,6 +15,11 @@ import { SOURCE_COOKIE, type SourceInfo } from "@/lib/data/source";
  *   default; the user can opt into the simulated dataset in Settings (cookie).
  * - Without a key, the simulated dataset is used and labelled as such.
  * - Live failures are never papered over with simulated data.
+ *
+ * Each mode has one provider per server process. The live provider's
+ * request-scoped caches (React cache) are keyed by its client, so a new
+ * provider per call would make generateMetadata and the page load (and pay
+ * for) the same token twice.
  */
 
 let liveClient: CoinGeckoClient | null | undefined;
@@ -31,11 +36,18 @@ function getDexClient(): DexScreenerClient {
   return dexClient;
 }
 
+let liveProvider: DataProvider | undefined;
+
+function getLiveProvider(client: CoinGeckoClient): DataProvider {
+  liveProvider ??= createCoinGeckoProvider(client, getDexClient());
+  return liveProvider;
+}
+
 export async function getDataSource(): Promise<{ provider: DataProvider; info: SourceInfo }> {
   const client = getLiveClient();
   const choice = (await cookies()).get(SOURCE_COOKIE)?.value;
   if (client && choice !== "mock") {
-    return { provider: createCoinGeckoProvider(client, getDexClient()), info: { active: "coingecko", liveAvailable: true, error: null } };
+    return { provider: getLiveProvider(client), info: { active: "coingecko", liveAvailable: true, error: null } };
   }
   return { provider: mockProvider, info: { active: "mock", liveAvailable: client !== null, error: null } };
 }

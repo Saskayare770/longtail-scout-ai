@@ -7,7 +7,9 @@ import { migrate } from "@/lib/db/schema";
 /**
  * The app database: a local SQLite file (data/app.db, gitignored) by default,
  * or a remote libSQL/Turso database when LIBSQL_URL (+ LIBSQL_AUTH_TOKEN) is
- * set — the same client and SQL either way. Migrations run once per process.
+ * set — the same client and SQL either way. Migrations run once per process;
+ * on a current database that is a single read of the schema version (see
+ * src/lib/db/schema.ts), otherwise one batch.
  *
  * When opening or migrating fails (or takes longer than OPEN_DEADLINE_MS),
  * further calls fail fast for RETRY_AFTER_FAILURE_MS instead of re-running

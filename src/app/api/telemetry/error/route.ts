@@ -2,10 +2,18 @@ import { NextResponse, type NextRequest } from "next/server";
 import { db } from "@/lib/db/client";
 import { jsonError, readJsonRequest } from "@/lib/http/request";
 import { agentLabel } from "@/lib/telemetry/agent";
-import { ERROR_GLOBAL_LIMIT, ERROR_LIMIT, networkKey, telemetryLimits, WINDOW_MS } from "@/lib/telemetry/limits";
+import {
+  DAY_WINDOW_MS,
+  ERROR_GLOBAL_DAILY_LIMIT,
+  ERROR_GLOBAL_LIMIT,
+  ERROR_LIMIT,
+  networkKey,
+  telemetryLimits,
+  WINDOW_MS,
+} from "@/lib/telemetry/limits";
 import { normaliseRoute } from "@/lib/telemetry/route";
 import { cleanDigest, errorKind, isFrameworkSignal, scrubMessage } from "@/lib/telemetry/scrub";
-import { maybePrune, recordError } from "@/lib/telemetry/store";
+import { recordError } from "@/lib/telemetry/store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,10 +27,12 @@ function noContent() {
 /**
  * POST /api/telemetry/error { kind?, message?, digest?, route? } — one error
  * the visitor's browser showed (app/error.tsx, app/global-error.tsx).
- * Same-origin JSON, at most 4 KB, 30 a minute per network and 300 a minute
- * overall. The message is scrubbed and truncated again here (the browser
- * already did, but its copy is not trusted), the route is reduced to a
- * template and the user agent to "Chrome · mobile".
+ * Same-origin JSON, at most 4 KB, 30 a minute per network, 60 a minute and
+ * 1,000 a day overall (per instance); at most one write each, and none for a
+ * new fingerprint once the client cap is full. The message is scrubbed and
+ * truncated again here (the browser already did, but its copy is not
+ * trusted), the route is reduced to a template and the user agent to
+ * "Chrome · mobile". Retention runs from the scheduled cleanup, not here.
  */
 export async function POST(request: NextRequest) {
   const body = await readJsonRequest(request, MAX_BODY_BYTES);
@@ -32,15 +42,14 @@ export async function POST(request: NextRequest) {
   const limit = telemetryLimits.hitAll([
     [`error:${networkKey(request)}`, ERROR_LIMIT, WINDOW_MS],
     ["error:all", ERROR_GLOBAL_LIMIT, WINDOW_MS],
+    ["error:all-day", ERROR_GLOBAL_DAILY_LIMIT, DAY_WINDOW_MS],
   ]);
   if (!limit.ok) return jsonError(429, "Too many error reports.", {}, limit.retryAfterSeconds);
   if (isFrameworkSignal(value.digest, value.message)) return noContent();
 
   try {
-    const client = await db();
-    const now = Date.now();
     await recordError(
-      client,
+      await db(),
       {
         source: "client",
         kind: errorKind(value.kind),
@@ -49,9 +58,8 @@ export async function POST(request: NextRequest) {
         digest: cleanDigest(value.digest),
         agent: agentLabel(request.headers.get("user-agent")),
       },
-      now,
+      Date.now(),
     );
-    await maybePrune(client, now);
   } catch {
     // Reporting is best effort: never turn one error into two.
   }

@@ -1,6 +1,7 @@
 import "server-only";
 import type { Client } from "@libsql/client";
 import type { NextResponse } from "next/server";
+import { reserveAuthEvent } from "@/lib/auth/counters";
 import { authLimits } from "@/lib/auth/limits";
 import { sessionToken, setSessionCookie } from "@/lib/auth/session";
 import { createSession, deleteSession, linkIdentity, signInWith, type Identity, type SignInFailure } from "@/lib/auth/store";
@@ -27,7 +28,11 @@ export function parseIntent(value: unknown): Intent | null {
   return value === "signin" || value === "link" ? value : null;
 }
 
-/** Global cap on new accounts (per process, best effort). Existing accounts can always sign in. */
+/**
+ * Global cap on new accounts per hour: in memory first (per instance), then
+ * in the database (shared by every instance, src/lib/auth/counters.ts).
+ * Existing accounts can always sign in.
+ */
 export const SIGNUPS_PER_HOUR = 200;
 const HOUR = 3_600_000;
 
@@ -61,10 +66,15 @@ export async function finishSignIn(
 
   let retryAfterSeconds: number | undefined;
   const result = await signInWith(client, identity, null, Date.now(), {
-    allowCreate: () => {
+    allowCreate: async () => {
       const hit = authLimits.hit("signup:all", SIGNUPS_PER_HOUR, HOUR);
-      if (!hit.ok) retryAfterSeconds = hit.retryAfterSeconds;
-      return hit.ok;
+      if (!hit.ok) {
+        retryAfterSeconds = hit.retryAfterSeconds;
+        return false;
+      }
+      const shared = await reserveAuthEvent(client, { kind: "signup", key: "all", global: [[SIGNUPS_PER_HOUR, HOUR]] });
+      if (!shared.ok) retryAfterSeconds = shared.retryAfterSeconds;
+      return shared.ok;
     },
   });
   if (!result.ok) return refusal(result.reason, kind, retryAfterSeconds);

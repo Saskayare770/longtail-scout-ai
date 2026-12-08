@@ -1,13 +1,15 @@
 import { createClient, type Client } from "@libsql/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { migrateTelemetry } from "@/lib/telemetry/schema";
 import {
   createPruneGate,
   dayKey,
   ERROR_RETENTION_MS,
   errorFingerprint,
+  FULL_SOURCE_RECHECK_MS,
   MAX_ERROR_ROWS,
   MAX_ERROR_ROWS_PER_SOURCE,
+  MAX_VIEWS_PER_ROUTE_PER_DAY,
   pruneTelemetry,
   recordError,
   recordView,
@@ -67,7 +69,10 @@ beforeEach(async () => {
   );
 });
 
-afterEach(() => client.close());
+afterEach(() => {
+  vi.restoreAllMocks();
+  client.close();
+});
 
 describe("errorFingerprint", () => {
   it("is a sha256 of source, kind, normalised message and route", () => {
@@ -124,20 +129,37 @@ describe("recordError", () => {
     expect(await countSource("client")).toBe(MAX_ERROR_ROWS_PER_SOURCE.client);
   });
 
-  it("at a source's cap, evicts its oldest fingerprint seen only once and adds the new one", async () => {
+  it("at a source's cap, drops new fingerprints with no delete+insert churn (one write per report at most)", async () => {
     await fill("server", 1, { prefix: "srv", lastSeen: NOW - 20 * DAY });
-    await fill("client", MAX_ERROR_ROWS_PER_SOURCE.client, { lastSeen: NOW - 10 * DAY });
-    // The oldest client row has recurred, so it is kept; c2 is the oldest one-off.
-    await client.execute("UPDATE telemetry_errors SET count = 5 WHERE fingerprint = 'c1'");
+    expect(await recordError(client, report({ source: "client", message: "known" }), NOW - DAY)).toBe("added");
+    await fill("client", MAX_ERROR_ROWS_PER_SOURCE.client - 1, { lastSeen: NOW - 10 * DAY });
+    const execute = vi.spyOn(client, "execute");
+    const batch = vi.spyOn(client, "batch");
 
-    expect(await recordError(client, report({ source: "client", message: "brand new" }), NOW)).toBe("replaced");
+    expect(await recordError(client, report({ source: "client", message: "brand new" }), NOW)).toBe("dropped");
+    // Nothing was evicted to make room, and no transaction pairs a delete with the insert.
     expect(await exists("c1")).toBe(true);
-    expect(await exists("c2")).toBe(false);
-    expect(await exists("c3")).toBe(true);
-    expect(await exists(errorFingerprint(report({ source: "client", message: "brand new" })))).toBe(true);
+    expect(await exists(errorFingerprint(report({ source: "client", message: "brand new" })))).toBe(false);
+    expect(batch).not.toHaveBeenCalled();
+    // While the source is known to be full, a new fingerprint costs only the lookup (no count query).
+    execute.mockClear();
+    expect(await recordError(client, report({ source: "client", message: "another new one" }), NOW + 60_000)).toBe("dropped");
+    expect(execute).toHaveBeenCalledTimes(1);
+    // Known fingerprints are still counted, and the other source still takes new ones.
+    expect(await recordError(client, report({ source: "client", message: "known" }), NOW)).toBe("counted");
+    expect(await recordError(client, report({ source: "server" }), NOW)).toBe("added");
     expect(await countSource("client")).toBe(MAX_ERROR_ROWS_PER_SOURCE.client);
-    // The other source is never touched, however old its rows are.
     expect(await exists("srv1")).toBe(true);
+  });
+
+  it("takes new fingerprints again once retention has made room", async () => {
+    await fill("client", MAX_ERROR_ROWS_PER_SOURCE.client, { lastSeen: NOW - 10 * DAY });
+    expect(await recordError(client, report({ source: "client", message: "first" }), NOW)).toBe("dropped");
+    await client.execute("DELETE FROM telemetry_errors WHERE fingerprint = 'c1'");
+    // Still remembered as full for a while (no count query) …
+    expect(await recordError(client, report({ source: "client", message: "second" }), NOW + 60_000)).toBe("dropped");
+    // … then checked again.
+    expect(await recordError(client, report({ source: "client", message: "third" }), NOW + FULL_SOURCE_RECHECK_MS + 1)).toBe("added");
   });
 
   it("drops a new fingerprint when every one at the cap has recurred, but keeps counting known ones", async () => {
@@ -149,17 +171,28 @@ describe("recordError", () => {
     expect(await countSource("server")).toBe(MAX_ERROR_ROWS_PER_SOURCE.server);
   });
 
-  it("trims a source left above its cap by the old shared limit", async () => {
+  it("takes no new fingerprint for a source left above its cap by the old shared limit", async () => {
     await fill("client", MAX_ERROR_ROWS_PER_SOURCE.client + 500);
-    expect(await recordError(client, report({ source: "client", message: "after the upgrade" }), NOW)).toBe("replaced");
-    expect(await countSource("client")).toBe(MAX_ERROR_ROWS_PER_SOURCE.client);
-    // The newest rows survive; the oldest one-offs went first.
-    expect(await exists(`c${MAX_ERROR_ROWS_PER_SOURCE.client + 500}`)).toBe(true);
-    expect(await exists("c1")).toBe(false);
+    expect(await recordError(client, report({ source: "client", message: "after the upgrade" }), NOW)).toBe("dropped");
+    expect(await countSource("client")).toBe(MAX_ERROR_ROWS_PER_SOURCE.client + 500);
   });
 });
 
 describe("recordView", () => {
+  it("stops counting a route at the daily ceiling, in the database (no write past it)", async () => {
+    await client.execute({
+      sql: "INSERT INTO telemetry_views (day, route, views, mobile) VALUES (?, '/new', ?, 0)",
+      args: [dayKey(NOW), MAX_VIEWS_PER_ROUTE_PER_DAY - 1],
+    });
+    expect(await recordView(client, { route: "/new", mobile: true }, NOW)).toBe(true);
+    expect(await recordView(client, { route: "/new", mobile: true }, NOW)).toBe(false);
+    const [row] = (await client.execute("SELECT views, mobile FROM telemetry_views WHERE route = '/new'")).rows;
+    expect([Number(row.views), Number(row.mobile)]).toEqual([MAX_VIEWS_PER_ROUTE_PER_DAY, 1]);
+    // Another day, or another route, starts again.
+    expect(await recordView(client, { route: "/new", mobile: false }, NOW + DAY)).toBe(true);
+    expect(await recordView(client, { route: "/explorer", mobile: false }, NOW)).toBe(true);
+  });
+
   it("keeps one row per UTC day and route with a mobile count", async () => {
     await recordView(client, { route: "/explorer", mobile: false }, NOW);
     await recordView(client, { route: "/explorer", mobile: true }, NOW + 1_000);

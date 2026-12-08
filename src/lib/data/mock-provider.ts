@@ -1,4 +1,4 @@
-import type { DataProvider } from "@/lib/data/provider";
+import type { DataProvider, TokenIdCheck } from "@/lib/data/provider";
 import { MOCK_MARKET } from "@/lib/mock/market";
 import { RESEARCH_RUNS } from "@/lib/mock/research";
 import { SIGNALS, tradesFor } from "@/lib/mock/signals";
@@ -38,6 +38,14 @@ export const mockProvider: DataProvider = {
   async getStatus() {
     // Simulated data is never stale or partial.
     return { stale: false, partial: false, asOf: null };
+  },
+
+  async getNewListingsStatus() {
+    return { stale: false, partial: false, asOf: null };
+  },
+
+  async checkTokenIds(ids: readonly string[]) {
+    return ids.map((id): TokenIdCheck => (TOKEN_BY_SLUG.has(id) ? "known" : "unknown"));
   },
 
   async getTrades(tokenId: string) {

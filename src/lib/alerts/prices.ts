@@ -28,7 +28,9 @@ export const MAX_MINTS_PER_RUN = 300;
 export const QUOTE_MAX_AGE_MS = 10 * 60_000;
 export const PRICE_REVALIDATE_SECONDS = 60;
 const CONCURRENCY = 4;
-const TIMEOUT_MS = 10_000;
+export const TIMEOUT_MS = 10_000;
+/** No call starts with less than this left before the deadline (its timeout would be useless). */
+export const MIN_CALL_MS = 1_000;
 
 export interface QuotePlan {
   coinIds: string[];
@@ -155,7 +157,10 @@ export interface QuoteFetch {
 }
 
 export interface FetchQuotesOptions {
-  /** No new call starts at or after this time (per `clock`). */
+  /**
+   * Every call ends by this time (per `clock`): none starts with less than
+   * MIN_CALL_MS left, and each call's timeout is the time left (≤ TIMEOUT_MS).
+   */
   deadline?: number;
   /** Real clock for the deadline (tests). */
   clock?: () => number;
@@ -213,6 +218,8 @@ function fresh(fetchedAt: string, now: number): boolean {
 export async function fetchQuotes(client: CoinGeckoClient, plan: QuotePlan, now = Date.now(), options: FetchQuotesOptions = {}): Promise<QuoteFetch> {
   const clock = options.clock ?? Date.now;
   const deadline = options.deadline;
+  /** Per-call timeout: never past the deadline. */
+  const timeoutMs = () => (deadline === undefined ? TIMEOUT_MS : Math.max(MIN_CALL_MS, Math.min(TIMEOUT_MS, deadline - clock())));
   const tasks: Array<() => Promise<Map<string, Quote>>> = [];
   for (const batch of coinBatches(plan.coinIds)) {
     // Validated again here: nothing but a coin id reaches the query string.
@@ -222,7 +229,7 @@ export async function fetchQuotes(client: CoinGeckoClient, plan: QuotePlan, now 
       const result = await client.get<unknown>(
         "/simple/price",
         { ids: ids.join(","), vs_currencies: "usd", include_24hr_change: true },
-        { revalidateSeconds: PRICE_REVALIDATE_SECONDS, timeoutMs: TIMEOUT_MS },
+        { revalidateSeconds: PRICE_REVALIDATE_SECONDS, timeoutMs: timeoutMs() },
       );
       return fresh(result.fetchedAt, now) ? parseSimplePrice(result.data, ids) : new Map();
     });
@@ -235,10 +242,10 @@ export async function fetchQuotes(client: CoinGeckoClient, plan: QuotePlan, now 
       const result = await client.get<unknown>(
         `/onchain/simple/networks/solana/token_price/${mints.join(",")}`,
         { include_24hr_price_change: true },
-        { revalidateSeconds: PRICE_REVALIDATE_SECONDS, timeoutMs: TIMEOUT_MS },
+        { revalidateSeconds: PRICE_REVALIDATE_SECONDS, timeoutMs: timeoutMs() },
       );
       return fresh(result.fetchedAt, now) ? parseOnchainPrice(result.data, mints) : new Map();
     });
   }
-  return runBatches(tasks, CONCURRENCY, () => deadline === undefined || clock() < deadline);
+  return runBatches(tasks, CONCURRENCY, () => deadline === undefined || clock() + MIN_CALL_MS <= deadline);
 }

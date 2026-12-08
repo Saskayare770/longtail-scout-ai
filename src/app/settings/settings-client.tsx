@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PageIntro } from "@/components/ui/page-intro";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -84,6 +84,38 @@ export function SettingsClient({ sectors }: { sectors: Sector[] }) {
   const syncFailing = user !== null && syncStatus === "error";
   const { push } = useToast();
   const [active, setActive] = useState<(typeof SECTIONS)[number]["id"]>("currency");
+  // "Reset all" asks first: it wipes every preference and, when signed in, syncs that to every device.
+  const [confirmReset, setConfirmReset] = useState(false);
+  const resetRef = useRef<HTMLButtonElement>(null);
+  const keepRef = useRef<HTMLButtonElement>(null);
+  const confirmShown = useRef(false);
+  const panelRef = useRef<HTMLElement>(null);
+
+  // Focus follows the inline confirm: onto "Keep" when it opens, back to "Reset all" when it closes.
+  useEffect(() => {
+    if (confirmReset) {
+      confirmShown.current = true;
+      keepRef.current?.focus();
+    } else if (confirmShown.current) {
+      confirmShown.current = false;
+      resetRef.current?.focus();
+    }
+  }, [confirmReset]);
+
+  const chooseSection = (id: (typeof SECTIONS)[number]["id"]) => {
+    setActive(id);
+    // Below lg the panel sits under the section list, often below the fold: bring it into view and move
+    // focus to it so the change is not invisible. From lg up it sits beside the list, so focus stays put.
+    if (typeof window.matchMedia !== "function" || !window.matchMedia("(max-width: 1023.98px)").matches) return;
+    const reduceMotion =
+      document.documentElement.dataset.reducedMotion === "true" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.requestAnimationFrame(() => {
+      const panel = panelRef.current;
+      if (!panel) return;
+      panel.focus({ preventScroll: true });
+      panel.scrollIntoView?.({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+    });
+  };
 
   const toggleSector = (sector: Sector) => {
     const next = preferences.scanner.sectors.includes(sector)
@@ -101,24 +133,39 @@ export function SettingsClient({ sectors }: { sectors: Sector[] }) {
         title="Configure the terminal"
         description={
           user
-            ? "Preferences are saved to your account and follow you to every device where you sign in. Market data is read-only: nothing is traded or signed."
-            : "Preferences are saved in this browser. Sign in to keep them on every device. Market data is read-only: nothing is traded or signed."
+            ? "Preferences are saved to your account and follow you to every device where you sign in. Market data is read-only: nothing is ever traded, and wallet sign-in only signs a text message, never a transaction."
+            : "Preferences are saved in this browser. Sign in to keep them on every device. Market data is read-only: nothing is ever traded, and wallet sign-in only signs a text message, never a transaction."
         }
         actions={
           <>
             <Badge tone={syncFailing || !user ? "amber" : "mint"} size="sm" mono>
               {!user ? "this browser" : syncFailing ? "not synced yet" : "synced"}
             </Badge>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                reset();
-                push({ title: "Preferences reset to defaults", tone: "info" });
-              }}
-            >
-              Reset all
-            </Button>
+            {confirmReset ? (
+              <span role="group" aria-label="Confirm reset" className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-muted">
+                  Reset every preference to its default{user ? " on all your devices" : " in this browser"}?
+                </span>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={() => {
+                    reset();
+                    setConfirmReset(false);
+                    push({ title: "Preferences reset to defaults", tone: "info" });
+                  }}
+                >
+                  Reset all
+                </Button>
+                <Button ref={keepRef} size="sm" variant="ghost" onClick={() => setConfirmReset(false)}>
+                  Keep
+                </Button>
+              </span>
+            ) : (
+              <Button ref={resetRef} size="sm" variant="ghost" onClick={() => setConfirmReset(true)}>
+                Reset all…
+              </Button>
+            )}
           </>
         }
       />
@@ -130,7 +177,7 @@ export function SettingsClient({ sectors }: { sectors: Sector[] }) {
               <button
                 key={section.id}
                 type="button"
-                onClick={() => setActive(section.id)}
+                onClick={() => chooseSection(section.id)}
                 aria-current={active === section.id ? "true" : undefined}
                 className={cn(
                   "flex h-8 w-full items-center rounded-md px-2.5 text-left text-[11.5px] transition-colors",
@@ -145,6 +192,13 @@ export function SettingsClient({ sectors }: { sectors: Sector[] }) {
           </nav>
         </Card>
 
+        {/* Focus target for the section buttons on phones; scroll-mt keeps its top clear of the sticky header. */}
+        <section
+          ref={panelRef}
+          tabIndex={-1}
+          aria-label={`${SECTIONS.find((section) => section.id === active)?.label ?? "Settings"} settings`}
+          className="min-w-0 scroll-mt-20 rounded-xl"
+        >
         <Card className="min-w-0">
           <div className="border-b border-line p-3.5">
             <CardHeader
@@ -353,6 +407,7 @@ export function SettingsClient({ sectors }: { sectors: Sector[] }) {
             ) : null}
           </div>
         </Card>
+        </section>
       </div>
     </div>
   );

@@ -38,8 +38,9 @@ export function PageSkeleton() {
           </div>
         </div>
       </div>
+      {/* Neutral wording: the same skeleton shows while the simulated dataset loads. */}
       <p className="text-center text-[11px] text-dim" aria-hidden>
-        Loading live market data — the first load after a restart can take up to 20 seconds.
+        Loading market data — a first load can take up to 20 seconds.
       </p>
     </div>
   );

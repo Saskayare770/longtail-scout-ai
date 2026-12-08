@@ -35,6 +35,21 @@ function maskEmail(email: string): string {
   return `${user.slice(0, 1)}${"*".repeat(Math.max(1, user.length - 1))}@${domain}`;
 }
 
+/**
+ * What may be logged about a failed send: nodemailer's error code and the
+ * SMTP status only. Its message can quote the recipient address (and the
+ * server's reply), so it is never logged.
+ */
+export function mailFailureSummary(error: unknown): string {
+  const value = typeof error === "object" && error !== null ? (error as { code?: unknown; responseCode?: unknown }) : {};
+  const code = typeof value.code === "string" && /^[A-Z][A-Z0-9_]{0,31}$/.test(value.code) ? value.code : "unknown";
+  const status = typeof value.responseCode === "number" && Number.isInteger(value.responseCode) ? value.responseCode : null;
+  return status === null ? `code ${code}` : `code ${code}, SMTP ${status}`;
+}
+
+/** SMTP timeouts, so a stalled mail server cannot hold the sign-in request past its maxDuration. */
+export const SMTP_TIMEOUTS = { connectionTimeout: 8_000, greetingTimeout: 8_000, socketTimeout: 15_000 } as const;
+
 let transport: Transporter | null = null;
 
 export async function sendLoginCode(email: string, code: string): Promise<"sent" | "logged"> {
@@ -51,6 +66,7 @@ export async function sendLoginCode(email: string, code: string): Promise<"sent"
     port: Number(process.env.SMTP_PORT) || 465,
     secure: (Number(process.env.SMTP_PORT) || 465) === 465,
     auth: { user, pass },
+    ...SMTP_TIMEOUTS,
   });
   const from = process.env.MAIL_FROM?.trim() || `Longtail Scout <${user}>`;
   await transport.sendMail({

@@ -67,10 +67,24 @@ export function formatMoney(valueUsd: number, currency: Currency, options: Money
   return `${sign}${symbol}${separator}${body}`;
 }
 
-/** Price with automatic precision — $0.00000412 vs $182.40. */
+/**
+ * Decimals for a price in SOL, by magnitude: token prices in SOL are about
+ * 100–200× smaller than in USD, so a fixed 4 decimals showed most long-tail
+ * tokens (BONK ≈ ◎ 0.0000001) as ◎ 0.0000. Tiny prices keep four
+ * significant digits, up to 12 decimals.
+ */
+function solPriceDecimals(abs: number): number {
+  if (!Number.isFinite(abs) || abs === 0 || abs >= 1000) return 2;
+  if (abs >= 1) return 4;
+  if (abs >= 0.01) return 6;
+  if (abs >= 0.0001) return 8;
+  return Math.min(12, Math.ceil(-Math.log10(abs)) + 3);
+}
+
+/** Price with automatic precision — $0.00000412 vs $182.40, ◎ 0.0000001100 vs ◎ 1.0000. */
 export function formatPrice(valueUsd: number, currency: Currency): string {
   const converted = convertFromUsd(valueUsd, currency);
-  if (currency === "SOL") return formatMoney(valueUsd, currency, { decimals: 4 });
+  if (currency === "SOL") return formatMoney(valueUsd, currency, { decimals: solPriceDecimals(Math.abs(converted)) });
   const abs = Math.abs(converted);
   let decimals: number;
   if (abs >= 1000) decimals = 2;

@@ -1,6 +1,6 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 import { createClient, type Client } from "@libsql/client";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { base58Decode, sha256Hex, sixDigitCode, verifySolanaSignature } from "@/lib/auth/crypto";
 import {
   CODE_TTL_MS,
@@ -23,6 +23,7 @@ import {
   storeLoginCode,
   storeWalletNonce,
   unlinkIdentity,
+  updateName,
   userForSession,
 } from "@/lib/auth/store";
 import { migrate } from "@/lib/db/schema";
@@ -289,6 +290,53 @@ describe("account store", () => {
     expect((await getUserById(client, a.user.id))?.avatarUrl).toBe(`/api/avatar/${a.user.id}?v=${now}`);
     await setAvatar(client, a.user.id, null, null, now + 1);
     expect(await getAvatar(client, a.user.id)).toBeNull();
+  });
+
+  it("writes synced data only when it changed, and never for an account that is gone", async () => {
+    const account = await signInWith(client, { email: "a@example.com" }, null, now);
+    if (!account.ok) throw new Error("expected account");
+    const json = JSON.stringify([{ tokenId: "bonk" }]);
+    expect(await putUserData(client, account.user.id, "watchlist", json, now)).toBe(true);
+    expect(await putUserData(client, account.user.id, "watchlist", json, now + 1_000)).toBe(false);
+    expect((await getUserData(client, account.user.id)).watchlist?.updatedAt).toBe(now);
+    expect(await putUserData(client, account.user.id, "watchlist", "[]", now + 2_000)).toBe(true);
+    expect((await getUserData(client, account.user.id)).watchlist).toEqual({ data: [], updatedAt: now + 2_000 });
+
+    // A save still in flight when the account is deleted leaves nothing behind.
+    await deleteUser(client, account.user.id);
+    expect(await putUserData(client, account.user.id, "preferences", "{}", now + 3_000)).toBe(false);
+    expect((await client.execute("SELECT COUNT(*) AS n FROM user_data")).rows[0].n).toBe(0);
+  });
+
+  it("skips no-op profile writes", async () => {
+    const account = await signInWith(client, { email: "a@example.com" }, null, now);
+    if (!account.ok) throw new Error("expected account");
+    const id = account.user.id;
+    expect(await updateName(client, id, "Ayaan", now)).toBe(true);
+    expect(await updateName(client, id, "Ayaan", now + 1)).toBe(false);
+    expect(await updateName(client, id, null, now + 2)).toBe(true);
+    expect(await updateName(client, id, null, now + 3)).toBe(false);
+    expect(await setAvatar(client, id, null, null, now + 4)).toBe(false);
+    expect(await setAvatar(client, id, new Uint8Array([0xff, 0xd8, 0xff, 0]), "image/jpeg", now + 5)).toBe(true);
+    expect(await setAvatar(client, id, null, null, now + 6)).toBe(true);
+    expect(await setAvatar(client, id, null, null, now + 7)).toBe(false);
+    // Unlinking an empty slot writes nothing (and reports nothing removed).
+    expect(await unlinkIdentity(client, id, "wallet", now + 8)).toBe(false);
+    const row = await client.execute({ sql: "SELECT updated_at FROM users WHERE id = ?", args: [id] });
+    expect(Number(row.rows[0].updated_at)).toBe(now + 6);
+  });
+
+  it("finds the user of a session in one query, and no user once the account is gone", async () => {
+    const account = await signInWith(client, { email: "a@example.com" }, null, now);
+    if (!account.ok) throw new Error("expected account");
+    const { token } = await createSession(client, account.user.id, now);
+    const execute = vi.spyOn(client, "execute");
+    expect(await userForSession(client, token, now + 1_000)).toMatchObject({ id: account.user.id, email: "a@example.com", avatarUrl: null });
+    expect(execute).toHaveBeenCalledTimes(1);
+    execute.mockRestore();
+    await client.execute("PRAGMA foreign_keys = OFF");
+    await client.execute({ sql: "DELETE FROM users WHERE id = ?", args: [account.user.id] });
+    expect(await userForSession(client, token, now + 2_000)).toBeNull();
   });
 
   it("syncs data per user and deletes everything with the account", async () => {

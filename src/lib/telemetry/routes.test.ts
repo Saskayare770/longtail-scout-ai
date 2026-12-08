@@ -13,6 +13,7 @@ vi.mock("@/lib/db/client", () => ({
 
 import { POST as postError } from "@/app/api/telemetry/error/route";
 import { POST as postView } from "@/app/api/telemetry/view/route";
+import { VIEW_GLOBAL_LIMIT } from "@/lib/telemetry/limits";
 import { migrateTelemetry } from "@/lib/telemetry/schema";
 import { recordServerError, serverErrorReport } from "@/lib/telemetry/server";
 
@@ -119,6 +120,20 @@ describe("POST /api/telemetry/view", () => {
   it("still answers 204 when the database is down", async () => {
     state.dbFails = true;
     expect((await postView(post("/api/telemetry/view", { route: "/" }))).status).toBe(204);
+  });
+
+  it("caps views from everyone together, whatever the number of networks", async () => {
+    vi.resetModules();
+    const { POST: freshView } = await import("@/app/api/telemetry/view/route");
+    const statuses: number[] = [];
+    for (let index = 0; index < VIEW_GLOBAL_LIMIT + 5; index += 1) {
+      const headers = { "x-forwarded-for": `10.${Math.floor(index / 250)}.${index % 250}.1` };
+      statuses.push((await freshView(post("/api/telemetry/view", { route: "/new" }, headers))).status);
+    }
+    expect(statuses.filter((status) => status === 204)).toHaveLength(VIEW_GLOBAL_LIMIT);
+    expect(statuses.slice(VIEW_GLOBAL_LIMIT)).toEqual([429, 429, 429, 429, 429]);
+    const [row] = await rows("SELECT views FROM telemetry_views");
+    expect(Number(row.views)).toBe(VIEW_GLOBAL_LIMIT);
   });
 });
 

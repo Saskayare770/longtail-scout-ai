@@ -170,6 +170,22 @@ describe("formatPrice", () => {
     expect(formatPrice(182.4, "SOL")).toMatch(/^◎ 1\.0000$/);
   });
 
+  it("chooses SOL decimals by magnitude, so long-tail prices never read as ◎ 0.0000", () => {
+    // Fixed table: 1 SOL = $182.40.
+    expect(formatPrice(182.4 * 2_000, "SOL")).toBe("◎ 2,000.00");
+    expect(formatPrice(182.4 * 0.5, "SOL")).toBe("◎ 0.500000");
+    expect(formatPrice(182.4 * 0.00123, "SOL")).toBe("◎ 0.00123000");
+    // BONK-like: $0.00002 ≈ ◎ 0.0000001096 — four significant digits.
+    expect(formatPrice(0.00002, "SOL")).toBe("◎ 0.0000001096");
+    // Far below that, precision stops at 12 decimals instead of growing without bound.
+    expect(formatPrice(182.4 * 1e-14, "SOL")).toBe("◎ 0.000000000000");
+    for (const price of [0, 0.0000001, 1e12, -5, 0.00002]) {
+      const text = formatPrice(price, "SOL");
+      expect(text).not.toMatch(/NaN/);
+      if (price !== 0) expect(text, String(price)).not.toBe("◎ 0.0000");
+    }
+  });
+
   it("never emits NaN", () => {
     for (const price of [0, 0.0000001, 1e12, -5]) {
       expect(formatPrice(price, "USD")).not.toMatch(/NaN/);

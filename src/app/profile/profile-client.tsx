@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { Avatar } from "@/components/account/account-entry";
 import { AuthError, requestJson, resizeToAvatar, uploadAvatar } from "@/components/account/auth-client";
 import { EmailCodeForm, WalletSignIn } from "@/components/account/sign-in-methods";
-import { useSyncStatus } from "@/components/account/sync-control";
+import { pauseAccountSync, useSyncStatus } from "@/components/account/sync-control";
 import { disablePush } from "@/components/alerts/push-client";
 import { leaveAccount, useSession } from "@/components/providers/session-provider";
 import { useToast } from "@/components/providers/toast-provider";
@@ -331,12 +331,15 @@ function DangerCard() {
     if (confirm !== "DELETE" || busy) return;
     setBusy(true);
     setError(null);
+    // Stop saving first: a sync request still running after the deletion could otherwise recreate data for the account.
+    const resumeSync = pauseAccountSync();
     try {
       await requestJson("DELETE", "/api/me", { confirm: "DELETE" });
       // The server already forgot this device; drop the browser's own subscription too.
       await disablePush({ tellServer: false }).catch(() => undefined);
       leaveAccount();
     } catch (caught) {
+      resumeSync();
       setError(messageOf(caught));
       setBusy(false);
     }

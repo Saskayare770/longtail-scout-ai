@@ -11,6 +11,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 afterEach(() => {
   cleanup();
   push.mockReset();
+  vi.unstubAllGlobals();
 });
 
 const TOKENS: PaletteToken[] = [
@@ -98,6 +99,31 @@ describe("CommandPalette", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     expect(push).toHaveBeenCalledWith("/token/zeta-test");
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("loads the token list on first open, for the page's data source", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ tokens: TOKENS }), { status: 200, headers: { "content-type": "application/json" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    render(<CommandPalette onClose={() => {}} source="mock" />);
+    const input = screen.getByRole("combobox", { name: "Search tokens, pages and sectors" });
+    fireEvent.change(input, { target: { value: "zeta" } });
+    expect(await screen.findByRole("option", { name: /ZETA/ })).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]).toEqual(["/api/palette?source=mock", expect.anything()]);
+  });
+
+  it("keeps page navigation and says so when token search is unavailable", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ error: "unavailable" }), { status: 503 })),
+    );
+    render(<CommandPalette onClose={() => {}} source="coingecko" />);
+    const input = screen.getByRole("combobox", { name: "Search tokens, pages and sectors" });
+    fireEvent.change(input, { target: { value: "set" } });
+    expect(await screen.findByText("Token search is unavailable right now. Try again shortly.")).toBeTruthy();
+    expect(screen.getByRole("option", { name: /Settings/ })).toBeTruthy();
   });
 
   it("collapses the listbox when nothing matches", async () => {

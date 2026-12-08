@@ -67,12 +67,15 @@ These keep the app consistent and deterministic. Pull requests that break them w
 - Mock series use the seeded PRNG (`hashString` + `seededRandom` in `src/lib/utils.ts`). Never use `Math.random()` in data modules — it breaks hydration.
 - Currency conversion goes through `convertFromUsd` / `convertToUsd` in `src/lib/currency.ts`: live rates on live data (`src/lib/data/fx.ts`), the fixed demo table on the simulated dataset. Don't read `FX_RATES` directly. USD is the default.
 - Preferences and watchlist use `useSyncExternalStore` against a module-level store plus `localStorage` (`src/components/providers/`). Don't convert them to `useEffect` + `setState`.
+- Keep the upstream cost controls when changing data code: the token-page limit in `src/proxy.ts` (only real router prefetches are exempt), the untracked-mint lookup budget, and the shared CoinGecko pause in `src/lib/data/coingecko/guard.ts`. Never show stale or partial live data as plain "Live".
+- The app runs on serverless hosts, where memory is per instance. Limits that must really hold (sign-in emails, wrong codes, new accounts) are kept in the database (`src/lib/auth/counters.ts`); in-memory windows are only a cheap first line. Deleting expired or old rows belongs in the scheduled cleanup (`src/lib/db/cleanup.ts`), not on the request path. Bump `SCHEMA_VERSION` in `src/lib/db/schema.ts` when a migration changes.
 
 **UI**
 
 - Use the design tokens defined in `@theme` in `src/app/globals.css` (`bg-brand`, `text-accent`, `text-mint`, `bg-glass/[0.05]`, `bg-panel`, `border-line`, …) rather than arbitrary hex values, and check new UI in both the dark and the light theme.
 - Numbers in tables and charts use the `num` class plus `font-mono` so they align.
 - Every new screen needs an entry in `TITLES` in `src/components/layout/app-shell.tsx` and in `NAV_ROUTES` (`src/components/layout/nav-config.ts`). Placement lists decide where it appears: `NAV_PRIMARY` (sidebar), `NAV_MORE` (the sidebar's More menu), `NAV_SECONDARY` (sidebar bottom) and `NAV_MOBILE` (the five-item phone bottom bar). The watchlist lives only in the top bar.
+- The command palette loads its tokens from `GET /api/palette` when first opened; don't pass large lists through the root layout, which ships with every page.
 - Interactive elements smaller than 32px get `pointer-coarse:min-h-9` (or `pointer-coarse:size-9` for icon buttons) so touch targets grow without changing desktop spacing.
 
 **Secrets and data**

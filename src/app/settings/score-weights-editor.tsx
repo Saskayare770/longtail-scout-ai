@@ -43,10 +43,13 @@ export function ScoreWeightsEditor({
         </Field>
       ))}
 
-      <div className="flex flex-wrap items-center gap-2 py-3" aria-live="polite">
-        <Badge tone={validation.valid ? "mint" : "rose"} size="sm" mono>
-          total {Number(validation.total.toFixed(2))}%
-        </Badge>
+      <div className="flex flex-wrap items-center gap-2 py-3">
+        {/* Only the total is live: announcing the whole row (buttons, status text) on every slider step was noisy. */}
+        <span aria-live="polite" aria-atomic="true">
+          <Badge tone={validation.valid ? "mint" : "rose"} size="sm" mono>
+            total {Number(validation.total.toFixed(2))}%
+          </Badge>
+        </span>
         {validation.valid ? (
           <span className="text-[10.5px] text-muted">
             {changed ? "Ready to apply." : isDefaultWeights(saved) ? "Using the default weights." : "Using your custom weights."}

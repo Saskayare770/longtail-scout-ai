@@ -228,7 +228,9 @@ describe("/api/me/alerts", () => {
 });
 
 describe("GET /api/cron/alerts", () => {
-  it("is hidden without CRON_SECRET, needs the bearer secret, and returns the run summary", async () => {
+  const IDLE = { users: 0, tokens: 0, fired: 0, pushed: 0, unconfirmed: 0, capped: 0, failedBatches: 0, deferred: 0 };
+
+  it("is hidden without CRON_SECRET, needs the bearer secret, and answers 503 when the check could not run", async () => {
     vi.stubEnv("CRON_SECRET", "");
     expect((await cronAlerts(request("GET", "/api/cron/alerts"))).status).toBe(404);
     vi.stubEnv("CRON_SECRET", "short");
@@ -239,8 +241,46 @@ describe("GET /api/cron/alerts", () => {
     vi.stubEnv("COINGECKO_API_KEY", "");
     expect((await cronAlerts(request("GET", "/api/cron/alerts"))).status).toBe(401);
     expect((await cronAlerts(request("GET", "/api/cron/alerts", undefined, { authorization: `Bearer ${secret}x` }))).status).toBe(401);
-    const ok = await cronAlerts(request("GET", "/api/cron/alerts", undefined, { authorization: `Bearer ${secret}` }));
-    expect(ok.status).toBe(200);
-    expect(await ok.json()).toEqual({ users: 0, tokens: 0, fired: 0, pushed: 0, unconfirmed: 0, capped: 0, failedBatches: 0, deferred: 0, skipped: "not_live" });
+    expect((await cronAlerts(request("GET", "/api/cron/alerts", undefined, { authorization: secret }))).status).toBe(401);
+    // No live data: the check cannot run, which the scheduler must see as a failure.
+    const notLive = await cronAlerts(request("GET", "/api/cron/alerts", undefined, { authorization: `Bearer ${secret}` }));
+    expect(notLive.status).toBe(503);
+    expect(await notLive.json()).toEqual({ ...IDLE, skipped: "not_live" });
+  });
+
+  it("accepts Vercel Cron's request (Bearer CRON_SECRET, vercel-cron user agent); busy is a normal 200", async () => {
+    const secret = "v".repeat(40);
+    vi.stubEnv("CRON_SECRET", secret);
+    vi.stubEnv("COINGECKO_API_KEY", "test-key-not-real");
+    // Another run holds the lease, so nothing reaches CoinGecko.
+    await client().execute({ sql: "INSERT INTO app_secrets (name, value) VALUES ('alerts_run_lease', ?)", args: [String(Date.now() + 60_000)] });
+    const vercel = await cronAlerts(
+      request("GET", "/api/cron/alerts", undefined, { authorization: `Bearer ${secret}`, "user-agent": "vercel-cron/1.0" }),
+    );
+    expect(vercel.status).toBe(200);
+    expect(await vercel.json()).toEqual({ ...IDLE, skipped: "busy" });
+    // Scheme case and surrounding spaces do not matter.
+    expect((await cronAlerts(request("GET", "/api/cron/alerts", undefined, { authorization: ` bearer  ${secret} ` }))).status).toBe(200);
+  });
+
+  it("runs the cleanup: expired codes, sessions with their devices, and nonces", async () => {
+    const secret = "c".repeat(32);
+    vi.stubEnv("CRON_SECRET", secret);
+    vi.stubEnv("COINGECKO_API_KEY", "");
+    const alice = await signIn("alice@example.com");
+    await subscribe(request("POST", "/api/me/push", { subscription: subscription("live") }));
+    const old = await createSession(client(), alice, Date.now() - 31 * 24 * 3_600_000);
+    await client().execute({
+      sql: "INSERT INTO push_subscriptions (id, user_id, session_id, vapid_key, endpoint, p256dh, auth, created_at) VALUES ('old', ?, ?, 'k', 'https://fcm.googleapis.com/fcm/send/old', 'p', 'a', 0)",
+      args: [alice, sha256Hex(old.token)],
+    });
+    await client().execute("INSERT INTO email_codes (email, code_hash, expires_at, attempts) VALUES ('gone@example.com', 'h', 1, 0)");
+    await client().execute("INSERT INTO wallet_nonces (nonce, address, message, expires_at) VALUES ('n', 'a', 'm', 1)");
+    await cronAlerts(request("GET", "/api/cron/alerts", undefined, { authorization: `Bearer ${secret}` }));
+    const count = async (table: string) => Number((await client().execute(`SELECT COUNT(*) AS n FROM ${table}`)).rows[0].n);
+    expect(await count("email_codes")).toBe(0);
+    expect(await count("wallet_nonces")).toBe(0);
+    expect(await count("sessions")).toBe(1); // the live one
+    expect((await listSubscriptions(client(), alice)).map((row) => row.endpoint.split("/").at(-1))).toEqual(["live"]);
   });
 });

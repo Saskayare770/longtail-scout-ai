@@ -62,9 +62,27 @@ export function isAdvice(text: string): boolean {
 
 /** Fact ids the model sometimes writes into its text, e.g. "[t1.price, t1.change24h]". */
 const INLINE_IDS = /\s*[[(]\s*t\d+\.[A-Za-z0-9]+(?:\s*,\s*t\d+\.[A-Za-z0-9]+)*\s*[\])]/g;
+const FACT_ID = /t\d+\.[A-Za-z0-9]+/g;
 
 function cleanClaimText(value: string): string {
   return value.replace(INLINE_IDS, "").replace(/\s+/g, " ").trim();
+}
+
+/** Valid fact ids cited inline in a piece of text ("… $1.2M [t1.liquidity]."). */
+function inlineCitations(text: string, factIds: ReadonlySet<string>): string[] {
+  const cited = (text.match(INLINE_IDS) ?? []).flatMap((group) => group.match(FACT_ID) ?? []);
+  return [...new Set(cited.filter((id) => factIds.has(id)))];
+}
+
+/**
+ * True when the text states a figure: a number standing on its own ("5",
+ * "1.2M", "12%", "$0.01"), not digits inside a word such as a symbol
+ * ("1INCH") or a period label ("24h").
+ */
+export function statesNumber(text: string): boolean {
+  return /[$€£◎]\s?\d|(?<![\p{L}\p{N}_.])\d+(?:[.,]\d+)*(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_.])\d+(?:[.,]\d+)*[%kKmMbBxX](?![\p{L}\p{N}_])/u.test(
+    text,
+  );
 }
 
 /** Somali takes more characters for the same content, so its caps are higher. */
@@ -88,9 +106,11 @@ export interface ParsedOutput {
 /**
  * Checks the model's JSON: shape, citations that point at real facts, and no
  * advice or predictions. Claims that fail (no valid citation, advice, or
- * longer than the cap — never cut mid-sentence) are dropped and counted;
- * summary sentences with advice are removed, and whole sentences are kept up
- * to the cap. No summary or no surviving claims makes the run invalid.
+ * longer than the cap — never cut mid-sentence) are dropped and counted.
+ * Summary sentences with advice, and summary sentences that state a number
+ * without citing a real fact inline ("… $1.2M [t1.liquidity]."), are removed;
+ * whole sentences are kept up to the cap and inline ids are stripped. No
+ * summary or no surviving claims makes the run invalid.
  */
 export function parseModelOutput(text: string, factIds: ReadonlySet<string>, language: AiLanguage = "en"): ParsedOutput | null {
   let raw: unknown;
@@ -106,8 +126,11 @@ export function parseModelOutput(text: string, factIds: ReadonlySet<string>, lan
   let dropped = 0;
   const kept: string[] = [];
   let length = 0;
-  for (const sentence of sentences(cleanClaimText(record.summary))) {
-    if (isAdvice(sentence)) {
+  // Split before the inline ids are stripped, so each sentence keeps its own citations.
+  for (const withIds of sentences(record.summary.replace(/\s+/g, " "))) {
+    const sentence = cleanClaimText(withIds);
+    if (!sentence) continue;
+    if (isAdvice(sentence) || (statesNumber(sentence) && inlineCitations(withIds, factIds).length === 0)) {
       dropped += 1;
       continue;
     }
