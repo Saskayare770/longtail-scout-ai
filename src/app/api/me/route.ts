@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { clearSessionCookie, getCurrentUser, sessionToken } from "@/lib/auth/session";
+import { clearSessionCookie, getCurrentUser, getCurrentUserStrict, sessionToken } from "@/lib/auth/session";
 import { deleteOtherSessions, deleteUser, getUserById, unlinkIdentity, updateName } from "@/lib/auth/store";
 import { normaliseName } from "@/lib/auth/validate";
 import { db } from "@/lib/db/client";
@@ -8,9 +8,17 @@ import { jsonError, jsonOk, readJsonRequest } from "@/lib/http/request";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** GET /api/me — the signed-in user, or { user: null }. */
+/**
+ * GET /api/me — the signed-in user, or { user: null } when signed out. A 503
+ * means the account could not be checked (slow or unavailable database), which
+ * is not the same as signed out.
+ */
 export async function GET() {
-  return jsonOk({ user: await getCurrentUser() });
+  try {
+    return jsonOk({ user: await getCurrentUserStrict() });
+  } catch {
+    return jsonError(503, "Your account could not be checked right now. Try again shortly.");
+  }
 }
 
 /**

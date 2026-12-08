@@ -116,13 +116,41 @@ describe("push subscription owner", () => {
     expect(browser.current).toBeNull();
   });
 
-  it("signed out with a subscription on this browser: unsubscribes and forgets the owner", async () => {
+  it("signed out with a subscription on this browser: unsubscribes and forgets the owner once the server confirms", async () => {
     await enablePush("user-a");
     fetchMock.mockClear();
+    fetchMock.mockImplementation(async (url: string) => (url === "/api/me" ? Response.json({ user: null }) : Response.json({ ok: true })));
     await resyncPush(null);
     expect(browser.current).toBeNull();
     expect(window.localStorage.getItem(PUSH_OWNER_KEY)).toBeNull();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(calls("GET", "/api/me")).toHaveLength(1);
+    expect(postedEndpoints()).toEqual([]);
+  });
+
+  it("a page that only looked signed out (slow account lookup) keeps and re-registers the owner's device", async () => {
+    await enablePush("user-a");
+    fetchMock.mockClear();
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === "/api/me") return Response.json({ user: { id: "user-a" } });
+      if (url === "/api/push/key") return Response.json({ publicKey: encode(serverKey) });
+      return Response.json({ ok: true });
+    });
+    await resyncPush(null);
+    expect(browser.current).not.toBeNull();
+    expect(window.localStorage.getItem(PUSH_OWNER_KEY)).toBe("user-a");
+    expect(postedEndpoints()).toEqual(["https://push.example/new"]);
+  });
+
+  it("leaves the device alone when the account can't be checked (server error or offline)", async () => {
+    await enablePush("user-a");
+    fetchMock.mockClear();
+    fetchMock.mockImplementation(async (url: string) =>
+      url === "/api/me" ? Response.json({ error: "busy" }, { status: 503 }) : Response.json({ ok: true }),
+    );
+    await resyncPush(null);
+    expect(browser.current).not.toBeNull();
+    expect(window.localStorage.getItem(PUSH_OWNER_KEY)).toBe("user-a");
+    expect(postedEndpoints()).toEqual([]);
   });
 
   it("keeps the owner when the browser refuses to unsubscribe, so the next load tries again", async () => {

@@ -81,6 +81,17 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
   }
 }
 
+/**
+ * Like getCurrentUser(), but a slow or failing database throws instead of
+ * reading as "signed out". For API callers that must tell the two apart (the
+ * browser only drops a device's notifications after a confirmed sign-out).
+ */
+export async function getCurrentUserStrict(): Promise<SessionUser | null> {
+  const token = await sessionToken();
+  if (!token) return null;
+  return withDeadline((async () => userForSession(await db(), token))(), 8_000);
+}
+
 function cookieOptions() {
   return { httpOnly: true, sameSite: "lax" as const, secure: process.env.NODE_ENV === "production", path: "/" };
 }

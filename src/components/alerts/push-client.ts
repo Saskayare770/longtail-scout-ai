@@ -257,6 +257,19 @@ export async function sendTestPush(): Promise<{ sent: number; failed: number }> 
  *
  * Never asks for permission and never throws.
  */
+/** The signed-in user id according to the server: a string, null when signed out, undefined when it can't be told. */
+async function currentUserId(): Promise<string | null | undefined> {
+  try {
+    const response = await fetch("/api/me", { cache: "no-store" });
+    if (!response.ok) return undefined;
+    const data = (await response.json()) as { user?: { id?: unknown } | null };
+    if (data.user === null) return null;
+    return typeof data.user?.id === "string" ? data.user.id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function resyncPush(userId: string | null): Promise<void> {
   if (!pushSupported()) return;
   try {
@@ -264,6 +277,13 @@ export async function resyncPush(userId: string | null): Promise<void> {
     let subscription = (await reg?.pushManager.getSubscription()) ?? null;
     if (!reg || !subscription) return;
 
+    if (userId === null && readOwner() !== null) {
+      // The page can render signed out when the account lookup was merely slow (it gives up after
+      // 1.5 s). Ask again before dropping the owner's device: only a confirmed sign-out unsubscribes.
+      const confirmed = await currentUserId();
+      if (confirmed === undefined) return; // couldn't tell (offline / server error): leave it alone
+      if (confirmed !== null) userId = confirmed;
+    }
     if (userId === null || readOwner() !== userId) {
       if (await unsubscribeLocally(subscription)) writeOwner(null);
       return;
