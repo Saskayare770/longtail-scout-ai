@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import {
+  MORE_ROUTES,
+  NAV_ALL,
+  NAV_MOBILE,
+  NAV_MORE,
+  NAV_PRIMARY,
+  NAV_SECONDARY,
+  isNavActive,
+} from "@/components/layout/nav-config";
+
+describe("nav-config", () => {
+  it("keeps a unique G shortcut for every route, including ones outside the sidebar", () => {
+    const keys = NAV_ALL.map((item) => item.shortcut.split(" ")[1].toLowerCase());
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(NAV_ALL.map((item) => item.href).sort()).toEqual(
+      ["/", "/explorer", "/new", "/research", "/scanner", "/settings", "/watchlist"].sort(),
+    );
+  });
+
+  it("lists the desktop sidebar items in the agreed order", () => {
+    expect(NAV_PRIMARY.map((item) => item.label)).toEqual(["Overview", "Token Explorer", "AI Research", "New"]);
+    expect(NAV_MORE.map((item) => item.href)).toEqual(["/scanner"]);
+    expect(NAV_SECONDARY.map((item) => item.href)).toEqual(["/settings"]);
+    expect(MORE_ROUTES).toEqual(expect.arrayContaining(["/scanner", "/login", "/profile"]));
+    // Watchlist lives in the top bar, not the sidebar.
+    expect([...NAV_PRIMARY, ...NAV_MORE, ...NAV_SECONDARY].some((item) => item.href === "/watchlist")).toBe(false);
+  });
+
+  it("lists the mobile bottom bar in the agreed order with short visible labels", () => {
+    expect(NAV_MOBILE.map((item) => item.href)).toEqual(["/", "/explorer", "/research", "/new", "/settings"]);
+    expect(NAV_MOBILE.map((item) => item.shortLabel ?? item.label)).toEqual(["Overview", "Explorer", "AI Research", "New", "Settings"]);
+    // The accessible name contains the visible label.
+    for (const item of NAV_MOBILE) expect(item.label).toContain(item.shortLabel ?? item.label);
+  });
+
+  it("matches the current page and its children, with / matching only itself", () => {
+    expect(isNavActive("/", "/")).toBe(true);
+    expect(isNavActive("/explorer", "/")).toBe(false);
+    expect(isNavActive("/scanner", "/scanner")).toBe(true);
+    expect(isNavActive("/scanner/x", "/scanner")).toBe(true);
+    expect(isNavActive("/scannerx", "/scanner")).toBe(false);
+  });
+});

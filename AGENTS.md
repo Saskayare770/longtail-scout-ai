@@ -7,7 +7,7 @@ AI coding agents read this file before every change. Add anything they should al
 Independent project for an AI-powered Solana token discovery dashboard. Nothing here is shared with other projects. Never connect this repository to, merge it with, or push it to another project's repository.
 
 - **Stack:** Next.js 16.5 (App Router, Turbopack) · React 19 · TypeScript strict · Tailwind CSS 4 · Recharts 3 · custom SVG icons (no icon library) · Bun 1.4.5 as package manager (`bun.lock`).
-- **Phase:** 1–4 done; phase 3 (live CoinGecko data) complete, plus a New on Solana feed (CoinGecko new pools + DexScreener). Phase 5 (AI research with Gemini) is in; no auth or database yet (phase 6).
+- **Phase:** 1–5 done (live CoinGecko data, a New feed with DexScreener, AI research with Gemini + Groq backup). Phase 6 (accounts: email code + Solana wallet sign-in, profile, cross-device sync, libSQL database) is in. Not hosted yet; delivered alerts come later.
 
 ## Architecture rules
 
@@ -32,12 +32,12 @@ Independent project for an AI-powered Solana token discovery dashboard. Nothing 
 ## Conventions
 
 - Numbers in tables and charts use the `num` class plus `font-mono` for alignment.
-- Every new screen needs an entry in `TITLES` in `src/components/layout/app-shell.tsx` and in `NAV_PRIMARY`/`NAV_SECONDARY` if it should be navigable.
+- Every new screen needs an entry in `TITLES` in `src/components/layout/app-shell.tsx` and in `NAV_ROUTES` (`src/components/layout/nav-config.ts`). Placement lists decide where it shows: `NAV_PRIMARY` (sidebar: Overview, Token Explorer, AI Research, New), `NAV_MORE` (sidebar More menu: Scanner, plus the account entry and theme toggle), `NAV_SECONDARY` (Settings) and `NAV_MOBILE` (phone bottom bar: Overview, Explorer, AI Research, New, Settings). On phones Scanner, profile and theme sit in Settings' "Account & app" group. The watchlist lives only in the top bar (star + count), never in the sidebar, bottom bar or Settings (owner decision, 2026-12-08).
 - Keep `npx tsc --noEmit` clean before finishing.
 
 ## Verified
 
-- `/`, `/explorer`, `/scanner`, `/new`, `/research`, `/watchlist`, `/settings`, `/token/[slug]` all render 200. Unknown slugs hit `token/[slug]/not-found.tsx` with a 404.
+- `/`, `/explorer`, `/scanner`, `/new`, `/research`, `/watchlist`, `/settings`, `/login`, `/token/[slug]` all render 200; `/profile` redirects to `/login` when signed out. Email-code sign-in, profile name/photo and watchlist sync across a cleared browser were checked end to end in `next dev` (2026-12-08). Unknown slugs hit `token/[slug]/not-found.tsx` with a 404.
 - Production build passes; all 9 routes compile.
 - Route checks were HTTP status + SSR HTML inspection plus a localStorage contract probe. The screenshots in `artifacts/` were captured from `next dev`.
 
@@ -54,11 +54,24 @@ Independent project for an AI-powered Solana token discovery dashboard. Nothing 
 - Upstream data is time-stamped with `observedAt` (the response's Date minus Age), so a response replayed from Next's fetch cache shows when it was really produced. Work left running after a page stops waiting goes through `keepAlive()` / `after()` so serverless hosts don't kill it.
 - `robots.ts` disallows `/token/` (every token page costs API calls); `sitemap.ts` lists the static screens and stays empty until `SITE_URL` is set.
 - Keyboard: `G` + the second key of each nav item's `shortcut` navigates (app-shell); keep the hints in `nav-config.ts` and the handler in sync.
-- AI research (`src/lib/ai/`, `POST /api/research`): Gemini free tier, pinned model `gemini-3.5-flash-lite`, key only in `GEMINI_API_KEY` (server, header `x-goog-api-key`). Only the allow-listed public facts from `buildFactSheet` are sent — never creator-written descriptions or links, never anything about the visitor; names and symbols go through `cleanText`. The model must cite fact ids; `parseModelOutput` drops uncited claims and advice/predictions, and a run that fails validation is not shown. Sources, coverage and unknowns are computed by the app, never by the model. Limits live in `src/lib/ai/limits.ts` (5 runs/hour per hashed visitor — IPv6 grouped by /64 — 300/day, concurrency 2, pause after a provider 429, 15-minute cache); runs that fail before reaching the model are refunded. The route checks Content-Length and reads at most 4 KB. The advice filter (`isAdvice`, English + Somali) is best effort; never promise it catches everything. `/research?tokens=` looks up at most one unlisted token and is rate-limited in `src/proxy.ts` like token pages. Bump `PROMPT_VERSION` when rules or schema change. Unit tests never call Gemini.
+- AI research (`src/lib/ai/`, `POST /api/research`): Gemini free tier, pinned model `gemini-3.5-flash-lite`, key only in `GEMINI_API_KEY` (server, header `x-goog-api-key`). Groq is the backup (decision 2026-12-08): `src/lib/ai/groq.ts`, model `openai/gpt-oss-120b`, key only in `GROQ_API_KEY` (header `Authorization: Bearer`). `providerOrder` sends EEA/UK/CH visitors (country header) to Groq only, everyone else Gemini then Groq; the backup is tried only for rate limits, outages, timeouts, blocks or empty answers — a run that fails validation is final. Each provider is paused on its own 429. Only the allow-listed public facts from `buildFactSheet` are sent — never creator-written descriptions or links, never anything about the visitor; names and symbols go through `cleanText`. The model must cite fact ids; `parseModelOutput` drops uncited claims and advice/predictions, and a run that fails validation is not shown. Sources, coverage and unknowns are computed by the app, never by the model. Limits live in `src/lib/ai/limits.ts` (5 runs/hour per hashed visitor — IPv6 grouped by /64 — 300/day, concurrency 2, pause after a provider 429, 15-minute cache); runs that fail before reaching the model are refunded. The route checks Content-Length and reads at most 4 KB. The advice filter (`isAdvice`, English + Somali) is best effort; never promise it catches everything. `/research?tokens=` looks up at most one unlisted token and is rate-limited in `src/proxy.ts` like token pages. Bump `PROMPT_VERSION` when rules or schema change. Unit tests never call Gemini or Groq.
 - Loading screens (`PageSkeleton`) live in the list pages' own `loading.tsx` (the Overview page sits in the `(overview)` route group for that). Never add a `loading.tsx` at the app root or above `/token/[slug]`: streaming would send HTTP 200 before an unknown slug can return its 404.
 - `next.config.ts` sends baseline security headers and disables `X-Powered-By`. `X-Frame-Options` / `frame-ancestors` apply in production only, because dev previews embed the app in an iframe. A full CSP waits for real providers and auth.
 - `priceSeries` (`src/lib/selectors.ts`) uses a geometric path that ends exactly at the quoted price. A linear path went negative for weekly gains above ~80% and flattened the chart.
 - Vitest config is `vitest.config.mts` (ESM), which keeps Vite's config loader warning-free.
+
+## Accounts (phase 6)
+
+- Owner decisions (2026-12-08): sign-up/sign-in by 6-digit email code or Solana wallet signature; profile with name and photo; watchlist, preferences and research history follow the account to every device. Codes are mailed from a Gmail account created only for the app (app password in `SMTP_USER`/`SMTP_PASS`), never the owner's personal Gmail.
+- Database: libSQL via `src/lib/db/client.ts` (server-only). `LIBSQL_URL`/`LIBSQL_AUTH_TOKEN` when set, otherwise `data/app.db` (gitignored). Schema and migrations in `src/lib/db/schema.ts`; all SQL uses bound parameters. A hosted (serverless) deploy needs a remote libSQL database.
+- Sessions: random token in the httpOnly, SameSite=Lax cookie from `sessionCookieName()` (`__Host-ltsai_session` in production, Secure; `ltsai_session` in dev). The cookie lives 400 days but the database decides: 30 days, sliding daily; it stores only the token's sha256. `getCurrentUser()` gives up after 1.5 s (signed out, not an error). Removing a sign-in method or "Sign out everywhere" (`POST /api/auth/logout {everywhere:true}`) ends the user's other sessions. The root layout resolves the user on the server (`getCurrentUser()`, null if the database is down) and passes it to `SessionProvider`; there is no client-side token.
+- Email codes: `crypto.randomInt`, HMAC-SHA256 with `AUTH_SECRET` (≥32 chars), 10 minutes, 5 wrong tries then deleted, single use; checks and use are single atomic statements. Order is generate → send → store, so a failed send never replaces a pending code. Caps (per process): 10/h per network, 5/h and 15/24h per email, 100/h and 400/24h site-wide sends (Gmail limits; failed sends are refunded), 20 wrong tries per email per 24h. `/api/auth/email/start` answers the same whether or not an account exists. Codes are printed to the terminal only when `AUTH_DEV_CODES=true`, `SITE_URL` is unset and the build is not production. Never log a code, token or full email.
+- Wallet sign-in: the server issues a nonce and the exact message (5 minutes, single use, bound to the address, consumed atomically). The domain in the message comes only from `siteOrigin()` (`SITE_URL`, else localhost/127.0.0.1/[::1]/`FREECODE_PREVIEW_HOST` in local runs) — never from request headers, or another site could get a signable message for this one; the wallet only calls `signMessage` — never a transaction; Ed25519 is verified with Node crypto.
+- The verify routes take `intent`: "signin" (default) starts a fresh session for that email's/wallet's own account; "link" (profile only, needs a session) fills an empty slot on the current account — 409 if it belongs to another account or the slot holds a different value. New accounts are capped at 200/hour. Shared logic: `src/app/api/auth/finish.ts`. Unlinking never removes the last sign-in method. Deleting the account removes the user, sessions and synced data.
+- Every JSON route goes through `readJsonRequest` (`src/lib/http/request.ts`: same-origin, JSON content type, Content-Length check, capped read). With `SITE_URL` set, `sameOrigin` requires that exact Origin. API routes are outside the proxy matcher, so they carry their own limits (`src/lib/auth/limits.ts`, per process; LRU eviction, never a full reset). Visitor addresses come from `clientIp()` (right-most X-Forwarded-For entry, or `TRUSTED_PROXY_HOPS` from the right; IPv4-mapped IPv6 unwrapped), shared with `src/proxy.ts` and AI research.
+- Avatars: resized in the browser to 256px WebP/JPEG (metadata dropped), ≤256 KB, type sniffed from magic bytes, served by `/api/avatar/[id]` with `nosniff` and `default-src 'none'; sandbox`.
+- Sync (`src/components/account/account-sync.tsx` + `sync-control.ts`): localStorage `ltsai.sync.v1` records whose data the browser holds (`owner`) and which kinds changed here without a confirmed save (`dirty`). On every signed-in load: anonymous data is merged into the account once (account preferences win; watchlists/histories unioned); the account's own data is replaced by the account copy unless marked dirty (so deletions on another device stick); another account's leftovers are never uploaded. Saving starts only after the account copy was read, retries with backoff, and keeps kinds dirty until the server confirms. Sign-out flushes, pauses sync, ends the session (throws if that fails), clears the synced stores and reloads; account deletion clears the same way. Stored preferences and watchlists are validated field by field (`mergePreferences`, watchlist `parse`). Synced kinds and size caps live in `DATA_KINDS` in `src/lib/auth/store.ts`.
+- Provider names stay out of the UI (owner decision, 2026-12-08). The one exception is the footer credit "Data: CoinGecko · DexScreener" required by the data terms. Link labels are "Chart" / "Market page"; fact sources are "Market data" / "Pair data"; the research UI does not show model names.
 
 ## Commands
 
@@ -82,8 +95,8 @@ unconditionally.
 
 - TypeScript: clean (`tsc --noEmit`)
 - ESLint: clean at repo root (`npx eslint .`)
-- Tests: 191 passing across score, format, selectors, CoinGecko client, normaliser, derivations, coin-list helpers and the DexScreener client/normaliser
-- Build: 9 routes, all dynamic (they read the data-source cookie)
+- Tests: 351 passing (33 files) across score, format, selectors, data clients and normalisers, AI research (Gemini, Groq, provider order, validation), navigation, research UI, account store/crypto, sync merges and the sign-in redirect guard
+- Build: all routes dynamic (they read the data-source and session cookies)
 - CI: `.github/workflows/ci.yml` runs typecheck, lint, test and build on every push/PR to `main`
 - Scope: no CoinGecko calls, no other project touched
 - Licence: MIT (`LICENSE`). Repo is open source; keep it that way. Don't change
@@ -96,3 +109,11 @@ unconditionally.
   `longtail-scout-ai` repository. Pushing and publishing need the owner's
   explicit approval.
 
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

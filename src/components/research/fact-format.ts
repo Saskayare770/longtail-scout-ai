@@ -40,6 +40,25 @@ export function factChipText(fact: Pick<AiFact, "id" | "label" | "value" | "unit
   return `${fact.label} = ${formatFactValue(fact)}`;
 }
 
+/**
+ * Provider names in source labels → neutral wording, so the UI never names a
+ * data provider (the footer carries the required attribution). Longer phrases
+ * first, so "CoinGecko market and on-chain data" does not become "Market data
+ * market and on-chain data".
+ */
+const NEUTRAL_SOURCES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bCoinGecko market and on-chain data\b/gi, "market and on-chain data"],
+  [/\bDexScreener pair data\b/gi, "DEX pair data"],
+  [/\bGeckoTerminal\b/gi, "On-chain data"],
+  [/\bCoinGecko\b/gi, "Market data"],
+  [/\bDexScreener\b/gi, "DEX pair data"],
+];
+
+/** Display text for a fact's source or a run's source line, without provider names. */
+export function sourceLabel(text: string): string {
+  return NEUTRAL_SOURCES.reduce((label, [pattern, replacement]) => label.replace(pattern, replacement), text);
+}
+
 /** UTC observation time, or "—" when the source did not say. */
 export function formatAsOf(asOf: string | null): string {
   return asOf === null ? "—" : formatScanTime(asOf);

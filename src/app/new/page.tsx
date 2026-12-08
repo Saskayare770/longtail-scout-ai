@@ -4,7 +4,7 @@ import { getDataSource } from "@/lib/data/resolve";
 import { forListings } from "@/lib/data/slim";
 
 export const metadata: Metadata = {
-  title: "New on Solana",
+  title: "New",
 };
 
 export default async function NewOnSolanaPage() {

@@ -169,7 +169,7 @@ export function ExplorerClient({ tokens: baseTokens }: { tokens: Token[] }) {
                 aria-pressed={verifiedOnly}
                 title={
                   tokens.some((token) => token.source !== "mock")
-                    ? "Only tokens also listed on CoinGecko's coin index"
+                    ? "Only tokens also listed in the main market index"
                     : "Only verified tokens (simulated)"
                 }
                 className={cn(

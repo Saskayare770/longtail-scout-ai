@@ -3,7 +3,7 @@ import { cleanText } from "@/lib/ai/facts";
 import type { AiLanguage, AiTemplate } from "@/lib/ai/types";
 
 /** Bump when the rules or schema change, so cached runs from older prompts are not reused. */
-export const PROMPT_VERSION = "2026-12-08.3";
+export const PROMPT_VERSION = "2026-12-08.4";
 
 const LANGUAGE_NAME: Record<AiLanguage, string> = { en: "English", so: "Somali (af-Soomaali)" };
 
@@ -47,7 +47,11 @@ export function userMessage(template: AiTemplate, sheet: FactSheet, question: st
   return lines.join("\n");
 }
 
-/** JSON schema the model must follow (Gemini structured output). */
+/**
+ * JSON schema the model must follow. Gemini gets it as is; the Groq client
+ * sends a strict-mode copy (toStrictSchema in groq.ts) without the size
+ * keywords, so validate.ts enforces the caps for both.
+ */
 export const RESPONSE_SCHEMA = {
   type: "object",
   properties: {

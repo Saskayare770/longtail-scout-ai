@@ -54,3 +54,6 @@ Thumbs.db
 # workspace/platform state (not part of the project)
 .freecode/
 .freecode-source-ready
+
+# Local database (accounts, sessions, synced user data) — never commit
+/data/

@@ -25,7 +25,7 @@ export default function NotFound() {
             href="/new"
             className="inline-flex h-8 items-center rounded-lg px-3 text-[12px] text-muted ring-1 ring-inset ring-line hover:text-ink pointer-coarse:h-9"
           >
-            New on Solana
+            New
           </Link>
         </div>
       </div>

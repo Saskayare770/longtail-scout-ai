@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { NAV_PRIMARY, NAV_SECONDARY } from "@/components/layout/nav-config";
+import { NAV_ALL } from "@/components/layout/nav-config";
 import { NavIcon } from "@/components/layout/nav-icon";
 import { cn } from "@/lib/utils";
 import type { PaletteToken } from "@/lib/types";
@@ -23,6 +23,14 @@ interface Item {
   meta?: string;
   metaTone?: "up" | "down";
 }
+
+/** Short descriptions next to page names in the palette. */
+const NAV_HINTS: Partial<Record<string, string>> = {
+  "/": "Market overview",
+  "/new": "Fresh Solana launches",
+  "/scanner": "Longtail scanner",
+  "/settings": "Preferences",
+};
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -56,24 +64,15 @@ export function CommandPalette({ onClose, tokens }: CommandPaletteProps) {
   }, []);
 
   const items = useMemo<Item[]>(() => {
-    const navigation: Item[] = [
-      ...NAV_PRIMARY.map((item) => ({
-        id: `nav-${item.href}`,
-        label: item.label,
-        group: "Navigate" as const,
-        href: item.href,
-        icon: item.icon,
-        hint: item.href === "/" ? "Market overview" : undefined,
-      })),
-      ...NAV_SECONDARY.map((item) => ({
-        id: `nav-${item.href}`,
-        label: item.label,
-        group: "Navigate" as const,
-        href: item.href,
-        icon: item.icon,
-        hint: "Preferences",
-      })),
-    ];
+    // Every screen, including the ones that are not sidebar items (Scanner, Watchlist).
+    const navigation: Item[] = NAV_ALL.map((item) => ({
+      id: `nav-${item.href}`,
+      label: item.label,
+      group: "Navigate" as const,
+      href: item.href,
+      icon: item.icon,
+      hint: NAV_HINTS[item.href],
+    }));
 
     const term = query.trim().toLowerCase();
     if (!term) return navigation;

@@ -187,9 +187,9 @@ describe("coinDetailFrom", () => {
       { label: "Website", url: "https://alpha.example/" },
       { label: "X / Twitter", url: "https://x.com/alpha_coin" },
       { label: "GitHub", url: "https://github.com/alpha/alpha" },
-      { label: "DexScreener", url: `https://dexscreener.com/solana/${MINT}` },
+      { label: "Chart", url: `https://dexscreener.com/solana/${MINT}` },
       { label: "Solscan", url: `https://solscan.io/token/${MINT}` },
-      { label: "CoinGecko", url: "https://www.coingecko.com/en/coins/alpha-coin" },
+      { label: "Market page", url: "https://www.coingecko.com/en/coins/alpha-coin" },
     ]);
     expect(parsed?.profile).toMatchObject({ ath: 2, athChangePct: -75, atl: 0.01, circulatingSupply: 50_000_000, maxSupply: null, change30d: 20, change1y: null, genesisDate: "2024-01-15" });
     expect(parsed?.marketRow).toMatchObject({ id: "alpha-coin", current_price: 0.5, market_cap: 25_000_000 });

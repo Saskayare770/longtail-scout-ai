@@ -10,13 +10,13 @@ export const metadata: Metadata = {
 };
 
 export default async function SettingsPage() {
-  const { provider, info } = await getDataSource();
-  // Settings is the way out of a live-data outage (switch to simulated data), so it must never depend on it.
+  const { provider } = await getDataSource();
+  // Preferences must stay reachable during a live-data outage, so the sector list falls back to every known sector.
   let sectors: Sector[];
   try {
     sectors = sectorsIn(await provider.getTokens());
   } catch {
     sectors = Object.keys(SECTOR_ACCENT) as Sector[];
   }
-  return <SettingsClient sectors={sectors} source={info} />;
+  return <SettingsClient sectors={sectors} />;
 }

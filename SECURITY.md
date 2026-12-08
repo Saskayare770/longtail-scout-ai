@@ -28,13 +28,14 @@ Only the maintainers can see the report. This is a volunteer project, so respons
 
 ## Scope
 
-The app renders on a server that calls the CoinGecko Pro API (with a secret key) and the public DexScreener API, then shows that data in the browser. There are no accounts or databases yet; preferences and the watchlist live in the visitor's own `localStorage`. Relevant reports include:
+The app renders on a server that calls the CoinGecko Pro API (with a secret key) and the public DexScreener API, then shows that data in the browser. Signed-out visitors keep preferences and the watchlist in their own `localStorage`. Optional accounts (email code or Solana wallet signature) store an email or wallet address, a name and photo, and synced preferences, watchlist and research history in a libSQL database. Relevant reports include:
 
 - **the server-side API key:** any way to read `COINGECKO_API_KEY` or make it reach the browser, logs or another host;
 - **quota abuse:** ways to make the server spend CoinGecko credits or DexScreener calls at scale (for example around the `/token/*` rate limit in `src/proxy.ts` or the untracked-mint lookup budget), or to make every page fail;
 - **cache poisoning:** making one visitor's request change what other visitors see;
 - **third-party content:** token names, descriptions, links and logos come from token creators via CoinGecko and DexScreener — cross-site scripting, unsafe links (anything other than https, or a link labelled as one site that leads to another) or images from hosts outside the allow-list;
-- **AI research** (`POST /api/research`, `src/lib/ai/`): leaking `GEMINI_API_KEY`, bypassing the per-visitor/daily limits, prompt injection through token names or the question that gets the model to break its rules (advice, invented facts) past validation, or getting non-public data into a prompt;
+- **AI research** (`POST /api/research`, `src/lib/ai/`): leaking `GEMINI_API_KEY` or `GROQ_API_KEY`, bypassing the per-visitor/daily limits, prompt injection through token names or the question that gets the model to break its rules (advice, invented facts) past validation, or getting non-public data into a prompt;
+- **accounts** (`src/lib/auth/`, `src/app/api/auth/`, `src/app/api/me/`): signing in as someone else, guessing or replaying sign-in codes or wallet nonces, linking an email or wallet you don't control, reading or changing another account's data or photo, session theft, cross-site request forgery, or sign-in codes, tokens or addresses leaking into logs or responses;
 - **the Content-Security-Policy** set in `src/proxy.ts`, and other headers in `next.config.ts`;
 - cross-site scripting or injection through `localStorage`-backed data;
 - vulnerable or malicious dependencies (CI runs `bun audit`; Dependabot proposes updates).

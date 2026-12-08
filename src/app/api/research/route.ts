@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { ResearchFailure, runResearch, visitorKey } from "@/lib/ai/service";
+import { countryFromHeaders, ResearchFailure, runResearch, visitorKey } from "@/lib/ai/service";
 import type { AiErrorKind, AiResearchError } from "@/lib/ai/types";
 import { parseRequest } from "@/lib/ai/validate";
+import { clientIp, sameOrigin } from "@/lib/http/request";
 
 /**
  * POST /api/research — one AI research run from live data.
@@ -56,17 +57,6 @@ async function readCapped(request: NextRequest, max: number): Promise<string | n
   return new TextDecoder().decode(bytes);
 }
 
-/** Only pages of this site may start runs (blocks cross-site form posts and other origins' scripts). */
-function sameOrigin(request: NextRequest): boolean {
-  const origin = request.headers.get("origin");
-  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
-  if (!origin || !host) return false;
-  try {
-    return new URL(origin).host === host;
-  } catch {
-    return false;
-  }
-}
 
 export async function POST(request: NextRequest) {
   if (!sameOrigin(request)) return fail("bad_request", "Research can only be started from this site.");
@@ -86,10 +76,10 @@ export async function POST(request: NextRequest) {
   const parsed = parseRequest(body);
   if (!parsed.ok) return fail("bad_request", parsed.error);
 
-  // Trustworthy only behind a proxy that overwrites X-Forwarded-For (e.g. Vercel); see README "Deployment".
-  const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "local";
+  // Shared visitor address (right-most trusted X-Forwarded-For entry, IPv4-mapped IPv6 unwrapped); see clientIp.
+  const ip = clientIp(request);
   try {
-    const result = await runResearch(parsed.value, visitorKey(ip));
+    const result = await runResearch(parsed.value, visitorKey(ip), countryFromHeaders(request.headers));
     return NextResponse.json(result, { headers: { "cache-control": "no-store" } });
   } catch (error) {
     if (error instanceof ResearchFailure) return fail(error.kind, error.message, error.retryAfterSeconds);

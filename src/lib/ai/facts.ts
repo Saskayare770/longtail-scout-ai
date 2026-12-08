@@ -19,6 +19,27 @@ export function cleanText(value: string, max: number): string {
     .slice(0, max);
 }
 
+/**
+ * Data-provider names in app-written text (e.g. risk notes) become neutral
+ * words: provider names are not shown in the UI (owner decision 2026-12-08),
+ * and the model would otherwise repeat them in its answers.
+ */
+const PROVIDER_NAMES: ReadonlyArray<[RegExp, string]> = [
+  [/\bCoinGecko\b/gi, "the market data source"],
+  [/\bGeckoTerminal\b/gi, "the on-chain data source"],
+  [/\bDexScreener\b/gi, "the trading pair data source"],
+];
+
+export function withoutProviderNames(text: string): string {
+  const neutral = PROVIDER_NAMES.reduce((out, [pattern, word]) => out.replace(pattern, word), text);
+  return neutral === text ? text : neutral.replace(/^the /, "The ");
+}
+
+/** Where a token's market figures came from, without naming the provider. */
+function marketSource(token: Token): string {
+  return token.dataProvider === "dexscreener" ? "Pair data" : "Market data";
+}
+
 function round(value: number | null, unit: AiFactUnit): number | null {
   if (value === null || !Number.isFinite(value)) return null;
   if (unit === "pct") return Math.round(value * 100) / 100;
@@ -57,7 +78,7 @@ export function buildFactSheet(tokens: readonly Token[]): FactSheet {
   tokens.forEach((token, index) => {
     const alias = `t${index + 1}`;
     aliases.push({ alias, token });
-    const source = token.dataProvider === "dexscreener" ? "DexScreener" : "CoinGecko";
+    const source = marketSource(token);
     const asOf = token.dataAsOf;
     const plain = cleanText(token.symbol, 12) || alias.toUpperCase();
     const symbol = (symbolCounts.get(cleanText(token.symbol, 12)) ?? 0) > 1 ? `${plain} (${alias})` : plain;
@@ -92,8 +113,8 @@ export function buildFactSheet(tokens: readonly Token[]): FactSheet {
     add("safetyFlags", "security problems found by the checks (0 = none found)", m.safetyFlags, "count", "Longtail Scout");
     add("uncheckedSecurity", "security checks whose result is unknown (not a problem found)", token.riskUnknown, "count", "Longtail Scout");
     token.riskNotes.slice(0, 4).forEach((note, noteIndex) => {
-      // App-written risk notes (never creator text).
-      add(`riskNote${noteIndex + 1}`, "risk note", cleanText(note, 160), "text", "Longtail Scout");
+      // App-written risk notes (never creator text); provider names removed.
+      add(`riskNote${noteIndex + 1}`, "risk note", cleanText(withoutProviderNames(note), 160), "text", "Longtail Scout");
     });
   });
 
@@ -107,10 +128,10 @@ export function buildFactSheet(tokens: readonly Token[]): FactSheet {
   };
 }
 
-/** Sources shown with a run: one line per token, plus the app's own score. */
+/** Sources shown with a run: one line per token, plus the app's own score. Provider names are not shown. */
 export function sourcesFor(sheet: FactSheet): Array<{ label: string; asOf: string | null }> {
   const lines = sheet.aliases.map(({ alias, token }) => ({
-    label: `${cleanText(token.symbol, 12)} (${alias}): ${token.dataProvider === "dexscreener" ? "DexScreener pair data" : "CoinGecko market and on-chain data"}`,
+    label: `${cleanText(token.symbol, 12)} (${alias}): ${token.dataProvider === "dexscreener" ? "trading pair data" : "market and on-chain data"}`,
     asOf: token.dataAsOf,
   }));
   const scored = sheet.aliases.map(({ token }) => token.score.scoredAt).sort()[0] ?? null;

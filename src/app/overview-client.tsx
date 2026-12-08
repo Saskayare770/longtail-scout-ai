@@ -112,7 +112,7 @@ export function OverviewClient({
           <>
             <Badge tone="outline" size="sm" mono>
               <ToneDot tone={isMock ? "amber" : "mint"} pulse />
-              {isMock ? "simulation" : "live · CoinGecko"}
+              {isMock ? "simulation" : "live"}
             </Badge>
             <Link
               href="/scanner"
@@ -182,7 +182,7 @@ export function OverviewClient({
           <div className="flex flex-wrap items-start justify-between gap-2 p-3.5 pb-0">
             <CardHeader
               title={metric === "cap" ? (isMock ? "Market capitalisation" : "SOL price") : "Traded volume"}
-              hint={`${market.capSeriesLabel} · ${granularity} window · ${isMock ? "simulated" : "CoinGecko"}`}
+              hint={`${market.capSeriesLabel} · ${granularity} window · ${isMock ? "simulated" : "live"}`}
             />
             <div className="flex items-center gap-1.5">
               <SegmentedControl
@@ -215,7 +215,7 @@ export function OverviewClient({
               metric={metric}
               color={metric === "cap" ? "var(--color-brand)" : "var(--color-cyan)"}
               colorTo={metric === "cap" ? "var(--color-cyan)" : "var(--color-brand)"}
-              // Live data charts SOL itself (CoinGecko has no ecosystem-cap history), so the tooltip says so.
+              // Live data charts SOL itself (there is no ecosystem-cap history), so the tooltip says so.
               seriesLabel={metric === "cap" ? (isMock ? "Market cap" : "SOL price") : isMock ? "24h volume" : "SOL 24h volume"}
               height={214}
             />
@@ -256,7 +256,7 @@ export function OverviewClient({
           <div className="flex items-center justify-between p-3.5 pb-2">
             <CardHeader
               title="Scanner signals"
-              hint={isMock ? "Ranked by strength · simulated feed" : "Derived from live CoinGecko metrics"}
+              hint={isMock ? "Ranked by strength · simulated feed" : "Derived from live market metrics"}
             />
             <div className="flex items-center gap-1.5">
               <ToneDot tone={isMock ? "amber" : "mint"} pulse={!isMock} />
@@ -436,7 +436,7 @@ export function OverviewClient({
 
         <Card>
           <div className="p-3.5">
-            <p className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-dim">{isMock ? "New pools" : "New on Solana"}</p>
+            <p className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-dim">{isMock ? "New pools" : "New"}</p>
             {isMock ? (
               <>
                 <p className="num mt-1 text-[20px] font-semibold text-ink">{orDash(market.newPools24h, formatCompactInt)}</p>
@@ -451,8 +451,8 @@ export function OverviewClient({
               <>
                 <p className="num mt-1 text-[20px] font-semibold text-ink">{launchCount ?? 0}</p>
                 <p className="mt-0.5 text-[10px] text-dim">
-                  tokens in the launch feed · CoinGecko + DexScreener
-                  {launchesAsOf ? ` · ${formatScanTime(launchesAsOf)}` : ""}
+                  tokens in the launch feed
+                  {launchesAsOf ? ` · as of ${formatScanTime(launchesAsOf)}` : ""}
                 </p>
                 <ul className="mt-2 space-y-1">
                   {launches.map((listing) => (
@@ -464,7 +464,7 @@ export function OverviewClient({
                         <span className="flex min-w-0 items-center gap-1.5">
                           <span className="truncate text-ink">{listing.symbol}</span>
                           {listing.sources.includes("boosted") ? (
-                            <span title="Someone paid DexScreener to promote this token">
+                            <span title="Someone paid to promote this token — not a sign that it is safe">
                               <Badge tone="amber" size="xs">
                                 paid boost
                               </Badge>
@@ -479,7 +479,7 @@ export function OverviewClient({
                   ))}
                 </ul>
                 <Link href="/new" className="mt-2 inline-block text-[10.5px] text-muted hover:text-accent pointer-coarse:min-h-9">
-                  Open New on Solana →
+                  See all new tokens →
                 </Link>
               </>
             )}

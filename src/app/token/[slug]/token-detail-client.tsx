@@ -139,7 +139,7 @@ export function TokenDetailClient({
               <h2 className="text-[20px] font-semibold tracking-[-0.02em] text-ink">{token.symbol}</h2>
               <span className="truncate text-[12.5px] text-muted">{token.name}</span>
               {token.verified ? (
-                <span title={token.source === "mock" ? "Verified contract (simulated)" : "Listed on CoinGecko's coin index"}>
+                <span title={token.source === "mock" ? "Verified contract (simulated)" : "Listed in the main market index"}>
                   <svg viewBox="0 0 16 16" className="size-3.5 text-cyan" fill="currentColor" aria-hidden>
                     <path d="M8 0.6l2 1.5 2.5-.2.8 2.4 2.1 1.4-1 2.3.5 2.5-2.4.9L10.9 13l-2.5.7-1.6-2-2.5-.4L3.4 9 1.2 7.8l1.3-2.2L3 3.1l2.5.2z" opacity="0.9" />
                     <path d="M5.4 8.1l1.7 1.7 3.5-3.6" stroke="var(--color-panel)" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
@@ -191,10 +191,9 @@ export function TokenDetailClient({
                 <span>not in the tracked list</span>
               )}
               <span>
-                data{" "}
                 {token.source === "mock"
-                  ? "simulated"
-                  : `${token.dataProvider === "dexscreener" ? "DexScreener" : "CoinGecko"} · ${formatScanTime(token.dataAsOf)}`}
+                  ? "data simulated"
+                  : `${token.dataProvider === "dexscreener" ? "DEX pair data" : "live data"} as of ${formatScanTime(token.dataAsOf)}`}
               </span>
             </p>
           </div>
@@ -224,7 +223,7 @@ export function TokenDetailClient({
                   token.source === "mock"
                     ? `${granularity} window · normalised from simulated feed`
                     : series.length > 1
-                      ? `${granularity} window · CoinGecko price history`
+                      ? `${granularity} window · live price history`
                       : `${granularity} window · no price history available`
                 }
               />
@@ -424,7 +423,7 @@ export function TokenDetailClient({
                     <>
                       <p className="mx-auto max-w-md text-[11.5px] leading-relaxed text-muted">
                         AI research runs only when you ask, and past runs are kept in your browser on the AI Research page. The server sends this
-                        token&apos;s verified market data, score and risk checks to Gemini, and every statement in the
+                        token&apos;s verified market data, score and risk checks to an AI service, and every statement in the
                         answer must cite the facts it used.
                       </p>
                       <Link
@@ -578,8 +577,8 @@ export function TokenDetailClient({
                   {token.source === "mock"
                     ? "Simulated risk data. Verify contract authority and holder concentration before taking size."
                     : token.dataProvider === "dexscreener"
-                      ? "CoinGecko has not indexed this token yet, so no security checks ran. Treat it as unverified."
-                      : "From CoinGecko on-chain data. Unconfirmed checks are not treated as safe — verify before taking size."}
+                      ? "This token isn't in the main market index yet, so no security checks ran. Treat it as unverified."
+                      : "From live on-chain data. Unconfirmed checks are not treated as safe — verify before taking size."}
                 </p>
               </div>
             </div>
@@ -689,9 +688,9 @@ function AboutCard({ token, profile, currency }: { token: Token; profile: TokenP
           hint={
             profile.linksSource === "dexscreener"
               ? profile.description
-                ? "Description from CoinGecko on-chain · links from DexScreener and Solscan"
-                : "Links from DexScreener and Solscan · open in a new tab"
-              : "From CoinGecko · links open in a new tab"
+                ? "Description from on-chain data · links open in a new tab"
+                : "Links open in a new tab"
+              : "From the market index · links open in a new tab"
           }
         />
         {profile.description ? (

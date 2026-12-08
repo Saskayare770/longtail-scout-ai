@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildFactSheet, cleanText } from "@/lib/ai/facts";
+import { buildFactSheet, cleanText, sourcesFor, withoutProviderNames } from "@/lib/ai/facts";
 import { GeminiError, generateJson } from "@/lib/ai/gemini";
 import { ResearchLimiter, TtlCache } from "@/lib/ai/limits";
 import { systemInstruction, userMessage } from "@/lib/ai/prompt";
@@ -32,6 +32,23 @@ describe("fact sheet", () => {
     const name = sheet.facts.find((fact) => fact.id === "t1.name")?.value as string;
     expect(name).not.toMatch(/[{}[\]<>\n]/);
     expect(name.length).toBeLessThanOrEqual(40);
+  });
+
+  it("never names data providers in sources, fact sources or risk notes", () => {
+    const coin = token({}, { symbol: "BONK", riskNotes: ["CoinGecko has not indexed this token yet, so holder and security checks could not run"] });
+    const pair = token({}, { symbol: "NEWT", dataProvider: "dexscreener" });
+    const sheet = buildFactSheet([coin, pair]);
+    expect(sourcesFor(sheet).map((source) => source.label).slice(0, 2)).toEqual(["BONK (t1): market and on-chain data", "NEWT (t2): trading pair data"]);
+    expect(sheet.facts.find((fact) => fact.id === "t1.price")?.source).toBe("Market data");
+    expect(sheet.facts.find((fact) => fact.id === "t2.price")?.source).toBe("Pair data");
+    expect(sheet.facts.find((fact) => fact.id === "t1.riskNote1")?.value).toBe(
+      "The market data source has not indexed this token yet, so holder and security checks could not run",
+    );
+    const visible = JSON.stringify([sheet.facts, sourcesFor(sheet), userMessage("compare", sheet, null), systemInstruction("en")]);
+    expect(visible).not.toMatch(/coingecko|dexscreener|geckoterminal|gemini|groq/i);
+    expect(withoutProviderNames("Hourly move in CoinGecko's price, per DexScreener.")).toBe(
+      "Hourly move in the market data source's price, per the trading pair data source.",
+    );
   });
 
   it("cleanText strips control characters and structure-like brackets", () => {

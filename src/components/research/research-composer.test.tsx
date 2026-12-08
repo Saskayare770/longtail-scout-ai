@@ -28,7 +28,6 @@ function setup({
       tokens={PICKER_TOKENS}
       prefill={prefill}
       defaultLanguage={defaultLanguage}
-      model="test-model-1"
       running={running}
       remaining={remaining}
       feedback={feedback}

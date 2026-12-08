@@ -12,8 +12,8 @@ function readSource(): "mock" | "live" {
 }
 
 /**
- * Shown when a page cannot load its data (for example CoinGecko is unreachable,
- * rate-limiting, or the key is invalid). Nothing is replaced with simulated
+ * Shown when a page cannot load its data (for example the live source is
+ * unreachable, rate-limiting, or misconfigured). Nothing is replaced with simulated
  * figures. Error details stay on the server; the browser only gets an opaque
  * digest. The simulated dataset is one click away, so an outage never locks
  * the user out of the app.
@@ -41,7 +41,7 @@ export default function PageError({ error, reset }: { error: Error & { digest?: 
         <h1 className="mt-1 text-[18px] font-semibold text-ink">This page could not load its data</h1>
         <p className="mt-2 text-[12px] leading-relaxed text-muted">
           {live
-            ? "The live source (CoinGecko) may be rate-limiting, temporarily unreachable, or the server's API key may be invalid. Longtail Scout does not fill the gap with simulated numbers — try again in a moment, or switch to the clearly labelled simulated dataset."
+            ? "The live data service may be busy, temporarily unreachable, or misconfigured on the server. Longtail Scout does not fill the gap with simulated numbers — try again in a moment, or switch to the clearly labelled simulated dataset."
             : "Something went wrong while building this page from the simulated dataset. Try again, or reload the app."}
         </p>
         {error.digest ? <p className="mt-2 font-mono text-[10px] text-dim">reference {error.digest}</p> : null}
@@ -55,10 +55,10 @@ export default function PageError({ error, reset }: { error: Error & { digest?: 
             </Button>
           ) : null}
           <Link
-            href="/settings"
+            href="/"
             className="inline-flex h-8 items-center rounded-lg px-3 text-[12px] text-muted ring-1 ring-inset ring-line hover:text-ink pointer-coarse:h-9"
           >
-            Open Settings
+            Go to overview
           </Link>
         </div>
       </div>

@@ -395,8 +395,8 @@ function SimulatedResearch({ runs, tokens: baseTokens }: { runs: ResearchRun[]; 
                 structure of a research run, not real analysis.
               </p>
               <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted">
-                With live data on, AI research sends verified market data to Gemini and every statement cites its
-                facts. Switch sources in Settings › Data source.
+                With live data on, AI research sends verified market data to an AI service and every statement cites
+                its facts. Use “Switch to live data” at the top of the page when it is available.
               </p>
             </div>
           </Card>

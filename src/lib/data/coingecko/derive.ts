@@ -247,7 +247,7 @@ export function signalsFrom(tokens: ReadonlyArray<Token>): Signal[] {
         title: `${token.symbol} moved ${m.change1h > 0 ? "+" : ""}${m.change1h.toFixed(1)}% in the last hour`,
         detail:
           token.coingeckoId !== null && token.id === token.coingeckoId
-            ? "Hourly move of 10% or more in CoinGecko's aggregate price."
+            ? "Hourly move of 10% or more in the aggregate market price."
             : "Hourly move of 10% or more on its most liquid trending pool.",
         strength: Math.min(100, Math.round(40 + Math.abs(m.change1h))),
         agoMinutes: 0,

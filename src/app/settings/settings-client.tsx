@@ -1,8 +1,7 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { writeSourceCookie, type SourceInfo } from "@/lib/data/source";
 import { PageIntro } from "@/components/ui/page-intro";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -10,17 +9,22 @@ import { Button } from "@/components/ui/button";
 import { Field, RangeInput, Select, Switch } from "@/components/ui/controls";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { ScoreWeightsEditor } from "@/app/settings/score-weights-editor";
+import { AccountEntry } from "@/components/account/account-entry";
+import { NAV_ROUTES } from "@/components/layout/nav-config";
+import { NavIcon } from "@/components/layout/nav-icon";
+import { ThemeToggle } from "@/components/layout/sidebar";
 import { usePreferences } from "@/components/providers/preferences-provider";
+import { useSessionUser } from "@/components/providers/session-provider";
+import { useSyncStatus } from "@/components/account/sync-control";
 import { useToast } from "@/components/providers/toast-provider";
 import { LANGUAGE_OPTIONS } from "@/components/research/composer-logic";
 import { resolveLanguage } from "@/components/research/run-guard";
 import { DEFAULT_LIMITS } from "@/lib/ai/limits";
 import { formatMoneyCompact } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { Currency, Density, Sector, DataSourceId, Theme } from "@/lib/types";
+import type { Currency, Density, Sector, Theme } from "@/lib/types";
 
 const SECTIONS = [
-  { id: "data", label: "Data source" },
   { id: "currency", label: "Currency" },
   { id: "display", label: "Display" },
   { id: "scanner", label: "Scanner defaults" },
@@ -29,22 +33,53 @@ const SECTIONS = [
   { id: "ai", label: "AI research" },
 ] as const;
 
-export function SettingsClient({ sectors, source }: { sectors: Sector[]; source: SourceInfo }) {
-  const router = useRouter();
-  const switchSource = (next: DataSourceId) => {
-    if (next === source.active) return;
-    writeSourceCookie(next);
-    update({ dataSource: next });
-    push({
-      title: next === "coingecko" ? "Switched to live CoinGecko data" : "Switched to the simulated dataset",
-      description: next === "coingecko" ? "Pages reload with live Solana data." : "All figures are now simulated and labelled as such.",
-      tone: "info",
-    });
-    router.refresh();
-  };
+/**
+ * Phones and tablets have no sidebar "More" menu, so its entries (account,
+ * Scanner, theme) open the Settings page there. Hidden from `lg` up, where the
+ * sidebar shows them instead.
+ */
+function MobileAccountGroup() {
+  const scanner = NAV_ROUTES.scanner;
+  return (
+    <section aria-labelledby="settings-account-app" className="lg:hidden">
+      <Card>
+        <div className="px-3.5 pb-1 pt-3">
+          <h2 id="settings-account-app" className="text-[13px] font-semibold tracking-tight text-ink">
+            Account &amp; app
+          </h2>
+        </div>
+        <div className="divide-y divide-line/70 px-1.5 pb-1.5">
+          <div className="py-1">
+            <AccountEntry variant="row" />
+          </div>
+          <div className="py-1">
+            <Link
+              href={scanner.href}
+              className="group flex min-h-8 items-center gap-2.5 rounded-[9px] px-2.5 text-[12px] text-muted hover:bg-glass/[0.05] hover:text-ink pointer-coarse:min-h-9"
+            >
+              <NavIcon name={scanner.icon} className="text-dim group-hover:text-accent" />
+              <span>{scanner.label}</span>
+              <svg viewBox="0 0 12 12" className="ml-auto size-3 text-dim" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+                <path d="M4.5 2.5 8 6l-3.5 3.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </Link>
+          </div>
+          <div className="py-1">
+            <ThemeToggle className="min-h-8 px-2.5" />
+          </div>
+        </div>
+      </Card>
+    </section>
+  );
+}
+
+export function SettingsClient({ sectors }: { sectors: Sector[] }) {
   const { preferences, update, updateSection, reset } = usePreferences();
+  const user = useSessionUser();
+  const syncStatus = useSyncStatus();
+  const syncFailing = user !== null && syncStatus === "error";
   const { push } = useToast();
-  const [active, setActive] = useState<(typeof SECTIONS)[number]["id"]>("data");
+  const [active, setActive] = useState<(typeof SECTIONS)[number]["id"]>("currency");
 
   const toggleSector = (sector: Sector) => {
     const next = preferences.scanner.sectors.includes(sector)
@@ -55,18 +90,20 @@ export function SettingsClient({ sectors, source }: { sectors: Sector[]; source:
 
   return (
     <div className="flex flex-col gap-4">
+      <MobileAccountGroup />
+
       <PageIntro
         eyebrow="Settings"
         title="Configure the terminal"
         description={
-          source.liveAvailable
-            ? "Preferences persist to this browser only. Live data comes from CoinGecko through the server; your API key never reaches the browser."
-            : "Preferences persist to this browser only. No CoinGecko API key is configured on the server, so the simulated dataset is used."
+          user
+            ? "Preferences are saved to your account and follow you to every device where you sign in. Market data is read-only: nothing is traded or signed."
+            : "Preferences are saved in this browser. Sign in to keep them on every device. Market data is read-only: nothing is traded or signed."
         }
         actions={
           <>
-            <Badge tone="amber" size="sm" mono>
-              local only
+            <Badge tone={syncFailing || !user ? "amber" : "mint"} size="sm" mono>
+              {!user ? "this browser" : syncFailing ? "not synced yet" : "synced"}
             </Badge>
             <Button
               size="sm"
@@ -113,41 +150,6 @@ export function SettingsClient({ sectors, source }: { sectors: Sector[]; source:
           </div>
 
           <div className="divide-y divide-line/70 px-3.5">
-            {active === "data" ? (
-              <div>
-                <Field label="Data provider" hint={source.active === "coingecko" ? "live" : "simulated"}>
-                  {source.liveAvailable ? (
-                    <SegmentedControl
-                      options={[
-                        { value: "coingecko", label: "CoinGecko (live)" },
-                        { value: "mock", label: "Simulated dataset" },
-                      ]}
-                      value={source.active}
-                      onChange={(value) => switchSource(value as DataSourceId)}
-                      ariaLabel="Data provider"
-                    />
-                  ) : (
-                    <p className="text-[11px] leading-relaxed text-muted">
-                      Simulated dataset. To use live data, set <code className="font-mono text-ink">COINGECKO_API_KEY</code> in
-                      the server environment (for local development: <code className="font-mono text-ink">.env.local</code>) and
-                      restart the server.
-                    </p>
-                  )}
-                </Field>
-                <Switch
-                  checked
-                  onChange={() => undefined}
-                  label="Read-only"
-                  description={
-                    source.active === "coingecko"
-                      ? "Market data is read from CoinGecko on the server and cached for a few minutes. Nothing is traded or signed."
-                      : "Every figure is simulated. No outbound network requests are made for market data."
-                  }
-                  disabled
-                />
-              </div>
-            ) : null}
-
             {active === "currency" ? (
               <div>
                 <Field label="Display currency" hint="default USD">
@@ -328,23 +330,9 @@ export function SettingsClient({ sectors, source }: { sectors: Sector[]; source:
 
             {active === "ai" ? (
               <div>
-                <div className="py-2.5">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <h4 className="text-[12.5px] font-medium text-ink">AI provider</h4>
-                    <span className="num text-[10.5px] text-dim">
-                      {source.active === "coingecko" ? "live data on" : "simulated data on"}
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
-                    Gemini (Google AI Studio free tier) · <span className="font-mono text-ink">gemini-3.5-flash-lite</span> ·
-                    runs only on live data · {DEFAULT_LIMITS.perVisitorPerHour} runs/hour per visitor
-                  </p>
-                  <p className="mt-1 text-[10.5px] leading-relaxed text-dim">
-                    {source.active === "coingecko"
-                      ? "The AI research page says whether the server has an AI key configured. Every statement must cite the market data it used; answers are never simulated."
-                      : "You are on the simulated dataset, so the AI research page shows a local simulation and no model is called. Switch to live data under Data source to use the AI."}
-                  </p>
-                </div>
+                <p className="py-2.5 text-[11px] leading-relaxed text-muted">
+                  Runs only on live data · up to {DEFAULT_LIMITS.perVisitorPerHour} runs per hour per visitor.
+                </p>
                 <Field label="Default answer language">
                   <SegmentedControl
                     options={LANGUAGE_OPTIONS}
@@ -356,11 +344,6 @@ export function SettingsClient({ sectors, source }: { sectors: Sector[]; source:
                     Used for new research runs; each run can still pick English or Soomaali. App labels stay in English.
                   </p>
                 </Field>
-                <p className="my-3 rounded-lg border border-amber/20 bg-amber/[0.06] px-2.5 py-1.5 text-[10.5px] leading-relaxed text-amber">
-                  Only public market data is sent. On Google&apos;s free tier, prompts may be used to improve Google&apos;s
-                  products. Your optional question is sent too, so leave out personal details. Run history stays in this
-                  browser.
-                </p>
               </div>
             ) : null}
           </div>

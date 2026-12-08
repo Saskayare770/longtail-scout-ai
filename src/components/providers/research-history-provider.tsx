@@ -5,7 +5,8 @@ import { parseHistory, withRun } from "@/components/research/run-guard";
 import type { AiResearchRun } from "@/lib/ai/types";
 
 /**
- * The last AI research runs, kept in this browser only (never sent anywhere).
+ * The last AI research runs, kept in this browser — and, when signed in,
+ * saved to the account by components/account/account-sync.tsx.
  * Same store pattern as the watchlist: a module-level snapshot read through
  * useSyncExternalStore, persisted to localStorage, validated on every read.
  */
@@ -26,7 +27,28 @@ function getServerSnapshot(): AiResearchRun[] {
   return EMPTY;
 }
 
+let listening = false;
+
+/**
+ * One storage listener for the module's lifetime, installed on first read, so
+ * the in-memory list follows other tabs even while no research screen is
+ * mounted (account sync reads and writes it from every page).
+ */
+function listenToOtherTabs() {
+  if (listening || typeof window === "undefined") return;
+  listening = true;
+  window.addEventListener("storage", (event: StorageEvent) => {
+    // A null key means another tab cleared all storage.
+    if (event.key !== RESEARCH_HISTORY_KEY && event.key !== null) return;
+    hydrated = false;
+    state = EMPTY;
+    getSnapshot();
+    emit();
+  });
+}
+
 function getSnapshot(): AiResearchRun[] {
+  listenToOtherTabs();
   if (!hydrated) {
     hydrated = true;
     try {
@@ -41,18 +63,8 @@ function getSnapshot(): AiResearchRun[] {
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  const onStorage = (event: StorageEvent) => {
-    // A null key means another tab cleared all storage.
-    if (event.key !== RESEARCH_HISTORY_KEY && event.key !== null) return;
-    hydrated = false;
-    state = EMPTY;
-    getSnapshot();
-    emit();
-  };
-  window.addEventListener("storage", onStorage);
   return () => {
     listeners.delete(listener);
-    window.removeEventListener("storage", onStorage);
   };
 }
 
@@ -98,3 +110,17 @@ export function useResearchHistory(): ResearchHistoryValue {
   if (!context) throw new Error("useResearchHistory must be used inside ResearchHistoryProvider");
   return context;
 }
+
+/** Account sync: read, validate, replace and watch research history outside React. */
+export const researchHistoryStore = {
+  get: (): AiResearchRun[] => getSnapshot(),
+  /** Same validation as localStorage: malformed runs are dropped whole. */
+  parse: (saved: unknown): AiResearchRun[] => parseHistory(JSON.stringify(saved ?? [])),
+  replace: (runs: AiResearchRun[]): void => commit(runs),
+  watch: (listener: () => void): (() => void) => {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  },
+};

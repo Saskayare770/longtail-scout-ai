@@ -8,11 +8,12 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 The app shows live Solana data from the CoinGecko Pro API when a key is configured, and a labelled simulated dataset otherwise.
 
-- CoinGecko and DexScreener are called from the server only (`src/lib/data/coingecko/`, `src/lib/data/dexscreener/`). DexScreener needs no key and gets no credentials. Gemini (AI research) is called from the server only, with the key in `GEMINI_API_KEY`. No analytics yet.
+- CoinGecko and DexScreener are called from the server only (`src/lib/data/coingecko/`, `src/lib/data/dexscreener/`). DexScreener needs no key and gets no credentials. AI research calls Gemini (`GEMINI_API_KEY`) and the Groq backup (`GROQ_API_KEY`) from the server only. No analytics yet.
 - A DexScreener boost is paid promotion: always label it as paid, never as a quality signal.
 - New third-party hosts (scripts, images, fonts, APIs) must be added to the Content-Security-Policy in `src/proxy.ts`, and must not be reachable from user-controlled input.
-- No auth, accounts or database yet (phase 6) — open an issue first if you want to work on it.
-- AI research (`src/lib/ai/`) sends only the allow-listed facts from `buildFactSheet` to Gemini. Don't add creator-written text, user data or anything secret to the prompt; keep citations mandatory and validation strict; unit tests must stub `fetch`.
+- Provider names are not shown in the UI. The one exception is the footer credit line ("Data: CoinGecko · DexScreener"), which the data terms require. Link labels say "Chart" or "Market page", and fact sources say "Market data" or "Pair data".
+- Accounts (`src/lib/auth/`, `src/lib/db/`, `src/app/api/auth/`, `src/app/api/me/`) are passwordless: a 6-digit email code or a Solana wallet signature. Session tokens and codes are stored only as hashes. Every JSON route goes through `readJsonRequest` (same-origin, JSON only, size cap). Never log a code, token or full email address, and never add a `NEXT_PUBLIC_` secret. Wallet sign-in only ever calls `signMessage`, never a transaction.
+- AI research (`src/lib/ai/`) sends only the allow-listed facts from `buildFactSheet` to the AI provider. Don't add creator-written text, user data or anything secret to the prompt; keep citations mandatory and validation strict; unit tests must stub `fetch`.
 - Unit tests never call the real API; use the invented fixtures in the `*.test.ts` files.
 
 ## Getting set up
@@ -69,7 +70,7 @@ These keep the app consistent and deterministic. Pull requests that break them w
 
 - Use the design tokens defined in `@theme` in `src/app/globals.css` (`bg-brand`, `text-accent`, `text-mint`, `bg-glass/[0.05]`, `bg-panel`, `border-line`, …) rather than arbitrary hex values, and check new UI in both the dark and the light theme.
 - Numbers in tables and charts use the `num` class plus `font-mono` so they align.
-- Every new screen needs an entry in `TITLES` in `src/components/layout/app-shell.tsx`, and in `NAV_PRIMARY` / `NAV_SECONDARY` (`src/components/layout/nav-config.ts`) if it should appear in navigation.
+- Every new screen needs an entry in `TITLES` in `src/components/layout/app-shell.tsx` and in `NAV_ROUTES` (`src/components/layout/nav-config.ts`). Placement lists decide where it appears: `NAV_PRIMARY` (sidebar), `NAV_MORE` (the sidebar's More menu), `NAV_SECONDARY` (sidebar bottom) and `NAV_MOBILE` (the five-item phone bottom bar). The watchlist lives only in the top bar.
 - Interactive elements smaller than 32px get `pointer-coarse:min-h-9` (or `pointer-coarse:size-9` for icon buttons) so touch targets grow without changing desktop spacing.
 
 **Secrets and data**

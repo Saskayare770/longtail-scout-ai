@@ -703,7 +703,7 @@ const loadTokenDetail = cache(async (client: CoinGeckoClient, dex: DexScreenerCl
     profile: linksOnlyProfile(
       [
         ...(pair?.links ?? []),
-        { label: "DexScreener", url: pair?.url ?? `https://dexscreener.com/solana/${slug}` },
+        { label: "Chart", url: pair?.url ?? `https://dexscreener.com/solana/${slug}` },
         { label: "Solscan", url: `https://solscan.io/token/${slug}` },
       ],
       enriched.profile.categories,
@@ -752,11 +752,11 @@ async function loadDexOnlyToken(dex: DexScreenerClient, mint: string): Promise<T
   return {
     ...token,
     dataProvider: "dexscreener",
-    riskNotes: ["CoinGecko has not indexed this token yet, so holder and security checks could not run", ...token.riskNotes],
+    riskNotes: ["This token isn't in the main market index yet, so holder and security checks could not run", ...token.riskNotes],
     profile: linksOnlyProfile(
       [
         ...pair.pair.links,
-        { label: "DexScreener", url: pair.pair.url ?? `https://dexscreener.com/solana/${mint}` },
+        { label: "Chart", url: pair.pair.url ?? `https://dexscreener.com/solana/${mint}` },
         { label: "Solscan", url: `https://solscan.io/token/${mint}` },
       ],
       [],
@@ -961,7 +961,7 @@ export function createCoinGeckoProvider(rawClient: CoinGeckoClient, dex: DexScre
   const client = guardClient(rawClient);
   return {
     id: "coingecko",
-    label: "CoinGecko + DexScreener (live)",
+    label: "Live market data",
     live: true,
     getMarket: () => loadMarket(client),
     getTokens: () => loadUniverse(client),

@@ -11,7 +11,8 @@ import { TokenMark, ScorePill, changeTone, trendColor } from "@/components/marke
 import { Sparkline } from "@/components/ui/sparkline";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
-import { useWatchlist } from "@/components/providers/watchlist-provider";
+import { useSessionUser } from "@/components/providers/session-provider";
+import { WATCH_NOTE_MAX, useWatchlist } from "@/components/providers/watchlist-provider";
 import { useScoredTokens } from "@/components/providers/use-scored-tokens";
 import { CURRENCY_SYMBOL, convertFromUsd } from "@/lib/currency";
 import { averageScore } from "@/lib/score";
@@ -50,6 +51,7 @@ const THRESHOLD_INPUT_CLASS =
 export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
   const tokens = useScoredTokens(baseTokens);
   const { items, remove, updateItem, ready } = useWatchlist();
+  const signedIn = useSessionUser() !== null;
   const { preferences } = usePreferences();
   const { push } = useToast();
   const [query, setQuery] = useState("");
@@ -104,7 +106,11 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
       <PageIntro
         eyebrow="Watchlist"
         title="The shortlist you actually track"
-        description="Stars and notes persist in this browser. Set price thresholds here; they are saved here but not delivered until alerts get a backend (phase 6)."
+        description={
+          signedIn
+            ? "Stars, notes and price thresholds are saved to your account and appear on every device where you sign in. Alerts are not delivered yet."
+            : "Stars, notes and price thresholds are saved in this browser. Sign in to keep them on every device. Alerts are not delivered yet."
+        }
         actions={
           <>
             <Badge tone="outline" size="sm" mono>
@@ -267,7 +273,8 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <input
                       value={item.note}
-                      onChange={(event) => updateItem(item.tokenId, { note: event.target.value })}
+                      maxLength={WATCH_NOTE_MAX}
+                      onChange={(event) => updateItem(item.tokenId, { note: event.target.value.slice(0, WATCH_NOTE_MAX) })}
                       placeholder="Add a note — why are you watching this?"
                       aria-label={`Note for ${token.symbol}`}
                       className="h-7 min-w-0 flex-1 rounded-md bg-glass/[0.03] px-2 text-[10.5px] text-ink outline-none ring-1 ring-inset ring-line placeholder:text-dim focus:ring-accent/35 pointer-coarse:h-10 pointer-coarse:text-[11.5px]"

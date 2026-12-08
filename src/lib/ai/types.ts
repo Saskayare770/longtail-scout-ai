@@ -32,7 +32,7 @@ export interface AiFact {
   label: string;
   value: number | string | null;
   unit: AiFactUnit;
-  /** Where the value came from, e.g. "CoinGecko", "DexScreener", "Longtail Scout". */
+  /** Where the value came from, without provider names: "Market data", "Pair data" or "Longtail Scout". */
   source: string;
   /** When the value was observed (ISO), if known. */
   asOf: string | null;

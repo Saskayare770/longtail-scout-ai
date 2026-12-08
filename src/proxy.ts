@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { IMAGE_HOSTS } from "@/lib/data/coingecko/images";
+import { clientNetwork } from "@/lib/http/request";
 
 /**
  * Runs before every page request (not static files or link prefetches):
@@ -21,15 +22,10 @@ const MAX_TRACKED = 5_000;
 
 const hits = new Map<string, { count: number; start: number }>();
 
-function clientKey(request: NextRequest): string {
-  // Behind a trusted proxy (e.g. Vercel) the first x-forwarded-for entry is the client.
-  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return forwarded || request.headers.get("x-real-ip") || "local";
-}
-
 /** Counts a token-page view; returns the seconds to wait when the visitor is over the limit. */
 function overLimit(request: NextRequest): number | null {
-  const key = clientKey(request);
+  // Same visitor key as every other limiter (right-most trusted X-Forwarded-For entry, IPv6 by /64).
+  const key = clientNetwork(request);
   const now = Date.now();
   const entry = hits.get(key);
   if (!entry || now - entry.start >= WINDOW_MS) {

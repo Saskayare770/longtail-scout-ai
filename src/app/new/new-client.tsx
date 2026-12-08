@@ -23,10 +23,10 @@ const PAGE_STEP = 50;
 const DUST_LIQUIDITY = 1_000;
 
 const SOURCE_META: Record<ListingSource, { label: string; tone: "cyan" | "amber" | "violet" | "mint"; title: string }> = {
-  new_pool: { label: "New pool", tone: "mint", title: "A brand-new pool on Solana (CoinGecko on-chain)" },
-  profile: { label: "DexScreener profile", tone: "cyan", title: "Recently added a token profile on DexScreener" },
-  boosted: { label: "Boosted · paid", tone: "amber", title: "Someone paid DexScreener to promote this token" },
-  takeover: { label: "Community takeover", tone: "violet", title: "Listed as a community takeover on DexScreener" },
+  new_pool: { label: "New pool", tone: "mint", title: "A brand-new pool on Solana (on-chain data)" },
+  profile: { label: "New profile", tone: "cyan", title: "Recently published a token profile" },
+  boosted: { label: "Boosted · paid", tone: "amber", title: "Someone paid to promote this token — not a sign that it is safe" },
+  takeover: { label: "Community takeover", tone: "violet", title: "Listed as a community takeover" },
 };
 
 /** "45s", "12m", "3h", "2d" — measured against the feed's own fetch time so SSR and client agree. */
@@ -94,9 +94,9 @@ export function NewListingsClient({
   return (
     <div className="flex flex-col gap-4">
       <PageIntro
-        eyebrow="New on Solana"
+        eyebrow="New"
         title="Fresh launches, as they happen"
-        description="Brand-new Solana pools from CoinGecko's on-chain data, plus tokens that just added a profile, were boosted or taken over by their community on DexScreener. The feed is rebuilt every minute or two; use Refresh to load the latest."
+        description="Brand-new Solana pools from on-chain data, plus tokens that just published a profile, were boosted (paid promotion) or were taken over by their community. The feed is rebuilt every minute or two; use Refresh to load the latest."
         actions={
           <>
             <Badge tone="outline" size="sm" mono>
@@ -124,7 +124,7 @@ export function NewListingsClient({
       <div className="rounded-lg border border-rose/25 bg-rose/[0.06] px-3.5 py-2.5 text-[11px] leading-relaxed text-rose">
         <span className="font-semibold">High risk.</span> Most brand-new tokens and memecoins lose most of their value, and many are
         scams. Security checks (mint/freeze authority, honeypot, holder concentration) are not run in this list — open a token to run
-        them. &quot;Boosted&quot; means someone paid DexScreener for promotion, not that the token is safe. Not financial advice.
+        them. &quot;Boosted&quot; means someone paid for promotion, not that the token is safe. Not financial advice.
       </div>
 
       {!live ? (
@@ -133,12 +133,9 @@ export function NewListingsClient({
             <p className="text-[13px] font-medium text-ink">No launch feed on the simulated dataset</p>
             <p className="mx-auto mt-1 max-w-md text-[11.5px] leading-relaxed text-muted">
               {liveAvailable
-                ? "Switch to live data in Settings to see new Solana tokens from CoinGecko and DexScreener."
-                : "Set COINGECKO_API_KEY on the server to enable live data, including this feed."}
+                ? "Use “Switch to live data” at the top of the page to see new Solana tokens."
+                : "Live data isn't available on this server, so there is no launch feed to show."}
             </p>
-            <Link href="/settings" className="mt-3 inline-block text-[11px] text-accent hover:underline">
-              Open Settings →
-            </Link>
           </div>
         </Card>
       ) : (
@@ -275,9 +272,10 @@ export function NewListingsClient({
                             href={listing.pairUrl}
                             target="_blank"
                             rel="noopener noreferrer nofollow"
-                            className="text-[10.5px] text-muted hover:text-accent"
+                            aria-label={`${listing.symbol} chart (opens in a new tab)`}
+                            className="text-[10.5px] text-muted hover:text-accent pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
                           >
-                            DexScreener ↗
+                            Chart ↗
                           </a>
                         ) : null}
                       </td>
@@ -296,8 +294,8 @@ export function NewListingsClient({
             </div>
           ) : null}
           <p className="border-t border-line px-3.5 py-2 text-[9.5px] text-dim">
-            Sources: CoinGecko on-chain new pools · DexScreener token profiles, boosts and community takeovers. Prices, volume and
-            trades from DexScreener pairs where available. Ages are measured from pool creation.
+            Sources: on-chain new pools · new token profiles, paid boosts and community takeovers. Prices, volume and trades come
+            from each token&apos;s most liquid DEX pair where available. Ages are measured from pool creation.
           </p>
         </Card>
       )}

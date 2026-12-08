@@ -1,20 +1,3 @@
-export const NAV_PRIMARY = [
-  { href: "/", label: "Overview", icon: "overview", shortcut: "G O" },
-  { href: "/explorer", label: "Token Explorer", icon: "explorer", shortcut: "G E" },
-  { href: "/scanner", label: "Longtail Scanner", icon: "scanner", shortcut: "G S" },
-  { href: "/new", label: "New on Solana", icon: "launches", shortcut: "G N" },
-  { href: "/research", label: "AI Research", icon: "research", shortcut: "G R" },
-  { href: "/watchlist", label: "Watchlist", icon: "watchlist", shortcut: "G W" },
-] as const;
-
-export const NAV_SECONDARY = [{ href: "/settings", label: "Settings", icon: "settings", shortcut: "G ," }] as const;
-
-export const NAV_GROUPS = [
-  { label: "Market", items: NAV_PRIMARY.slice(0, 2) },
-  { label: "Discovery", items: NAV_PRIMARY.slice(2, 5) },
-  { label: "Account", items: NAV_PRIMARY.slice(5) },
-] as const;
-
 export type NavIconName =
   | "overview"
   | "explorer"
@@ -22,4 +5,62 @@ export type NavIconName =
   | "launches"
   | "research"
   | "watchlist"
-  | "settings";
+  | "settings"
+  | "more";
+
+export interface NavItem {
+  href: string;
+  /** Full name: sidebar label, command palette entry and accessible name. */
+  label: string;
+  /** Visible label under the icon in the mobile bottom bar, when shorter than `label`. */
+  shortLabel?: string;
+  icon: NavIconName;
+  /** "G X" keyboard shortcut hint. */
+  shortcut: string;
+}
+
+/** Every screen with a "G" shortcut. Placement (sidebar, More, top bar, bottom bar) is decided below. */
+export const NAV_ROUTES = {
+  overview: { href: "/", label: "Overview", icon: "overview", shortcut: "G O" },
+  explorer: { href: "/explorer", label: "Token Explorer", shortLabel: "Explorer", icon: "explorer", shortcut: "G E" },
+  research: { href: "/research", label: "AI Research", icon: "research", shortcut: "G R" },
+  new: { href: "/new", label: "New", icon: "launches", shortcut: "G N" },
+  scanner: { href: "/scanner", label: "Scanner", icon: "scanner", shortcut: "G S" },
+  watchlist: { href: "/watchlist", label: "Watchlist", icon: "watchlist", shortcut: "G W" },
+  settings: { href: "/settings", label: "Settings", icon: "settings", shortcut: "G ," },
+} as const satisfies Record<string, NavItem>;
+
+/** Desktop sidebar: main items, under their group headings. */
+export const NAV_GROUPS: ReadonlyArray<{ label: string; items: readonly NavItem[] }> = [
+  { label: "Market", items: [NAV_ROUTES.overview, NAV_ROUTES.explorer] },
+  { label: "Discovery", items: [NAV_ROUTES.research, NAV_ROUTES.new] },
+];
+
+/** Desktop sidebar: main items, in order (Overview, Token Explorer, AI Research, New). */
+export const NAV_PRIMARY: readonly NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
+
+/** Desktop sidebar: links revealed by "More" (the account entry and theme switch sit there too). */
+export const NAV_MORE: readonly NavItem[] = [NAV_ROUTES.scanner];
+
+/** Routes whose page lives under "More", so it opens itself when one of them is active. */
+export const MORE_ROUTES: readonly string[] = [...NAV_MORE.map((item) => item.href), "/login", "/profile"];
+
+/** Desktop sidebar: pinned to the bottom. */
+export const NAV_SECONDARY: readonly NavItem[] = [NAV_ROUTES.settings];
+
+/** Mobile bottom bar, in order. Scanner, profile and theme live in Settings on mobile; Watchlist is in the top bar. */
+export const NAV_MOBILE: readonly NavItem[] = [
+  NAV_ROUTES.overview,
+  NAV_ROUTES.explorer,
+  NAV_ROUTES.research,
+  NAV_ROUTES.new,
+  NAV_ROUTES.settings,
+];
+
+/** Every route reachable by "G" shortcut and the command palette, including ones that are not sidebar items. */
+export const NAV_ALL: readonly NavItem[] = Object.values(NAV_ROUTES);
+
+/** True when `href` is the current page or a parent of it ("/" only matches itself). */
+export function isNavActive(pathname: string, href: string): boolean {
+  return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
+}

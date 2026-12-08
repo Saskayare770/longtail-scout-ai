@@ -177,7 +177,7 @@ export function TokenTable({
                             viewBox="0 0 16 16"
                             className="size-3 text-amber"
                             fill="currentColor"
-                            aria-label={token.source === "mock" ? "Unverified" : "Not listed on CoinGecko's coin index"}
+                            aria-label={token.source === "mock" ? "Unverified" : "Not listed in the main market index"}
                           >
                             <path d="M8 1.8 14.2 13H1.8z" opacity="0.85" />
                             <path d="M8 6v3.2" stroke="var(--color-panel)" strokeWidth="1.3" strokeLinecap="round" />

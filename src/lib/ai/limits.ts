@@ -1,8 +1,10 @@
 /**
  * In-memory limits for AI research (per server process, best effort):
  * per-visitor runs per rolling hour, a global daily cap (UTC day), a
- * concurrency cap, and a pause after the provider says the quota is used up.
- * Sized for the Gemini free tier (roughly 500 requests a day per project).
+ * concurrency cap, and a per-provider pause after a provider says its quota
+ * is used up (so the other provider can still answer). Sized for the Gemini
+ * free tier (roughly 500 requests a day per project); the caps count runs,
+ * whichever provider answers them.
  */
 
 export interface LimitOptions {
@@ -16,6 +18,8 @@ export const DEFAULT_LIMITS: LimitOptions = { perVisitorPerHour: 5, perDay: 300,
 export type Rejection = { kind: "rate_limited" | "quota" | "busy"; retryAfterSeconds: number; message: string };
 
 const HOUR_MS = 3_600_000;
+/** Visitors remembered at once (per server process). */
+const VISITOR_KEYS_MAX = 10_000;
 
 export class ResearchLimiter {
   private readonly visitors = new Map<string, number[]>();
@@ -23,11 +27,26 @@ export class ResearchLimiter {
   private dayCount = 0;
   private running = 0;
   private pausedUntil = 0;
+  private readonly providerPauses = new Map<string, number>();
 
   constructor(
     private readonly options: LimitOptions = DEFAULT_LIMITS,
     private readonly now: () => number = Date.now,
   ) {}
+
+  /**
+   * Keeps the visitor map bounded without forgetting active visitors: drops
+   * everyone with no run in the last hour, then the least recently active.
+   * (Clearing everything would hand a fresh allowance to whoever filled it.)
+   */
+  private prune(now: number): void {
+    const cutoff = now - HOUR_MS;
+    for (const [key, times] of this.visitors) if (!times.some((at) => at > cutoff)) this.visitors.delete(key);
+    for (const key of this.visitors.keys()) {
+      if (this.visitors.size < VISITOR_KEYS_MAX * 0.9) break;
+      this.visitors.delete(key);
+    }
+  }
 
   private recent(visitor: string): number[] {
     const cutoff = this.now() - HOUR_MS;
@@ -48,7 +67,7 @@ export class ResearchLimiter {
   acquire(visitor: string): { release: () => void; refund: () => void; remaining: number } | Rejection {
     const now = this.now();
     if (now < this.pausedUntil) {
-      return { kind: "quota", retryAfterSeconds: Math.ceil((this.pausedUntil - now) / 1000), message: "The AI provider's free quota is used up for now." };
+      return { kind: "quota", retryAfterSeconds: Math.ceil((this.pausedUntil - now) / 1000), message: "AI research is at capacity right now. Try again a little later." };
     }
     const today = new Date(now).toISOString().slice(0, 10);
     if (today !== this.day) {
@@ -70,7 +89,9 @@ export class ResearchLimiter {
     if (this.running >= this.options.concurrency) {
       return { kind: "busy", retryAfterSeconds: 10, message: "Other research runs are in progress." };
     }
-    if (this.visitors.size > 10_000) this.visitors.clear();
+    if (this.visitors.size >= VISITOR_KEYS_MAX) this.prune(now);
+    // Delete + set moves the visitor to the end, so the Map stays in least-recently-used order.
+    this.visitors.delete(visitor);
     this.visitors.set(visitor, [...recent, now]);
     this.dayCount += 1;
     this.running += 1;
@@ -95,9 +116,30 @@ export class ResearchLimiter {
     };
   }
 
-  /** Stops new runs until the provider's quota window has passed. */
+  /** Stops all new runs for this long (checked by acquire()). */
   pause(seconds: number): void {
     this.pausedUntil = Math.max(this.pausedUntil, this.now() + seconds * 1000);
+  }
+
+  /**
+   * Stops sending runs to one AI provider until its quota window has passed
+   * (after that provider's 429). Other providers keep answering; the caller
+   * checks providerPausedFor() before calling a provider.
+   */
+  pauseProvider(provider: string, seconds: number): void {
+    const until = this.now() + seconds * 1000;
+    this.providerPauses.set(provider, Math.max(this.providerPauses.get(provider) ?? 0, until));
+  }
+
+  /** Seconds until the provider may be called again; 0 when it is not paused. */
+  providerPausedFor(provider: string): number {
+    const until = this.providerPauses.get(provider) ?? 0;
+    const left = until - this.now();
+    if (left <= 0) {
+      this.providerPauses.delete(provider);
+      return 0;
+    }
+    return Math.ceil(left / 1000);
   }
 }
 

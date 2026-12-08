@@ -3,7 +3,9 @@
 import type { SourceInfo } from "@/lib/data/source";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { NAV_GROUPS, NAV_SECONDARY } from "@/components/layout/nav-config";
+import { useId, useState } from "react";
+import { AccountEntry } from "@/components/account/account-entry";
+import { MORE_ROUTES, NAV_GROUPS, NAV_MORE, NAV_SECONDARY, isNavActive, type NavItem } from "@/components/layout/nav-config";
 import { NavIcon } from "@/components/layout/nav-icon";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { cn } from "@/lib/utils";
@@ -36,90 +38,56 @@ export function Logo({ compact }: { compact?: boolean }) {
   );
 }
 
-function NavLink({
-  href,
-  label,
-  icon,
-  active,
-  badge,
-  shortcut,
-}: {
-  href: string;
-  label: string;
-  icon: Parameters<typeof NavIcon>[0]["name"];
-  active: boolean;
-  badge?: number;
-  shortcut?: string;
-}) {
+function NavLink({ item, active }: { item: NavItem; active: boolean }) {
   return (
     <Link
-      href={href}
+      href={item.href}
       aria-current={active ? "page" : undefined}
       className={cn(
         "group relative flex h-8 items-center gap-2.5 rounded-[9px] px-2.5 text-[12px] transition-all duration-200 focus-visible:z-10",
         active
-          ? "btn-brand font-medium focus-visible:outline-white focus-visible:outline-offset-[-3px]"
+          ? "btn-brand font-medium focus-visible:outline-on-brand focus-visible:outline-offset-[-3px]"
           : "text-muted hover:translate-x-0.5 hover:bg-glass/[0.05] hover:text-ink",
       )}
     >
-      <NavIcon name={icon} className={active ? "text-white" : "text-dim group-hover:text-accent"} />
-      <span className="truncate">{label}</span>
-      <span className="ml-auto flex items-center gap-1.5">
-        {typeof badge === "number" && badge > 0 ? (
-          <span
-            className={cn(
-              "num rounded px-1 py-px text-[9.5px]",
-              active ? "bg-white/20 text-white" : "bg-glass/[0.07] text-muted",
-            )}
-          >
-            {badge}
-          </span>
-        ) : null}
-        {shortcut ? (
-          <kbd
-            className={cn(
-              "hidden font-mono text-[8.5px] tracking-wider lg:block",
-              active ? "text-white/70" : "text-dim/70 group-hover:text-dim",
-            )}
-          >
-            {shortcut}
-          </kbd>
-        ) : null}
-      </span>
+      <NavIcon name={item.icon} className={active ? "text-on-brand" : "text-dim group-hover:text-accent"} />
+      <span className="truncate">{item.label}</span>
+      <kbd
+        className={cn(
+          "ml-auto font-mono text-[8.5px] tracking-wider",
+          active ? "text-on-brand/70" : "text-dim/70 group-hover:text-dim",
+        )}
+      >
+        {item.shortcut}
+      </kbd>
     </Link>
   );
 }
 
-export function Sidebar({
-  mobile,
-  onNavigate,
-  source,
-  watchCount,
-}: {
-  mobile?: boolean;
-  onNavigate?: () => void;
-  source: SourceInfo;
-  /** Saved tokens the active source knows about. */
-  watchCount: number;
-}) {
+/** Desktop sidebar (lg and up). Phones and tablets use the bottom bar in app-shell.tsx instead. */
+export function Sidebar({ source }: { source: SourceInfo }) {
   const live = source.active === "coingecko";
   const pathname = usePathname();
+  const isActive = (href: string) => isNavActive(pathname, href);
 
-  const isActive = (href: string) =>
-    href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
+  // "More" keeps its open/closed state while navigating (the shell stays mounted), and opens by
+  // itself when the current page is one of its items, so the active entry is never hidden.
+  const moreActive = MORE_ROUTES.some(isActive);
+  const [moreOpen, setMoreOpen] = useState(moreActive);
+  const [seenPath, setSeenPath] = useState(pathname);
+  if (seenPath !== pathname) {
+    setSeenPath(pathname);
+    if (moreActive && !moreOpen) setMoreOpen(true);
+  }
+  const moreId = useId();
 
   return (
-    <aside
-      className={cn(
-        "flex h-full w-[218px] shrink-0 flex-col border-r border-line bg-surface/80 backdrop-blur-xl",
-        mobile && "w-full border-r-0",
-      )}
-    >
+    <aside className="flex h-full w-[218px] shrink-0 flex-col border-r border-line bg-surface/80 backdrop-blur-xl">
       <div className="flex h-14 items-center px-3.5">
         <Logo />
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-2 pb-2 scroll-thin" onClick={onNavigate}>
+      <nav aria-label="Main" className="flex-1 overflow-y-auto px-2 pb-2 scroll-thin">
         {NAV_GROUPS.map((group) => (
           <div key={group.label} className="mb-1">
             <div className="px-2.5 pb-1 pt-3 text-[9px] font-semibold uppercase tracking-[0.18em] text-dim">
@@ -127,31 +95,56 @@ export function Sidebar({
             </div>
             <div className="space-y-0.5">
               {group.items.map((item) => (
-                <NavLink
-                  key={item.href}
-                  href={item.href}
-                  label={item.label}
-                  icon={item.icon}
-                  active={isActive(item.href)}
-                  shortcut={item.shortcut}
-                  badge={item.href === "/watchlist" ? watchCount : undefined}
-                />
+                <NavLink key={item.href} item={item} active={isActive(item.href)} />
               ))}
             </div>
           </div>
         ))}
+
+        <div className="mt-2 border-t border-line/70 pt-2">
+          <button
+            type="button"
+            aria-expanded={moreOpen}
+            aria-controls={moreId}
+            onClick={() => setMoreOpen((open) => !open)}
+            className={cn(
+              "group flex h-8 w-full items-center gap-2.5 rounded-[9px] px-2.5 text-left text-[12px] transition-colors hover:bg-glass/[0.05] hover:text-ink",
+              moreActive && !moreOpen ? "text-ink" : "text-muted",
+            )}
+          >
+            <NavIcon name="more" className="text-dim group-hover:text-accent" />
+            <span>More</span>
+            {moreActive && !moreOpen ? (
+              <>
+                <span className="size-1.5 rounded-full bg-accent" aria-hidden />
+                <span className="sr-only">, includes the current page</span>
+              </>
+            ) : null}
+            <svg
+              viewBox="0 0 12 12"
+              className={cn("ml-auto size-3 text-dim transition-transform duration-200", moreOpen && "rotate-180")}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              aria-hidden
+            >
+              <path d="M3 4.5 6 7.5l3-3" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+
+          <div id={moreId} hidden={!moreOpen} className="ml-3 mt-0.5 space-y-0.5 border-l border-line pl-1.5">
+            {NAV_MORE.map((item) => (
+              <NavLink key={item.href} item={item} active={isActive(item.href)} />
+            ))}
+            <AccountEntry variant="row" />
+            <ThemeToggle className="min-h-8 px-2.5" />
+          </div>
+        </div>
       </nav>
 
       <div className="border-t border-line px-2 py-2">
         {NAV_SECONDARY.map((item) => (
-          <NavLink
-            key={item.href}
-            href={item.href}
-            label={item.label}
-            icon={item.icon}
-            active={isActive(item.href)}
-            shortcut={item.shortcut}
-          />
+          <NavLink key={item.href} item={item} active={isActive(item.href)} />
         ))}
         <div className="mt-2 rounded-lg border border-line bg-panel/60 px-2.5 py-2">
           <div className="flex items-center gap-1.5">
@@ -179,33 +172,41 @@ export function Sidebar({
                 : "Simulation mode"}
             </span>
           </div>
-          <p className="mt-0.5 text-[9.5px] leading-relaxed text-dim">
+          <p className="mt-0.5 text-[10px] leading-relaxed text-dim">
             {live
               ? source.error
-                ? "CoinGecko could not be reached · retrying on next load"
+                ? "Data source unreachable · retrying on next load"
                 : source.stale
                   ? "Last refresh failed · showing data up to 15 min old"
                   : source.partial
                     ? "Some sources still loading · sectors or liquidity may be incomplete"
-                    : "CoinGecko Pro API · Solana on-chain"
+                    : "Solana market and on-chain data"
               : source.liveAvailable
-                ? "Mock dataset · switch to live in Settings"
-                : "Mock dataset · no API key configured"}
+                ? "Demo dataset · switch to live from the banner"
+                : "Demo dataset · live data not configured"}
           </p>
         </div>
-        <ThemeToggle />
       </div>
     </aside>
   );
 }
 
-/** Moon · switch · sun, as in the reference design. Saved with the other preferences. */
-export function ThemeToggle() {
+/**
+ * Light/dark switch (moon · switch · sun), saved with the other preferences.
+ * Used in the sidebar's More menu (desktop) and in Settings › Account & app (mobile).
+ */
+export function ThemeToggle({ className }: { className?: string }) {
   const { preferences, update } = usePreferences();
   const light = preferences.theme === "light";
   return (
-    <div className="mt-2 flex items-center justify-between px-1.5">
-      <span className="text-[9.5px] font-medium uppercase tracking-[0.16em] text-dim">Theme</span>
+    <div className={cn("flex items-center justify-between gap-2.5", className)}>
+      <span className="flex items-center gap-2.5 text-[12px] text-muted">
+        <svg viewBox="0 0 24 24" className="size-[15px] text-dim" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
+          <circle cx="12" cy="12" r="8" />
+          <path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none" />
+        </svg>
+        Theme
+      </span>
       <button
         type="button"
         role="switch"
@@ -222,7 +223,7 @@ export function ThemeToggle() {
           <span
             className={cn(
               "absolute size-[13px] rounded-full shadow transition-transform duration-300",
-              light ? "translate-x-[16px] bg-[linear-gradient(135deg,#ffb545,#ff8a3d)]" : "translate-x-[2px] btn-brand",
+              light ? "translate-x-[16px] bg-[linear-gradient(135deg,var(--color-amber),var(--color-orange))]" : "translate-x-[2px] btn-brand",
             )}
           />
         </span>

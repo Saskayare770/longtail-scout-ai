@@ -21,8 +21,17 @@ export interface WatchMeta {
   name?: string;
 }
 
-function optionalText(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+/** Longest note kept; the note field enforces the same limit. */
+export const WATCH_NOTE_MAX = 500;
+/** Most tokens kept, so a synced list always fits the account limit. */
+export const WATCHLIST_MAX = 300;
+
+function optionalText(value: unknown, max = 80): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value.slice(0, max) : undefined;
+}
+
+function priceOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
 function parse(raw: string): WatchItem[] | null {
@@ -32,15 +41,23 @@ function parse(raw: string): WatchItem[] | null {
     return value
       .filter(
         (item): item is WatchItem =>
-          typeof item === "object" && item !== null && typeof (item as WatchItem).tokenId === "string",
+          typeof item === "object" &&
+          item !== null &&
+          typeof (item as WatchItem).tokenId === "string" &&
+          (item as WatchItem).tokenId.length > 0 &&
+          (item as WatchItem).tokenId.length <= 200,
       )
-      .map((item) => {
-        // Labels are rendered as text, so anything that isn't a string is dropped.
-        const { symbol, name, ...rest } = item;
-        const cleanSymbol = optionalText(symbol);
-        const cleanName = optionalText(name);
+      .slice(0, WATCHLIST_MAX)
+      .map((item): WatchItem => {
+        // Every field is checked: synced lists come from other devices too. Labels render as text.
+        const cleanSymbol = optionalText(item.symbol);
+        const cleanName = optionalText(item.name);
         return {
-          ...rest,
+          tokenId: item.tokenId,
+          addedAt: typeof item.addedAt === "string" ? item.addedAt.slice(0, 40) : new Date(0).toISOString(),
+          alertAbove: priceOrNull(item.alertAbove),
+          alertBelow: priceOrNull(item.alertBelow),
+          note: typeof item.note === "string" ? item.note.slice(0, WATCH_NOTE_MAX) : "",
           ...(cleanSymbol ? { symbol: cleanSymbol } : {}),
           ...(cleanName ? { name: cleanName } : {}),
         };
@@ -175,3 +192,17 @@ export function useWatchlist(): WatchlistContextValue {
   if (!context) throw new Error("useWatchlist must be used inside WatchlistProvider");
   return context;
 }
+
+/** Account sync: read, validate, replace and watch the watchlist outside React. */
+export const watchlistStore = {
+  get: (): WatchItem[] => getSnapshot(),
+  /** Same validation as localStorage; null when the data is not a valid watchlist. */
+  parse: (saved: unknown): WatchItem[] | null => parse(JSON.stringify(saved ?? [])),
+  replace: (items: WatchItem[]): void => commit(items),
+  watch: (listener: () => void): (() => void) => {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  },
+};

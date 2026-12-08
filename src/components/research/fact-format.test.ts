@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { factChipText, formatAsOf, formatFactValue } from "@/components/research/fact-format";
+import { factChipText, formatAsOf, formatFactValue, sourceLabel } from "@/components/research/fact-format";
 
 describe("formatFactValue", () => {
   it("shows unknown for null values, never 0", () => {
@@ -37,5 +37,22 @@ describe("formatFactValue", () => {
   it("formats observation times in UTC, or a dash when unknown", () => {
     expect(formatAsOf("2026-12-08T10:00:00.000Z")).toBe("2026-12-08 10:00 UTC");
     expect(formatAsOf(null)).toBe("—");
+  });
+});
+
+describe("sourceLabel", () => {
+  it("replaces provider names with neutral wording", () => {
+    expect(sourceLabel("CoinGecko")).toBe("Market data");
+    expect(sourceLabel("DexScreener")).toBe("DEX pair data");
+    expect(sourceLabel("ZETA (t1): CoinGecko market and on-chain data")).toBe("ZETA (t1): market and on-chain data");
+    expect(sourceLabel("ZETA (t1): DexScreener pair data")).toBe("ZETA (t1): DEX pair data");
+    expect(sourceLabel("GeckoTerminal")).toBe("On-chain data");
+  });
+
+  it("leaves other labels unchanged", () => {
+    expect(sourceLabel("Longtail Scout")).toBe("Longtail Scout");
+    expect(sourceLabel("Longtail Score and risk level (computed by Longtail Scout)")).toBe(
+      "Longtail Score and risk level (computed by Longtail Scout)",
+    );
   });
 });

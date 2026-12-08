@@ -4,6 +4,9 @@ import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { AppShell, type ShellTicker } from "@/components/layout/app-shell";
 import { PreferencesProvider } from "@/components/providers/preferences-provider";
+import { SessionProvider } from "@/components/providers/session-provider";
+import { AccountSync } from "@/components/account/account-sync";
+import { getCurrentUser } from "@/lib/auth/session";
 import { ToastProvider } from "@/components/providers/toast-provider";
 import { WatchlistProvider } from "@/components/providers/watchlist-provider";
 import { CoinGeckoError } from "@/lib/data/coingecko/client";
@@ -40,7 +43,7 @@ export const metadata: Metadata = {
     template: "%s · Longtail Scout AI",
   },
   description:
-    "Solana token discovery and market intelligence: 1,500+ coins and fresh launches from CoinGecko and DexScreener, a transparent Longtail Score and honest risk flags.",
+    "Solana token discovery and market intelligence: 1,500+ coins and fresh launches, a transparent Longtail Score and honest risk flags.",
   applicationName: "Longtail Scout AI",
   keywords: ["Solana", "crypto", "token scanner", "market intelligence", "AI research"],
   icons: {
@@ -59,12 +62,16 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   themeColor: "#121430",
   colorScheme: "dark light",
+  // Lets the mobile bottom bar pad itself with env(safe-area-inset-bottom) on notched phones.
+  viewportFit: "cover",
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const { provider, info } = await getDataSource();
   // Set by src/proxy.ts in production (CSP); undefined in development.
   const nonce = (await headers()).get("x-nonce") ?? undefined;
+  // Resolved on the server for every request; null when signed out (or the account database is unavailable).
+  const user = await getCurrentUser();
   // The shell (top bar, command palette) must render even if the live source is down;
   // the page itself then shows the error. Nothing is substituted with simulated data.
   let tokens: PaletteToken[] = [];
@@ -96,8 +103,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body className="min-h-screen antialiased">
+        <SessionProvider user={user}>
         <PreferencesProvider>
           <WatchlistProvider>
+            <AccountSync />
             <ToastProvider>
               <AppShell tokens={tokens} ticker={ticker} source={source}>
                 {children}
@@ -105,6 +114,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             </ToastProvider>
           </WatchlistProvider>
         </PreferencesProvider>
+        </SessionProvider>
       </body>
     </html>
   );

@@ -240,9 +240,9 @@ export function coinDetailFrom(body: unknown): CoinDetail | null {
     ? (asRecord(links.repos_url)?.github as unknown[]).map(safeHttpsUrl).find((url) => url && new URL(url).hostname === "github.com")
     : null;
   if (github) out.push({ label: "GitHub", url: github });
-  if (mint) out.push({ label: "DexScreener", url: `https://dexscreener.com/solana/${mint}` });
+  if (mint) out.push({ label: "Chart", url: `https://dexscreener.com/solana/${mint}` });
   if (mint) out.push({ label: "Solscan", url: `https://solscan.io/token/${mint}` });
-  out.push({ label: "CoinGecko", url: `https://www.coingecko.com/en/coins/${id}` });
+  out.push({ label: "Market page", url: `https://www.coingecko.com/en/coins/${id}` });
 
   const description = asString(asRecord(coin.description)?.en);
   const genesis = asString(coin.genesis_date);

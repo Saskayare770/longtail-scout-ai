@@ -6,6 +6,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { Badge, ToneDot } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { usePreferences } from "@/components/providers/preferences-provider";
+import { useSessionUser } from "@/components/providers/session-provider";
 import { ResearchHistoryProvider, useResearchHistory } from "@/components/providers/research-history-provider";
 import { ResearchComposer, type RunFeedback } from "@/components/research/research-composer";
 import { AiRunCard } from "@/components/research/run-card";
@@ -17,6 +18,7 @@ import { AI_TEMPLATES, type AiResearchRequest } from "@/lib/ai/types";
 /** Mirrors researchAvailability() in src/lib/ai/service.ts (server-only). */
 export interface ResearchAvailability {
   available: boolean;
+  /** Not shown in the UI: provider and model names stay out of user-visible text. */
   model: string;
   reason: string | null;
 }
@@ -59,6 +61,7 @@ function PendingCard({ label }: { label: string }) {
 function LiveResearchBody({ availability, tokens, prefill }: LiveResearchProps) {
   const { preferences } = usePreferences();
   const { runs, add, clear } = useResearchHistory();
+  const user = useSessionUser();
   const [pending, setPending] = useState<{ startedAt: number; label: string } | null>(null);
   const [feedback, setFeedback] = useState<RunFeedback | null>(null);
   const [remaining, setRemaining] = useState<number | null>(null);
@@ -69,7 +72,7 @@ function LiveResearchBody({ availability, tokens, prefill }: LiveResearchProps) 
 
   const symbolById = useMemo(() => new Map(tokens.map((token) => [token.id, token.symbol])), [tokens]);
   const defaultLanguage = resolveLanguage(preferences.ai.language);
-  const { available, model, reason } = availability;
+  const { available, reason } = availability;
 
   // Leaving the page cancels a run that is still waiting.
   useEffect(() => {
@@ -141,14 +144,14 @@ function LiveResearchBody({ availability, tokens, prefill }: LiveResearchProps) 
         title="Sourced answers about live Solana tokens"
         description={
           available
-            ? `Pick a template and tokens. The server sends verified market data to ${model}; every statement in the answer must cite the facts it used, and statements without a valid source are removed.`
-            : "AI research needs an AI provider and live market data on the server. Nothing is generated or simulated while it is unavailable."
+            ? "Pick a template and tokens. The server sends verified market data to an AI service; every statement in the answer must cite the facts it used, and statements without a valid source are removed."
+            : "AI research needs an AI service and live market data on the server. Nothing is generated or simulated while it is unavailable."
         }
         actions={
           <>
             <Badge tone={available ? "mint" : "amber"} size="sm" mono>
               <ToneDot tone={available ? "mint" : "amber"} />
-              {available ? model : "unavailable"}
+              {available ? "available" : "unavailable"}
             </Badge>
             <Badge tone="outline" size="sm" mono>
               {runs.length} saved
@@ -166,7 +169,6 @@ function LiveResearchBody({ availability, tokens, prefill }: LiveResearchProps) 
               tokens={tokens}
               prefill={prefill}
               defaultLanguage={defaultLanguage}
-              model={model}
               running={pending}
               remaining={remaining}
               feedback={feedback}
@@ -201,7 +203,7 @@ function LiveResearchBody({ availability, tokens, prefill }: LiveResearchProps) 
                   Results
                 </h3>
                 <p className="mt-0.5 text-[10.5px] text-dim">
-                  Newest first · the last {HISTORY_LIMIT} runs are kept in this browser only
+                  Newest first · the last {HISTORY_LIMIT} runs are kept {user ? "in your account" : "in this browser only"}
                 </p>
               </div>
               {runs.length > 0 ? (
@@ -209,7 +211,7 @@ function LiveResearchBody({ availability, tokens, prefill }: LiveResearchProps) 
                   {confirmClear ? (
                     <>
                       <span className="text-[10.5px] text-muted">
-                        Delete {runs.length} saved {runs.length === 1 ? "run" : "runs"} from this browser?
+                        Delete {runs.length} saved {runs.length === 1 ? "run" : "runs"} {user ? "from your account" : "from this browser"}?
                       </span>
                       <Button
                         size="xs"
@@ -248,7 +250,7 @@ function LiveResearchBody({ availability, tokens, prefill }: LiveResearchProps) 
               <div className="rounded-lg border border-dashed border-line px-3.5 py-6 text-center text-[11px] leading-relaxed text-dim">
                 {available
                   ? "No runs yet. Pick a template and tokens above, then run research."
-                  : "No runs saved in this browser."}
+                  : user ? "No runs saved in your account yet." : "No runs saved in this browser."}
               </div>
             ) : null}
           </section>
@@ -260,8 +262,8 @@ function LiveResearchBody({ availability, tokens, prefill }: LiveResearchProps) 
               <CardHeader title="How it works" hint="Every statement is sourced" />
               <ul className="mt-2 space-y-1.5 text-[10.5px] leading-relaxed text-muted">
                 {[
-                  "The server collects verified market data (CoinGecko, DexScreener) plus the app's own score and risk checks for the tokens you pick.",
-                  `${model} writes a summary and short statements; each one must cite the facts it used.`,
+                  "The server collects verified market data plus the app's own score and risk checks for the tokens you pick.",
+                  "An AI model writes a summary and short statements; each one must cite the facts it used.",
                   "The AI is told never to give advice or predictions. Statements without a valid source, and common advice or prediction phrases (English and Somali), are filtered out before you see them — on a best-effort basis, so always check the cited facts.",
                   "Missing values are sent as unknown, never as zero, and listed under Unknown inputs.",
                 ].map((line) => (
@@ -278,7 +280,7 @@ function LiveResearchBody({ availability, tokens, prefill }: LiveResearchProps) 
 
           <Card className="h-fit">
             <div className="p-3.5">
-              <CardHeader title="Limits" hint="Free tier, shared by every visitor" />
+              <CardHeader title="Limits" hint="The daily limit is shared by every visitor" />
               <dl className="mt-2.5 space-y-2 text-[10.5px]">
                 <div className="flex items-center justify-between gap-2">
                   <dt className="text-muted">Per visitor</dt>
@@ -309,12 +311,14 @@ function LiveResearchBody({ availability, tokens, prefill }: LiveResearchProps) 
             <div className="p-3.5">
               <CardHeader title="Privacy" hint="What leaves the browser" />
               <ul className="mt-2 space-y-1.5 text-[10.5px] leading-relaxed text-muted">
+                <li>Only public market data for the tokens you pick is sent to the AI service.</li>
+                <li>Your question is sent to an AI service to write the answer — don&apos;t include personal details.</li>
+                <li>The AI service may use what it receives to improve its own products.</li>
                 <li>
-                  Only public market data is sent. On Google&apos;s free tier, prompts may be used to improve Google&apos;s
-                  products.
+                  {user
+                    ? "Signed in, your last runs (including your questions) are saved to your account so they appear on your other devices; clear them any time."
+                    : "Run history stays in this browser and is never uploaded; clear it any time."}
                 </li>
-                <li>Your optional question is sent with it, so leave out personal details.</li>
-                <li>Run history stays in this browser and is never uploaded; clear it any time.</li>
               </ul>
             </div>
           </Card>

@@ -48,7 +48,6 @@ interface ResearchComposerProps {
   prefill: ResearchPrefill;
   /** Settings › AI research › default answer language. */
   defaultLanguage: AiLanguage;
-  model: string;
   /** Set while a request is in flight. */
   running: { startedAt: number } | null;
   /** Runs left this hour, as reported by the last answer (null before the first run). */
@@ -62,7 +61,6 @@ export function ResearchComposer({
   tokens,
   prefill,
   defaultLanguage,
-  model,
   running,
   remaining,
   feedback,
@@ -104,7 +102,7 @@ export function ResearchComposer({
         <div className="p-3.5 pb-1">
           <CardHeader
             title="New research run"
-            hint={`Live market data · answered by ${model}`}
+            hint="Live market data · answered by an AI model"
             action={
               <Badge tone="mint" size="xs" mono>
                 <ToneDot tone="mint" />

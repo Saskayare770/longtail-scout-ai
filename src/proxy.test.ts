@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
 import { proxy } from "@/proxy";
 
-const request = (ip: string, prefetch = false) =>
+// The trusted proxy appends the real address on the right; anything left of it is client-supplied.
+const request = (ip: string, prefetch = false, spoofed = "10.0.0.1") =>
   new NextRequest("http://localhost/token/bonk", {
-    headers: { "x-forwarded-for": `${ip}, 10.0.0.1`, ...(prefetch ? { "next-router-prefetch": "1" } : {}) },
+    headers: { "x-forwarded-for": `${spoofed}, ${ip}`, ...(prefetch ? { "next-router-prefetch": "1" } : {}) },
   });
 
 describe("token page rate limit", () => {
@@ -13,6 +14,8 @@ describe("token page rate limit", () => {
     const blocked = proxy(request("203.0.113.7"));
     expect(blocked.status).toBe(429);
     expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0);
+    // A new spoofed left-most entry does not reset the visitor's count.
+    expect(proxy(request("203.0.113.7", false, "1.2.3.4")).status).toBe(429);
     // Other visitors are unaffected.
     expect(proxy(request("198.51.100.4")).status).toBe(200);
   });
