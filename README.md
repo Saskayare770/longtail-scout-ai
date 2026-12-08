@@ -257,6 +257,13 @@ Security headers: in production every page gets a per-request nonce Content-Secu
 
 Before going public: the per-visitor limits (token pages in `src/proxy.ts`, AI research in `src/lib/ai/limits.ts`) count per server process and identify visitors by `X-Forwarded-For`, so run behind a proxy that overwrites that header (Vercel does; a bare `next start` on the internet does not), add a platform rate-limit rule (e.g. Vercel WAF) for `/token/*` and `/api/research`, and watch CoinGecko credit and Gemini quota use on a preview deploy first.
 
+### Vercel (free Hobby plan)
+
+1. Import the GitHub repository in Vercel. Before the first deploy, paste the contents of your `.env.local` into **Environment Variables** (Vercel accepts a pasted `.env` file). Leave out `AUTH_DEV_CODES`.
+2. **Storage → Turso**: create a database and connect it to the project. It sets `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN`, which the app reads.
+3. Set `SITE_URL` to the project's https address and redeploy.
+4. Alerts: Hobby cron jobs run at most daily, so `.github/workflows/alerts.yml` calls `GET /api/cron/alerts` every 5 minutes from GitHub Actions. Add the repository secret `CRON_SECRET` (same value as on Vercel) and the repository variable `ALERTS_SITE_URL` (the https address).
+
 Accounts need a database the host can write to. The default local file (`data/app.db`) does not survive on serverless hosts such as Vercel, so set `LIBSQL_URL` and `LIBSQL_AUTH_TOKEN` (for example Turso) before deploying. Sign-in rate limits are also per server process, and read the visitor address from X-Forwarded-For (right-most entry; set `TRUSTED_PROXY_HOPS` if more than one proxy appends to it) — a server reached directly with no proxy cannot tell visitors apart. Set `SITE_URL` before going public: wallet sign-in only works on that address, and cross-site requests are checked against it. AI research routes visitors in the EEA, UK and Switzerland to the backup provider using the host's country header (`x-vercel-ip-country` on Vercel, `cf-ipcountry` behind Cloudflare); without one, every visitor gets Gemini first.
 
 Pages render on demand (they read the data-source cookie), and CoinGecko responses are cached by Next's fetch cache, so traffic does not multiply API usage.

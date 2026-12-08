@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { EmailCodeForm, WalletSignIn } from "@/components/account/sign-in-methods";
 import type { SignInResult } from "@/components/account/auth-client";
@@ -67,7 +68,15 @@ export function LoginClient({ next }: { next: string }) {
         <p className="border-t border-line pt-3 text-[10.5px] leading-relaxed text-dim">
           Signing in stores your email or wallet address, your name and photo if you add them, and the data you choose to
           keep (watchlist, settings, research history, alert history, and the devices where you turn on notifications).
-          You can delete your account and all of it at any time from your profile.
+          You can delete your account and all of it at any time from your profile. By continuing you agree to the{" "}
+          <Link href="/terms" className="text-accent hover:underline">
+            Terms
+          </Link>{" "}
+          and the{" "}
+          <Link href="/privacy" className="text-accent hover:underline">
+            Privacy Policy
+          </Link>
+          .
         </p>
       </Card>
     </div>

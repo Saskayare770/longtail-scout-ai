@@ -1,0 +1,52 @@
+name: Price alerts
+
+# Runs the hosted site's alert check every 5 minutes. Vercel's free (Hobby) plan
+# only allows daily cron jobs, so GitHub's scheduler calls the protected
+# endpoint instead (free for public repositories; GitHub may start runs a few
+# minutes late under load).
+#
+# Setup — repository Settings → Secrets and variables → Actions:
+#   - Secret   CRON_SECRET      the same value as CRON_SECRET on the host
+#   - Variable ALERTS_SITE_URL  the site's https address, e.g. https://example.vercel.app
+# Without the variable, scheduled runs are skipped; without the secret they exit early.
+#
+# GitHub pauses scheduled workflows in public repositories after 60 days without
+# commits; re-enable it from the Actions tab if that happens.
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: price-alerts
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: ${{ vars.ALERTS_SITE_URL != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Call the alert check
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SITE_URL: ${{ vars.ALERTS_SITE_URL }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::notice::The CRON_SECRET secret is not set yet. Skipping."
+            exit 0
+          fi
+          case "$SITE_URL" in
+            https://*) ;;
+            *) echo "::error::ALERTS_SITE_URL must start with https://"; exit 1 ;;
+          esac
+          status=$(curl --silent --show-error --max-time 75 --output response.json --write-out '%{http_code}' \
+            --header "Authorization: Bearer $CRON_SECRET" "${SITE_URL%/}/api/cron/alerts")
+          echo "HTTP $status"
+          # The summary holds counts only (users, tokens, fired, pushed, …), never personal data.
+          cat response.json
+          echo
+          [ "$status" = "200" ]

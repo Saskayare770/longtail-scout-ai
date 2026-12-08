@@ -27,6 +27,8 @@ const TITLES: Record<string, { title: string; sub: string }> = {
   "/login": { title: "Sign in", sub: "Sign in to your Longtail Scout account" },
   "/profile": { title: "Profile", sub: "Your account and personal details" },
   "/alerts": { title: "Alerts", sub: "Price alerts for your watchlist, on this device and your phone" },
+  "/privacy": { title: "Privacy Policy", sub: "What is stored, why, and how to delete it" },
+  "/terms": { title: "Terms of Use", sub: "Research only: not financial advice, no trading" },
 };
 
 /** "G X" shortcut hints from the nav config → route, keyed by the second key ("o", "e", ","…). Covers every route, not only sidebar items. */
@@ -211,7 +213,15 @@ export function AppShell({
         <footer className="mt-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-line px-4 py-3 text-[10.5px] text-dim sm:px-5 lg:px-6">
           {/* Attribution required by the data providers' terms: keep it on every page, readable in both themes. */}
           <span>Data: CoinGecko · DexScreener</span>
-          <span>Not financial advice</span>
+          <span className="flex items-center gap-3">
+            <Link href="/privacy" className="hover:text-muted pointer-coarse:py-1.5">
+              Privacy
+            </Link>
+            <Link href="/terms" className="hover:text-muted pointer-coarse:py-1.5">
+              Terms
+            </Link>
+            <span>Not financial advice</span>
+          </span>
         </footer>
       </div>
 
