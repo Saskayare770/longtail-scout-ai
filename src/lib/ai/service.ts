@@ -92,6 +92,15 @@ function shortestPause(order: readonly ProviderId[]): number | null {
 }
 
 /** The user-facing error for the last provider failure (null: every provider was paused). */
+/**
+ * The failure to show when no provider answered: the first one that is not a
+ * key problem, so a misconfigured backup never hides why the primary failed.
+ * (Key problems are still logged above.)
+ */
+function reportedFailure(failures: readonly ProviderError[]): ProviderError | null {
+  return failures.find((failure) => failure.kind !== "not_configured") ?? failures[0] ?? null;
+}
+
 function failureFor(error: ProviderError | null, order: readonly ProviderId[]): ResearchFailure {
   if (!error || error.kind === "rate_limited") return new ResearchFailure("quota", QUOTA_MESSAGE, shortestPause(order) ?? 60);
   if (error.kind === "not_configured") return new ResearchFailure("not_configured", "The AI provider rejected the server's key.");
@@ -134,7 +143,7 @@ export async function runResearch(request: AiResearchRequest, visitor: string, c
     const user = userMessage(request.template, sheet, question);
 
     let answer: { text: string; model: string } | null = null;
-    let failure: ProviderError | null = null;
+    const failures: ProviderError[] = [];
     for (const id of order) {
       // Another run may have paused this provider while the tokens loaded.
       if (limiter.providerPausedFor(id) > 0) continue;
@@ -146,11 +155,13 @@ export async function runResearch(request: AiResearchRequest, visitor: string, c
       } catch (error) {
         if (!(error instanceof ProviderError)) throw error;
         if (error.kind === "rate_limited") limiter.pauseProvider(id, error.retryAfterSeconds ?? 60);
-        failure = error;
+        // Kind and the client's fixed message only: they never contain a key or the prompt.
+        console.warn(`[ai] ${id} failed: ${error.kind} (${error.message})`);
+        failures.push(error);
         if (!FALLBACK_KINDS.has(error.kind)) break;
       }
     }
-    if (!answer) throw failureFor(failure, order);
+    if (!answer) throw failureFor(reportedFailure(failures), order);
 
     const parsed = parseModelOutput(answer.text, new Set(sheet.facts.map((fact) => fact.id)), request.language);
     if (!parsed) throw new ResearchFailure("invalid_output", "The AI answer did not pass validation, so it is not shown. Try again.");

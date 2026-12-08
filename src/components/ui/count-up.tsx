@@ -47,7 +47,9 @@ export function CountUp({ text, durationMs = 900, className }: { text: string; d
     let frame = 0;
     let written: string | null = null;
     const tick = (now: number) => {
-      const progress = Math.min(1, (now - start) / durationMs);
+      // rAF passes the frame's start time, which can be slightly earlier than `start`: clamp at 0,
+      // or the first frame shows a negative number (and stays there in a background tab).
+      const progress = Math.max(0, Math.min(1, (now - start) / durationMs));
       const eased = 1 - Math.pow(1 - progress, 3);
       written =
         progress >= 1

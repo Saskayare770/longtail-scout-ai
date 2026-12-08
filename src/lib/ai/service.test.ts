@@ -165,7 +165,7 @@ describe("research provider fallback", () => {
     service = await load();
     await expect(service.runResearch(request("bonk"), "v1", null)).rejects.toMatchObject({ kind: "unavailable" });
 
-    // Both providers fail: the last failure decides the message; nothing simulated is returned.
+    // Both providers fail: nothing simulated is returned.
     state.live = true;
     service = await load();
     state.gemini.mockRejectedValue(new service.GeminiError("upstream", "Gemini server error 503"));
@@ -173,6 +173,20 @@ describe("research provider fallback", () => {
     await expect(service.runResearch(request("bonk"), "v1", null)).rejects.toMatchObject({ kind: "upstream", retryAfterSeconds: 30 });
     expect(state.gemini).toHaveBeenCalledTimes(1);
     expect(state.groq).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not let a backup with a rejected key hide why the primary failed", async () => {
+    const service = await load();
+    state.gemini.mockRejectedValue(new service.GeminiError("upstream", "Gemini server error 503"));
+    state.groq.mockRejectedValue(new service.GroqError("not_configured", "Groq rejected the API key"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await expect(service.runResearch(request("bonk"), "v1", null)).rejects.toMatchObject({ kind: "upstream" });
+    // Both failures are logged (kind and fixed message only), so a broken backup key is visible to the operator.
+    expect(warn.mock.calls.map(([line]) => String(line))).toEqual([
+      "[ai] gemini failed: upstream (Gemini server error 503)",
+      "[ai] groq failed: not_configured (Groq rejected the API key)",
+    ]);
+    warn.mockRestore();
   });
 
   it("pauses each provider on its own 429 and reports quota once every provider is paused, without using up runs", async () => {
