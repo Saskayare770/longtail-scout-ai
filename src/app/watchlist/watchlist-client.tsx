@@ -22,37 +22,52 @@ import {
   formatDate,
   formatMoneyCompact,
   formatPct,
+  formatPlainDecimal,
   formatPrice,
   formatUsdFromCurrency,
   orDash,
+  parseDecimalInput,
   shortAddress,
 } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Currency, OverviewToken, TokenSummary, WatchItem } from "@/lib/types";
 
 /**
- * A stored USD threshold, shown in the display currency. Rounded to 12 significant
- * digits so a typed "0.09" comes back as 0.09, not 0.09000000000000001.
+ * A stored USD threshold, shown in the display currency as plain decimals
+ * ("0.0000021", never "2.1e-6"; a typed "0.09" comes back as "0.09"). USD shows
+ * every digit that was typed; another currency shows a conversion at today's
+ * rate, where 6 significant digits are plenty ("0.0000000334129", not
+ * "0.0000000334128878282").
  */
-function thresholdInput(usd: number | null, currency: Currency): number | "" {
+function thresholdInput(usd: number | null, currency: Currency): string {
   if (usd === null) return "";
-  return Number(convertFromUsd(usd, currency).toPrecision(12));
+  return formatPlainDecimal(convertFromUsd(usd, currency), currency === "USD" ? 12 : 6);
 }
 
-/** Input in the display currency → the USD threshold that is stored (null when cleared). */
-function thresholdUsd(raw: string, currency: Currency): number | null {
+/**
+ * Input in the display currency → the USD threshold to store: null when cleared
+ * or zero (a level of 0 can never fire), undefined when the text is not a number
+ * yet, which leaves the stored level as it was.
+ */
+function thresholdUsd(raw: string, currency: Currency): number | null | undefined {
   if (raw.trim() === "") return null;
-  const amount = Number(raw);
-  return Number.isFinite(amount) ? formatUsdFromCurrency(amount, currency) : null;
+  const amount = parseDecimalInput(raw);
+  if (amount === null) return undefined;
+  return amount > 0 ? formatUsdFromCurrency(amount, currency) : null;
 }
 
+// Wide enough for a micro price, also in SOL ("0.0000000334129"); 88px on touch screens
+// keeps a 360px phone row on one line. Text with a decimal keyboard instead of
+// type="number", whose spinner stepped by 1 and covered the digits.
 const THRESHOLD_INPUT_CLASS =
-  "num h-6 w-16 rounded-md bg-glass/[0.04] px-1.5 font-mono text-[10px] text-ink outline-none ring-1 ring-inset ring-line focus:ring-accent/40 pointer-coarse:h-9 pointer-coarse:w-[4.5rem] pointer-coarse:text-[11px]";
+  "num h-6 w-28 rounded-md bg-glass/[0.04] px-1.5 font-mono text-[10px] text-ink outline-none ring-1 ring-inset ring-line focus:ring-accent/40 focus:aria-[invalid=true]:ring-rose/60 pointer-coarse:h-9 pointer-coarse:w-[5.5rem] pointer-coarse:text-[11px]";
 
 /**
  * One alert level, typed in the display currency. Levels are stored, compared
  * and notified in USD, so outside USD the stored USD value is shown under the
- * input (a line below, not beside, so a phone row does not grow wider).
+ * input (a line below, not beside, so a phone row does not grow wider). While
+ * the field is being edited it shows exactly what was typed ("0.0000" on the
+ * way to "0.0000021"); on blur it shows the stored level again.
  */
 function ThresholdField({
   direction,
@@ -68,21 +83,32 @@ function ThresholdField({
   onChange: (valueUsd: number | null) => void;
 }) {
   const usdNoteId = useId();
+  // The typed text while editing; null shows the stored level.
+  const [draft, setDraft] = useState<string | null>(null);
   const showUsd = currency !== "USD" && valueUsd !== null;
+  const invalid = draft !== null && thresholdUsd(draft, currency) === undefined;
   return (
     <label className="flex flex-col items-end gap-0.5">
       <span className="flex items-center gap-1">
-        <span className="text-[9px] tracking-[0.08em] text-dim">
+        <span className="whitespace-nowrap text-[9px] tracking-[0.08em] text-dim">
           {direction === "above" ? "↑" : "↓"} {CURRENCY_SYMBOL[currency]}
         </span>
         <input
-          type="number"
-          step="any"
-          value={thresholdInput(valueUsd, currency)}
-          onChange={(event) => onChange(thresholdUsd(event.target.value, currency))}
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          spellCheck={false}
+          value={draft ?? thresholdInput(valueUsd, currency)}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            const next = thresholdUsd(event.target.value, currency);
+            if (next !== undefined) onChange(next);
+          }}
+          onBlur={() => setDraft(null)}
           placeholder={direction}
           aria-label={`Alert ${direction} price for ${tokenSymbol}, in ${currency}`}
           aria-describedby={showUsd ? usdNoteId : undefined}
+          aria-invalid={invalid || undefined}
           className={THRESHOLD_INPUT_CLASS}
         />
       </span>
@@ -277,7 +303,8 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: OverviewToken[
                     </span>
                     <ScorePill score={token.score.total} grade={token.score.grade} />
 
-                    <div className="ml-auto flex items-center gap-1.5">
+                    {/* Wraps only on the narrowest phones, where Remove moves to its own line. */}
+                    <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
                       <ThresholdField
                         direction="above"
                         valueUsd={item.alertAbove}

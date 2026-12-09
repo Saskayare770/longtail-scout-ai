@@ -8,8 +8,10 @@ import {
   formatMoney,
   formatMoneyCompact,
   formatPct,
+  formatPlainDecimal,
   formatPrice,
   formatRelativeTime,
+  parseDecimalInput,
 } from "@/lib/format";
 import { convertFromUsd, CURRENCY_SYMBOL, FX_RATES } from "@/lib/currency";
 
@@ -189,6 +191,69 @@ describe("formatPrice", () => {
   it("never emits NaN", () => {
     for (const price of [0, 0.0000001, 1e12, -5]) {
       expect(formatPrice(price, "USD")).not.toMatch(/NaN/);
+    }
+  });
+});
+
+describe("formatPlainDecimal", () => {
+  it("writes micro prices in full, never in exponent notation", () => {
+    expect(formatPlainDecimal(0.0000021)).toBe("0.0000021");
+    expect(formatPlainDecimal(0.00000196)).toBe("0.00000196");
+    expect(formatPlainDecimal(2.1e-7)).toBe("0.00000021");
+    // BONK in SOL on the fixed table ($0.00000196 / 182.4), to 12 significant digits.
+    expect(formatPlainDecimal(0.00000196 / 182.4)).toBe("0.0000000107456140351");
+    expect(formatPlainDecimal(1e-15)).toBe("0.000000000000001");
+  });
+
+  it("drops float noise and trailing zeros, and keeps whole numbers whole", () => {
+    expect(formatPlainDecimal(0.09000000000000001)).toBe("0.09");
+    expect(formatPlainDecimal(0.1 + 0.2)).toBe("0.3");
+    expect(formatPlainDecimal(182.4)).toBe("182.4");
+    expect(formatPlainDecimal(1_234_567)).toBe("1234567");
+    expect(formatPlainDecimal(0)).toBe("0");
+    expect(formatPlainDecimal(-0.5)).toBe("-0.5");
+  });
+
+  it("can round to fewer significant digits, e.g. for a converted level", () => {
+    // $0.0000021 at ◎ 1 = $62.85.
+    expect(formatPlainDecimal(0.0000021 / 62.85, 6)).toBe("0.0000000334129");
+    expect(formatPlainDecimal(0.09 / 0.921 * 0.921, 6)).toBe("0.09");
+    expect(formatPlainDecimal(182.456, 3)).toBe("182");
+    // Out-of-range digit counts are clamped instead of throwing.
+    expect(formatPlainDecimal(1.5, 0)).toBe("2");
+    expect(formatPlainDecimal(0.1, 40)).toBe("0.1");
+  });
+
+  it("returns an empty string for values that are not finite", () => {
+    expect(formatPlainDecimal(Number.NaN)).toBe("");
+    expect(formatPlainDecimal(Number.POSITIVE_INFINITY)).toBe("");
+  });
+
+  it("round-trips through parseDecimalInput", () => {
+    for (const value of [0.0000021, 0.00000196, 1.07e-8, 0.09, 182.4, 2_000]) {
+      expect(parseDecimalInput(formatPlainDecimal(value))).toBe(value);
+    }
+  });
+});
+
+describe("parseDecimalInput", () => {
+  it("reads plain decimals, including partial ones typed on the way", () => {
+    expect(parseDecimalInput("0.00000210")).toBe(0.0000021);
+    expect(parseDecimalInput(" 0.5 ")).toBe(0.5);
+    expect(parseDecimalInput(".5")).toBe(0.5);
+    expect(parseDecimalInput("5.")).toBe(5);
+    expect(parseDecimalInput("0.0000")).toBe(0);
+    expect(parseDecimalInput("182")).toBe(182);
+  });
+
+  it("accepts a decimal comma from a localised keyboard", () => {
+    expect(parseDecimalInput("0,0000021")).toBe(0.0000021);
+    expect(parseDecimalInput("12,5")).toBe(12.5);
+  });
+
+  it("rejects anything that is not a plain non-negative decimal", () => {
+    for (const text of ["", " ", ".", ",", "-1", "+1", "1e-7", "abc", "1.2.3", "1,234.5", "0x10", "Infinity", "1 000"]) {
+      expect(parseDecimalInput(text), text).toBeNull();
     }
   });
 });

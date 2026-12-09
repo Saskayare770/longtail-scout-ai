@@ -4,8 +4,66 @@ import { useChartAnimation } from "@/components/charts/use-chart-animation";
 
 import { useMemo } from "react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { formatPrice } from "@/lib/format";
+import { convertFromUsd, convertToUsd } from "@/lib/currency";
+import { formatMoney, formatPrice } from "@/lib/format";
 import type { MarketPoint, Currency } from "@/lib/types";
+
+/** Approximate width of one 9.5px JetBrains Mono character, for sizing the value axis. */
+const AXIS_CHAR_PX = 5.8;
+/** Recharts sets left-axis text 8px in from the plot (tick size 6 + margin 2); 4px more is air. */
+const AXIS_TEXT_INSET_PX = 12;
+const AXIS_MIN_PX = 44;
+const AXIS_MAX_PX = 120;
+/** Round step sizes, as multiples of a power of ten. */
+const NICE_MULTIPLES = [1, 2, 2.5, 5, 10] as const;
+
+export interface PriceAxis {
+  /** Tick positions in USD, like the series. */
+  ticks: number[];
+  /** The outer ticks, in USD. */
+  domain: [number, number];
+  /** Tick label in the display currency. */
+  format: (valueUsd: number) => string;
+  /** Axis width in px, enough for the longest label. */
+  width: number;
+}
+
+/**
+ * Value axis for a price series between `minUsd` and `maxUsd` (padded 1% each
+ * side): three to six round ticks in the display currency, so € and ◎ labels are
+ * round too, each with just enough decimals to tell neighbours apart
+ * ("$0.0000019" / "$0.0000020" for a micro price, "$60" / "$65" for SOL), and
+ * an axis wide enough for the longest label, so a micro price is never cut off at
+ * the left edge. Null when there is no range to tick (all zero, or not finite).
+ */
+export function priceAxis(minUsd: number, maxUsd: number, currency: Currency): PriceAxis | null {
+  const low = convertFromUsd(minUsd * 0.99, currency);
+  const high = convertFromUsd(maxUsd * 1.01, currency);
+  const span = high - low;
+  if (!Number.isFinite(span) || span <= 0 || low < 0) return null;
+  const rough = span / 4;
+  let exponent = Math.floor(Math.log10(rough));
+  let multiple: number = NICE_MULTIPLES.find((candidate) => candidate * 10 ** exponent >= rough) ?? 10;
+  if (multiple === 10) {
+    multiple = 1;
+    exponent += 1;
+  }
+  const step = multiple * 10 ** exponent;
+  // 2.5 × 10^e needs one decimal more than 10^e; money reads "$1.80", not "$1.8".
+  const stepDecimals = Math.min(20, Math.max(0, -exponent + (multiple === 2.5 ? 1 : 0)));
+  const decimals = stepDecimals === 1 ? 2 : stepDecimals;
+  // A hair of tolerance, so 190.00000000001 / step still starts on 190.
+  const first = Math.floor(low / step + 1e-9);
+  const last = Math.ceil(high / step - 1e-9);
+  const ticks: number[] = [];
+  for (let index = first; index <= last; index += 1) {
+    ticks.push(convertToUsd(Number((index * step).toFixed(decimals)), currency));
+  }
+  const format = (valueUsd: number) => formatMoney(valueUsd, currency, { decimals });
+  const longest = Math.max(...ticks.map((tick) => format(tick).length));
+  const width = Math.min(AXIS_MAX_PX, Math.max(AXIS_MIN_PX, Math.ceil(longest * AXIS_CHAR_PX) + AXIS_TEXT_INSET_PX));
+  return { ticks, domain: [ticks[0], ticks[ticks.length - 1]], format, width };
+}
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** Hourly chart points are "YYYY-MM-DDTHH:MM" in UTC. */
@@ -124,6 +182,8 @@ export function PriceChart({
   }
   const min = Math.min(...finite);
   const max = Math.max(...finite);
+  // Round ticks with step-sized decimals; without a range (all zero) Recharts picks them.
+  const valueAxis = priceAxis(min, max, currency);
   const gradientId = `price-grad-${color.replace(/[^a-z0-9]/gi, "")}`;
 
   return (
@@ -150,12 +210,13 @@ export function PriceChart({
             dy={4}
           />
           <YAxis
-            domain={[min * 0.99, max * 1.01]}
+            domain={valueAxis?.domain ?? [min * 0.99, max * 1.01]}
+            ticks={valueAxis?.ticks}
             tick={{ fill: "var(--color-dim)", fontSize: 9.5, fontFamily: "var(--font-jetbrains)" }}
             tickLine={false}
             axisLine={false}
-            width={52}
-            tickFormatter={(value: number) => formatPrice(value, currency)}
+            width={valueAxis?.width ?? 52}
+            tickFormatter={valueAxis?.format ?? ((value: number) => formatPrice(value, currency))}
           />
           <Tooltip
             cursor={{ stroke: "color-mix(in srgb, var(--color-glass) 18%, transparent)", strokeDasharray: "3 3" }}

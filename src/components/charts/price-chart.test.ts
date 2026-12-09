@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeSeries, hourlyAxisLabels, isoDayLabel } from "@/components/charts/price-chart";
+import { describeSeries, hourlyAxisLabels, isoDayLabel, priceAxis } from "@/components/charts/price-chart";
 
 /** Hourly "YYYY-MM-DDTHH:MM" points from a UTC start, one per hour. */
 function hourly(startIso: string, count: number): string[] {
@@ -47,6 +47,79 @@ describe("hourlyAxisLabels", () => {
   it("adds the first point when a short multi-day window crosses only one midnight", () => {
     const dates = hourly("2026-12-01T01:00", 28); // 27 hours, one day start
     expect(hourlyAxisLabels(dates)?.tickIndexes).toEqual([0, 23]);
+  });
+});
+
+describe("priceAxis", () => {
+  const labels = (axis: ReturnType<typeof priceAxis>) => axis?.ticks.map(axis.format) ?? [];
+
+  it("labels a micro price in full, with an axis wide enough that nothing is cut off", () => {
+    // BONK-like 30-day range: $0.00000229 to $0.00000285 (the bug showed "30000285").
+    const axis = priceAxis(0.00000229, 0.00000285, "USD");
+    expect(labels(axis)).toEqual(["$0.0000022", "$0.0000024", "$0.0000026", "$0.0000028", "$0.0000030"]);
+    expect(axis?.domain).toEqual([axis?.ticks[0], axis?.ticks[4]]);
+    // 10 characters at ~5.8px plus Recharts' 8px inset and some air.
+    expect(axis?.width).toBe(70);
+  });
+
+  it("adds decimals for a tight micro range instead of repeating labels", () => {
+    // A quiet 24 hours: $0.00000190 to $0.00000198, ticked every $0.00000005.
+    expect(labels(priceAxis(0.0000019, 0.00000198, "USD"))).toEqual([
+      "$0.00000185",
+      "$0.00000190",
+      "$0.00000195",
+      "$0.00000200",
+    ]);
+  });
+
+  it("keeps large prices short and round", () => {
+    // SOL over 30 days: $160 to $190.
+    expect(labels(priceAxis(160, 190, "USD"))).toEqual(["$150", "$160", "$170", "$180", "$190", "$200"]);
+    expect(priceAxis(160, 190, "USD")?.width).toBe(44);
+    // Dollar-scale prices keep cents: "$1.80", not "$1.8".
+    expect(labels(priceAxis(1.7, 1.95, "USD"))).toEqual(["$1.60", "$1.70", "$1.80", "$1.90", "$2.00"]);
+  });
+
+  it("gives a flat series distinct labels", () => {
+    // A stablecoin at exactly $1: before, every tick read "$1.00".
+    expect(labels(priceAxis(1, 1, "USD"))).toEqual(["$0.99", "$1.00", "$1.01"]);
+  });
+
+  it("rounds ticks in the display currency, not in USD", () => {
+    // Fixed table: €0.921 and ◎ 1/182.4 per dollar.
+    expect(labels(priceAxis(160, 190, "EUR"))).toEqual(["€140", "€150", "€160", "€170", "€180"]);
+    const sol = priceAxis(0.00000229, 0.00000285, "SOL");
+    expect(labels(sol)).toEqual(["◎ 0.000000012", "◎ 0.000000013", "◎ 0.000000014", "◎ 0.000000015", "◎ 0.000000016"]);
+    expect(sol?.width).toBe(88);
+  });
+
+  it("always covers the series with three to seven distinct, fully visible labels", () => {
+    for (const currency of ["USD", "EUR", "SOL"] as const) {
+      for (let exponent = -12; exponent <= 6; exponent += 1) {
+        for (const ratio of [1, 1.003, 1.04, 1.3, 2.7, 9]) {
+          const min = 3.7 * 10 ** exponent;
+          const max = min * ratio;
+          const axis = priceAxis(min, max, currency);
+          const text = labels(axis);
+          const context = `${currency} ${min}–${max}`;
+          expect(axis, context).not.toBeNull();
+          expect(text.length, context).toBeGreaterThanOrEqual(3);
+          expect(text.length, context).toBeLessThanOrEqual(7);
+          expect(new Set(text).size, context).toBe(text.length);
+          expect(axis!.domain[0], context).toBeLessThanOrEqual(min);
+          expect(axis!.domain[1], context).toBeGreaterThanOrEqual(max);
+          for (const label of text) expect(label, context).not.toMatch(/e|NaN/);
+          const longest = Math.max(...text.map((label) => label.length));
+          expect(axis!.width, context).toBeGreaterThanOrEqual(Math.min(120, longest * 5.8 + 8));
+        }
+      }
+    }
+  });
+
+  it("returns null when there is no range to tick", () => {
+    expect(priceAxis(0, 0, "USD")).toBeNull();
+    expect(priceAxis(Number.NaN, 1, "USD")).toBeNull();
+    expect(priceAxis(1, Number.POSITIVE_INFINITY, "USD")).toBeNull();
   });
 });
 

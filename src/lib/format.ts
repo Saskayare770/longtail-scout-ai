@@ -198,6 +198,37 @@ export function formatUsdFromCurrency(amount: number, currency: Currency): numbe
   return convertToUsd(amount, currency);
 }
 
+/**
+ * A number as plain decimal text for an input field: up to `significant` digits
+ * (1–15, default 12), never exponent notation and no thousands separators, so a
+ * micro price reads "0.00000021" (not "2.1e-7") and a typed 0.09 comes back as
+ * "0.09", not "0.09000000000000001". Not finite → "".
+ */
+export function formatPlainDecimal(value: number, significant = 12): string {
+  if (!Number.isFinite(value)) return "";
+  const digits = Math.min(15, Math.max(1, Math.round(significant)));
+  const rounded = Number(value.toPrecision(digits));
+  if (rounded === 0) return "0";
+  const abs = Math.abs(rounded);
+  // toFixed switches to exponent notation from 1e21; no price level gets there.
+  if (abs >= 1e21) return String(rounded);
+  const decimals = Math.min(100, Math.max(0, digits - 1 - Math.floor(Math.log10(abs))));
+  return trimZeros(rounded.toFixed(decimals));
+}
+
+/**
+ * Text typed into a decimal field → the amount, or null when it is not a plain
+ * non-negative decimal ("0.0000021", ".5", "12,5" with a decimal comma). Empty,
+ * signs, exponents, letters and thousands separators all give null.
+ */
+export function parseDecimalInput(raw: string): number | null {
+  const text = raw.trim();
+  const normalized = text.includes(".") ? text : text.replace(",", ".");
+  if (!/^(\d+\.?\d*|\.\d+)$/.test(normalized)) return null;
+  const amount = Number(normalized);
+  return Number.isFinite(amount) ? amount : null;
+}
+
 const relativeFormatter = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 void relativeFormatter;
 void RELATIVE_UNITS;
