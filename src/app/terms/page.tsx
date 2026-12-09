@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import Link from "next/link";
 import { ContactLine, LegalPage, REPOSITORY_URL, type LegalSection } from "@/components/legal/legal-page";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMetadata({
   title: "Terms of Use",
-  description: "The rules for using Longtail Scout AI: research only, not financial advice, no trading.",
-  alternates: { canonical: "/terms" },
-};
+  description:
+    "The rules for using Longtail Scout AI: research only, not financial advice, no trading.",
+  path: "/terms",
+});
 
 // Reads CONTACT_EMAIL at request time.
 export const dynamic = "force-dynamic";

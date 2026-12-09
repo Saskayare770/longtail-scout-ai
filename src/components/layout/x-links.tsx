@@ -32,7 +32,7 @@ export function XLinks() {
           target="_blank"
           rel="noopener noreferrer"
           aria-label={`@${handle} on X (opens in a new tab)`}
-          className="hover:text-muted pointer-coarse:py-1.5"
+          className="hover:text-muted pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
         >
           @{handle}
         </a>

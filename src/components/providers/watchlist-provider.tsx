@@ -107,10 +107,11 @@ function subscribe(listener: () => void) {
 }
 
 function commit(next: WatchItem[]) {
-  state = next;
+  // Every write path (add, toggle, a merge with another device's list) stays within the cap.
+  state = next.length > WATCHLIST_MAX ? next.slice(0, WATCHLIST_MAX) : next;
   hydrated = true;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
     // Ignore quota / private-mode failures; state stays in memory.
   }
@@ -131,14 +132,18 @@ function newItem(tokenId: string, meta: WatchMeta = {}): WatchItem {
   };
 }
 
+/** What a toggle did: added, removed, or nothing because the list is full. */
+export type ToggleResult = "added" | "removed" | "full";
+
 interface WatchlistContextValue {
   items: WatchItem[];
   ready: boolean;
   has: (tokenId: string) => boolean;
-  toggle: (tokenId: string, meta?: WatchMeta) => void;
+  toggle: (tokenId: string, meta?: WatchMeta) => ToggleResult;
   remove: (tokenId: string) => void;
   updateItem: (tokenId: string, patch: Partial<Omit<WatchItem, "tokenId">>) => void;
-  add: (tokenId: string, meta?: WatchMeta) => void;
+  /** False when the list is already full (WATCHLIST_MAX). */
+  add: (tokenId: string, meta?: WatchMeta) => boolean;
   count: number;
 }
 
@@ -149,21 +154,26 @@ export function WatchlistProvider({ children }: { children: React.ReactNode }) {
 
   const add = useCallback((tokenId: string, meta?: WatchMeta) => {
     const current = getSnapshot();
-    if (current.some((item) => item.tokenId === tokenId)) return;
+    if (current.some((item) => item.tokenId === tokenId)) return true;
+    if (current.length >= WATCHLIST_MAX) return false;
     commit([newItem(tokenId, meta), ...current]);
+    return true;
   }, []);
 
   const remove = useCallback((tokenId: string) => {
     commit(getSnapshot().filter((item) => item.tokenId !== tokenId));
   }, []);
 
-  const toggle = useCallback((tokenId: string, meta?: WatchMeta) => {
+  const toggle = useCallback((tokenId: string, meta?: WatchMeta): ToggleResult => {
     const current = getSnapshot();
-    commit(
-      current.some((item) => item.tokenId === tokenId)
-        ? current.filter((item) => item.tokenId !== tokenId)
-        : [newItem(tokenId, meta), ...current],
-    );
+    if (current.some((item) => item.tokenId === tokenId)) {
+      commit(current.filter((item) => item.tokenId !== tokenId));
+      return "removed";
+    }
+    // A full list is never trimmed to make room: the visitor decides what to drop.
+    if (current.length >= WATCHLIST_MAX) return "full";
+    commit([newItem(tokenId, meta), ...current]);
+    return "added";
   }, []);
 
   const updateItem = useCallback((tokenId: string, patch: Partial<Omit<WatchItem, "tokenId">>) => {

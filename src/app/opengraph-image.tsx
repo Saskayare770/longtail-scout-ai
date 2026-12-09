@@ -1,4 +1,5 @@
 import { ImageResponse } from "next/og";
+import { OG_IMAGE_ALT } from "@/lib/seo";
 
 /**
  * The link-preview image (WhatsApp, Telegram, X, search results): the app
@@ -6,7 +7,7 @@ import { ImageResponse } from "next/og";
  * because the image is drawn outside the page (they match --color-void,
  * --color-accent and the icon gradient in globals.css / app-icon.tsx).
  */
-export const alt = "Longtail Scout AI: Solana token discovery with a transparent score and honest risk flags";
+export const alt = OG_IMAGE_ALT;
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 

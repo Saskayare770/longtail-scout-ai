@@ -155,6 +155,8 @@ async function callOnce(fetchImpl: typeof fetch, key: string, body: string, time
     response = await fetchImpl(GROQ_URL, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      // The key only ever goes to the fixed Groq host: never follow a redirect elsewhere.
+      redirect: "error",
       body,
       cache: "no-store",
       signal: AbortSignal.timeout(Math.max(1, Math.ceil(timeoutMs))),

@@ -98,9 +98,14 @@ export function OverviewClient({
     [scannerHighlights, preferences.scanner],
   );
 
+  // Saved tokens that are in the Overview list (with figures); the card's count is every saved token, like the top-bar star.
   const watchedTokens = useMemo(
     () => items.flatMap((item) => tokens.find((token) => token.id === item.tokenId) ?? []),
     [items, tokens],
+  );
+  const bestWatched = useMemo(
+    () => [...watchedTokens].sort((a, b) => scoreSortValue(b.score) - scoreSortValue(a.score))[0] ?? null,
+    [watchedTokens],
   );
 
   const topSignals = signals.slice(0, 5);
@@ -188,7 +193,8 @@ export function OverviewClient({
         />
       </div>
 
-      <div className="grid gap-2.5 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+      {/* items-start: the chart card keeps its own height instead of stretching to the two sector cards beside it. */}
+      <div className="grid gap-2.5 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] xl:items-start">
         <Card className="min-w-0">
           <div className="flex flex-wrap items-start justify-between gap-2 p-3.5 pb-0">
             <CardHeader
@@ -435,11 +441,16 @@ export function OverviewClient({
         <Card>
           <div className="p-3.5">
             <p className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-dim">Watching</p>
-            <p className="num mt-1 text-[20px] font-semibold text-ink">{watchedTokens.length}</p>
+            <p className="num mt-1 text-[20px] font-semibold text-ink">{items.length}</p>
             <p className="mt-0.5 text-[10px] text-dim">
-              {watchedTokens.length > 0
-                ? `Best: ${[...watchedTokens].sort((a, b) => scoreSortValue(b.score) - scoreSortValue(a.score))[0]?.symbol ?? "—"}`
-                : "Star tokens to track them"}
+              {items.length === 0
+                ? "Star tokens to track them"
+                : [
+                    watchedTokens.length !== items.length ? `${watchedTokens.length} in the current list` : null,
+                    bestWatched ? `Best: ${bestWatched.symbol}` : null,
+                  ]
+                    .filter((part) => part !== null)
+                    .join(" · ")}
             </p>
             <Link
               href="/watchlist"

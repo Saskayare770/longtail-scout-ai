@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import { ResearchClient } from "@/app/research/research-client";
 import {
   EMPTY_PREFILL,
@@ -13,12 +14,12 @@ import { researchAvailability } from "@/lib/ai/service";
 import { getDataSource } from "@/lib/data/resolve";
 import { forList } from "@/lib/data/slim";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMetadata({
   title: "AI Research",
   description:
     "AI research on Solana tokens from live market data only: every claim cites the figure it comes from, in English or Somali. Not financial advice.",
-  alternates: { canonical: "/research" },
-};
+  path: "/research",
+});
 
 type SearchParams = Record<string, string | string[] | undefined>;
 

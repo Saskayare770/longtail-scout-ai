@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import Link from "next/link";
 import { ContactLine, LegalPage, type LegalSection } from "@/components/legal/legal-page";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMetadata({
   title: "Privacy Policy",
-  description: "What Longtail Scout AI stores, why, who processes it and how to delete it.",
-  alternates: { canonical: "/privacy" },
-};
+  description:
+    "What Longtail Scout AI stores, why, who processes it and how to delete it.",
+  path: "/privacy",
+});
 
 // Reads CONTACT_EMAIL at request time.
 export const dynamic = "force-dynamic";
@@ -33,8 +35,16 @@ const SECTIONS: LegalSection[] = [
     body: (
       <>
         <p>
-          <strong>Without an account:</strong> nothing about you on our servers. Your preferences, watchlist and AI research
-          history are kept in your browser&apos;s local storage.
+          <strong>Without an account:</strong> your preferences, watchlist and AI research history are kept in your
+          browser&apos;s local storage, not on our servers. Our servers keep nothing else about you except the short-lived
+          sign-in and abuse-protection records described below.
+        </p>
+        <p>
+          <strong>While you sign in</strong> (with or without an account, even if you never finish): when we send you a
+          sign-in code, we store the email address you entered (lower-cased, not hashed) together with a keyed hash of the
+          code; when you sign in with a wallet, we store your wallet address together with the one-time message to sign.
+          They are deleted when used, after 5 wrong tries for a code, or automatically after they expire (see How long we
+          keep it).
         </p>
         <p>
           <strong>With an account:</strong>
@@ -44,7 +54,7 @@ const SECTIONS: LegalSection[] = [
           <li>the display name and profile photo you add (photos are resized in your browser and stripped of location and camera data before upload);</li>
           <li>your synced preferences, watchlist (including notes and price levels) and the last 10 AI research runs, including any question you typed;</li>
           <li>alerts the service sent you (the last 100) and the devices where you turned on notifications (a push address issued by your browser&apos;s push service, its encryption keys and a short label such as &quot;Chrome on Android&quot;);</li>
-          <li>sign-in sessions (only a one-way hash of the session token), short-lived sign-in codes (only a keyed hash) and one-time wallet sign-in messages.</li>
+          <li>sign-in sessions (only a one-way hash of the session token).</li>
         </ul>
         <p>
           <strong>Counts without personal data:</strong> daily page-view counts per page type (for example
@@ -54,9 +64,11 @@ const SECTIONS: LegalSection[] = [
         </p>
         <p>
           <strong>Abuse protection:</strong> to limit requests per visitor, the server keeps short-lived counters keyed by
-          your network address in memory (minutes to a day), which are never written to the database. For sign-in limits it
-          also stores, for up to 24 hours, a keyed one-way hash of the email address you asked a code for (address aliases
-          combined) with the time of each code sent or wrong code entered, so the limits hold across all servers.
+          your network address in memory (minutes to a day); these in-memory counters are never written to the database.
+          For sign-in limits it also stores in the database, for up to 24 hours, so the limits hold across all servers: a
+          keyed one-way hash of the email address you asked a code for (address aliases combined) with the time of each code
+          sent or wrong code entered, and a keyed one-way hash of your network address (your IP address, or its /64 network
+          for IPv6) with the time of each code sent from it. The readable email or IP address is not part of these records.
         </p>
       </>
     ),
@@ -83,7 +95,7 @@ const SECTIONS: LegalSection[] = [
             <strong>Hosting</strong> (Vercel) receives every request, including your IP address, to deliver the site.
           </li>
           <li>
-            <strong>Database</strong> (Turso) stores the account data listed above.
+            <strong>Database</strong> (Turso) stores the account data and the sign-in records listed above.
           </li>
           <li>
             <strong>Email</strong> (Google Gmail) delivers sign-in codes, so it receives your email address and the code.
@@ -139,8 +151,10 @@ const SECTIONS: LegalSection[] = [
         <li>Account data: until you delete the account.</li>
         <li>Sessions: until you sign out, or after 30 days without use (expired sessions are deleted automatically, normally within minutes and at most a day later).</li>
         <li>
-          Sign-in codes: until used, or 10 minutes; wallet sign-in messages: until used, or 5 minutes. Expired ones are deleted
-          automatically, normally within minutes and at most a day later. Sign-in limit records: 24 hours.
+          Sign-in codes, with the email address they were sent to: until used, 5 wrong tries, or 10 minutes; wallet sign-in
+          messages, with the wallet address: until used, or 5 minutes. This applies whether or not you finish signing in.
+          Expired ones are deleted automatically, normally within minutes and at most a day later. Sign-in limit records
+          (keyed hashes of the email and network address): 24 hours, then deleted by the same automatic cleanup.
         </li>
         <li>Alerts: the last 100 per account. Notification devices: until you turn them off, sign out on that device, or the push service rejects them.</li>
         <li>Error counts: 30 days after they last occur. Page-view counts: 180 days.</li>
@@ -209,7 +223,7 @@ export default function PrivacyPage() {
     <LegalPage
       eyebrow="Legal"
       title="Privacy Policy"
-      updated="8 December 2026"
+      updated="9 December 2026"
       intro={
         <p>
           This policy explains what Longtail Scout AI (&quot;the service&quot;, &quot;we&quot;) stores when you use this site,
@@ -220,7 +234,12 @@ export default function PrivacyPage() {
       }
       somaliSummary={
         <p>
-          Account la&apos;aan, xogtaadu waxay ku jirtaa browser-kaaga oo keliya. Haddii aad account sameyso, waxaan kaydinaa
+          Account la&apos;aan, settings-kaaga, watchlist-kaaga iyo research-kaagu waxay ku jiraan browser-kaaga oo keliya.
+          Marka aad codsato code gelitaan (sign-in), waxaan kaydinaa email-ka aad qortay (ma aha hash) iyo hash code-ka ah,
+          ilaa la isticmaalo ama 10 daqiiqo; wallet-ka: cinwaanka wallet-ka iyo fariinta la saxiixayo, 5 daqiiqo. Tani waxay
+          dhacdaa xitaa haddii aadan dhammaystirin gelitaanka; kadib si toos ah ayaa loo tirtiraa, inta badan daqiiqado gudahood,
+          ugu dambeyn hal maalin gudaheed. Si loo xaddido isku-dayada badan, waxaan 24 saac kaydinaa keyed hash oo keliya oo ah
+          email-ka iyo network-kaaga (IP), ma aha email-ka ama IP-ga laftooda. Haddii aad account sameyso, waxaan kaydinaa
           email-kaaga ama wallet-kaaga, magaca iyo sawirka aad ku darto, iyo xogta aad doorato inay la socoto account-ka. Password,
           seed phrase ama private key weligeen ma weydiino, lacagna ma dhaqaajinno. Xayeysiis iyo raadraac ma jiraan. Account-kaaga
           iyo dhammaan xogtiisa waad tirtiri kartaa goor kasta oo aad rabto, bogga Profile.

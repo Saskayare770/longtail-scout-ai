@@ -203,7 +203,14 @@ export function ExplorerClient({ tokens: baseTokens }: { tokens: ListToken[] }) 
           </div>
         </div>
 
-        <TokenTable tokens={filtered} pageSize={12} initialSort="marketCap" dense emptyMessage="No tokens match those filters." />
+        <TokenTable
+          tokens={filtered}
+          pageSize={12}
+          initialSort="marketCap"
+          dense
+          emptyMessage="No tokens match those filters."
+          emptyHint="Clear the search or loosen the filters."
+        />
       </Card>
     </div>
   );

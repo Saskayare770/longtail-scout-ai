@@ -51,7 +51,7 @@ Open <http://localhost:3000>.
 
 Using npm instead of Bun works too (`npm install`, then `npm run dev`). npm doesn't read `bun.lock`, so dependency versions may resolve slightly differently.
 
-The first `dev` or `build` needs network access once so `next/font` can download the Inter and JetBrains Mono fonts. After that they are served locally — the running app makes no third-party requests.
+The first `dev` or `build` needs network access once so `next/font` can download the Inter and JetBrains Mono fonts. After that they are served locally. The browser loads token logos from CoinGecko's and DexScreener's image hosts (allow-listed in the CSP); every API call goes through the server.
 
 ## Setup and environment variables
 
@@ -116,13 +116,7 @@ Before opening a pull request, `typecheck`, `lint`, `test` and `build` should al
 
 ## Testing
 
-Unit tests use [Vitest](https://vitest.dev) and live next to the code they cover (`src/lib/*.test.ts`):
-
-| Suite | Covers |
-| --- | --- |
-| `score.test.ts` | Longtail Score factors, weight validation, missing and stale data, coverage, grades and risk |
-| `format.test.ts` | Money, percent, compact numbers, currency and relative time |
-| `selectors.test.ts` | Scanner filters, series resampling, price-chart paths, mock market snapshot |
+Unit tests use [Vitest](https://vitest.dev) and live next to the code they cover (`*.test.ts` / `*.test.tsx`, 69 files and 753 tests). They cover the Longtail Score, formatting and selectors, the CoinGecko and DexScreener clients and normalisers, live exchange rates, AI research (Gemini, Groq, validation), accounts (sign-in, sessions, sync, wallets), alerts, the proxy (rate limit, CSP, redirects) and telemetry. They never call a real API.
 
 ```bash
 bun run test          # run once
@@ -146,6 +140,8 @@ Every push and pull request to `main` runs typecheck, lint, tests and a producti
 | `/login` | Sign in or create an account — email code or Solana wallet |
 | `/profile` | Profile — name, photo, linked email and wallet, sign out, delete account |
 | `/alerts` | Alerts — recent alerts, notifications on this device, your alert rules |
+| `/privacy` | Privacy Policy — what is stored, why, retention, processors (with a Somali summary) |
+| `/terms` | Terms of Use — research only, not financial advice (with a Somali summary) |
 
 Desktop and mobile captures of every screen live in [`artifacts/`](artifacts/).
 
@@ -241,7 +237,7 @@ The Longtail Score (`src/lib/score.ts`) is a pure, deterministic, unit-tested fu
 
 - In the simulated dataset, `MOCK_NOW` in `src/lib/mock/clock.ts` anchors every timestamp so server and client render identically.
 - Mock series use seeded PRNGs, never `Math.random()`, so pages hydrate without mismatches.
-- Preferences and watchlist persist to `localStorage` only.
+- Preferences and watchlist persist to `localStorage`, and to the account when signed in (see Accounts).
 - Currency conversion uses live rates on live data (SOL from the live SOL price, EUR/GBP refreshed every 10 minutes); the simulated dataset keeps a fixed table so its numbers stay reproducible.
 
 ## Deployment
@@ -272,14 +268,14 @@ Before going public: the per-visitor limits (token pages in `src/proxy.ts`, AI r
 Some networks block `*.vercel.app` addresses, and a domain of your own is easier to find and share.
 
 1. Buy a domain (Vercel → Domains, or any registrar).
-2. Vercel → the project → Settings → Domains → add it (and `www`, set to redirect to it). Follow the DNS steps until Vercel shows "Valid Configuration".
-3. Only then set `SITE_URL` to `https://<your domain>` (Production) and redeploy. Page visits to the `*.vercel.app` address now redirect (308) to the domain; API routes are not redirected, so scheduled calls keep working.
+2. Vercel → the project → Settings → Domains → add the domain and `www`; let one redirect to the other (Vercel recommends the bare domain → `www`, as on the live site). Follow the DNS steps until Vercel shows "Valid Configuration".
+3. Only then set `SITE_URL` to the address that serves the pages (live: `https://www.longtailscout.io`) and redeploy. Page visits to the `*.vercel.app` address now redirect (308) to the domain; API routes are not redirected, so scheduled calls keep working.
 4. Change the GitHub repository variable `ALERTS_SITE_URL` to the new address.
 5. Google Search Console: add the domain (DNS verification, or `GOOGLE_SITE_VERIFICATION` with a URL-prefix property) and submit `https://<your domain>/sitemap.xml`.
 
 Visitors sign in again on the new address and turn notifications on again per device; data a signed-out visitor kept only in the browser stays with the old address. Every page has a title, a description and a link-preview image (`src/app/opengraph-image.tsx`); the public screens carry canonical links and are listed in the sitemap, while token pages (API cost) and personal pages (watchlist, settings, account) stay out of search.
 
-Accounts need a database the host can write to. The default local file (`data/app.db`) does not survive on serverless hosts such as Vercel, so set `LIBSQL_URL` and `LIBSQL_AUTH_TOKEN` (for example Turso) before deploying. The per-network sign-in limit is also per server process; the per-email, site-wide sending, wrong-code and new-account limits are kept in the database, so they hold across serverless instances. Visitor addresses are read from X-Forwarded-For (right-most entry; set `TRUSTED_PROXY_HOPS` if more than one proxy appends to it) — a server reached directly with no proxy cannot tell visitors apart. Set `SITE_URL` before going public: wallet sign-in only works on that address, and cross-site requests are checked against it. AI research routes visitors in the EEA, UK and Switzerland to the backup provider using the host's country header (`x-vercel-ip-country` on Vercel, `cf-ipcountry` behind Cloudflare); without one, every visitor gets Gemini first.
+Accounts need a database the host can write to. The default local file (`data/app.db`) does not survive on serverless hosts such as Vercel, so set `LIBSQL_URL` and `LIBSQL_AUTH_TOKEN` (for example Turso) before deploying. Sign-in limits are kept in the database (per email, per network for code sends, site-wide sends, wrong codes, new accounts), so they hold across serverless instances; a per-process limit per network sits in front. The token-page and AI-research limits are per process: on Vercel, a Firewall rate-limit rule covers `/token/*`, `/api/research` and `/api/auth/email/start` (60 requests a minute per IP, router prefetches excluded). Visitor addresses are read from X-Forwarded-For (right-most entry; set `TRUSTED_PROXY_HOPS` if more than one proxy appends to it) — a server reached directly with no proxy cannot tell visitors apart. Set `SITE_URL` before going public: wallet sign-in only works on that address, and cross-site requests are checked against it. AI research routes visitors in the EEA, UK and Switzerland to the backup provider using the host's country header (`x-vercel-ip-country` on Vercel, `cf-ipcountry` behind Cloudflare); without one, every visitor gets Gemini first.
 
 Pages render on demand (they read the data-source cookie), and CoinGecko responses are cached by Next's fetch cache, so traffic does not multiply API usage.
 

@@ -110,9 +110,20 @@ export function PriceChart({
     [label, data, currency],
   );
 
+  // The axis range comes from real values only (an empty series would give Infinity/−Infinity).
+  const finite = useMemo(() => series.flatMap((item) => (Number.isFinite(item.value) ? [item.value] : [])), [series]);
+
   const animate = useChartAnimation();
-  const min = Math.min(...series.map((item) => item.value));
-  const max = Math.max(...series.map((item) => item.value));
+  if (finite.length < 2) {
+    // Too few points for a line (e.g. a new token known only from its pool): say so instead of drawing an empty frame.
+    return (
+      <div role="img" aria-label={summary} style={{ height }} className="grid place-items-center text-center text-[11.5px] text-dim">
+        No price history for this window
+      </div>
+    );
+  }
+  const min = Math.min(...finite);
+  const max = Math.max(...finite);
   const gradientId = `price-grad-${color.replace(/[^a-z0-9]/gi, "")}`;
 
   return (

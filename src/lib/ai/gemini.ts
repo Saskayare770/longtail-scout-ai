@@ -102,6 +102,8 @@ async function callOnce(fetchImpl: typeof fetch, key: string, body: string, time
     response = await fetchImpl(`${GEMINI_BASE}/models/${GEMINI_MODEL}:generateContent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": key },
+      // fetch would forward the custom key header to wherever a redirect points: never follow one.
+      redirect: "error",
       body,
       cache: "no-store",
       signal: AbortSignal.timeout(Math.max(1, Math.ceil(timeoutMs))),

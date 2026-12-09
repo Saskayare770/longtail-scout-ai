@@ -750,6 +750,14 @@ const UNIVERSE_FRESH_MS = 60_000;
 const UNIVERSE_PARTIAL_MS = 15_000;
 const UNIVERSE_MAX_STALE_MS = 15 * 60_000;
 const UNIVERSE_RETRY_MS = 30_000;
+/**
+ * After an idle spell, Next serves the old cached market pages once and refreshes them in the background,
+ * so the first build can be old without anything failing. Old data is still reported (stale), but it is
+ * rebuilt sooner and only logged as a failing refresh once it has stayed old for STALE_GRACE_MS.
+ */
+const UNIVERSE_IDLE_RETRY_MS = 15_000;
+const STALE_GRACE_MS = 2 * 60_000;
+let universeStaleSince: number | null = null;
 
 const loadUniverse = cache(async (client: CoinGeckoClient): Promise<Token[]> => {
   const now = Date.now();
@@ -773,9 +781,15 @@ const loadUniverse = cache(async (client: CoinGeckoClient): Promise<Token[]> => 
     rememberKnown("universe")(built.tokens);
     universeFailing = stale;
     if (stale) {
-      universeRetryAt = builtAt + UNIVERSE_RETRY_MS;
-      const minutes = Math.round((builtAt - (built.observedAt ?? builtAt)) / 60_000);
-      logUpstream("coingecko", new CoinGeckoError("upstream", `Market list is ${minutes} min old: the cache refresh is failing`));
+      universeStaleSince ??= builtAt;
+      const persisting = builtAt - universeStaleSince >= STALE_GRACE_MS;
+      universeRetryAt = builtAt + (persisting ? UNIVERSE_RETRY_MS : UNIVERSE_IDLE_RETRY_MS);
+      if (persisting) {
+        const minutes = Math.round((builtAt - (built.observedAt ?? builtAt)) / 60_000);
+        logUpstream("coingecko", new CoinGeckoError("upstream", `Market list is ${minutes} min old: the cache refresh is failing`));
+      }
+    } else {
+      universeStaleSince = null;
     }
     return built.tokens;
   } catch (error) {

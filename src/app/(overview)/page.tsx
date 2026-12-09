@@ -1,15 +1,17 @@
 import type { Metadata } from "next";
+import { pageMetadata, SITE_TITLE } from "@/lib/seo";
 import { after } from "next/server";
 import { OverviewClient } from "@/app/overview-client";
 import { getDataSource } from "@/lib/data/resolve";
 import { forListings, forOverview } from "@/lib/data/slim";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMetadata({
   title: "Market Overview",
+  absoluteTitle: SITE_TITLE,
   description:
     "Live Solana market overview: 1,500+ tokens, sector rotation, top movers, scanner signals and the newest launches, with a transparent Longtail Score.",
-  alternates: { canonical: "/" },
-};
+  path: "/",
+});
 
 /** The overview waits at most this long for the optional launch feed (it keeps loading for the next visit). */
 const LAUNCH_FEED_WAIT_MS = 2_500;

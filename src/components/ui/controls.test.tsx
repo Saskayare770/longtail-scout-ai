@@ -75,3 +75,14 @@ describe("controls outside a Field", () => {
     expect(slider.hasAttribute("aria-labelledby")).toBe(false);
   });
 });
+
+describe("RangeInput", () => {
+  it("shows a keyboard focus outline", () => {
+    render(<RangeInput ariaLabel="Minimum score" min={0} max={90} value={45} onChange={() => undefined} />);
+    const classes = screen.getByRole("slider", { name: "Minimum score" }).className.split(/\s+/);
+    expect(classes).toContain("focus-visible:outline-2");
+    expect(classes).toContain("focus-visible:outline-accent");
+    // `outline-none` would also set --tw-outline-style: none and hide the focus outline (WCAG 2.4.7).
+    expect(classes).not.toContain("outline-none");
+  });
+});

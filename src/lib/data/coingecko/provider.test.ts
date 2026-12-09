@@ -153,26 +153,53 @@ describe("freshness of the token list", () => {
     expect(await provider.getStatus()).toEqual({ stale: false, partial: false, asOf: iso(NOW) });
   });
 
-  it("marks market pages older than twice their cache lifetime as stale (an expired cache entry whose refresh failed)", async () => {
+  const marketBuilds = (cg: ReturnType<typeof fakeCoinGecko>) =>
+    cg.count((call) => call.path === "/coins/markets" && call.query?.category === "solana-ecosystem");
+  const loggedFailing = () => vi.mocked(console.warn).mock.calls.some((call) => String(call[0]).includes("the cache refresh is failing"));
+
+  it("marks market pages older than twice their cache lifetime as stale, and rebuilds soon after an idle spell", async () => {
     let marketsAt = NOW - 25 * 60_000;
     const cg = fakeCoinGecko({ marketsAt: () => marketsAt });
     const provider = await loadProvider(cg);
     await provider.getTokens();
     expect(await provider.getStatus()).toEqual({ stale: true, partial: false, asOf: iso(NOW - 25 * 60_000) });
+    // The first old build is what an idle cache looks like (Next refreshes it in the background): not logged as failing.
+    expect(loggedFailing()).toBe(false);
 
-    // Like a failed rebuild: no new build before the retry pause is over.
-    const builds = () => cg.count((call) => call.path === "/coins/markets" && call.query?.category === "solana-ecosystem");
-    const before = builds();
-    advance(20_000);
+    const before = marketBuilds(cg);
+    advance(10_000);
     await provider.getTokens();
-    expect(builds()).toBe(before);
+    expect(marketBuilds(cg)).toBe(before);
 
     // Once the cache has refreshed, the next build is live again.
-    advance(15_000);
+    advance(6_000);
     marketsAt = Date.now() - 60_000;
     await provider.getTokens();
-    expect(builds()).toBeGreaterThan(before);
+    expect(marketBuilds(cg)).toBeGreaterThan(before);
     expect(await provider.getStatus()).toMatchObject({ stale: false, partial: false });
+  });
+
+  it("logs a failing refresh and backs off only when the list stays old past the grace period", async () => {
+    const cg = fakeCoinGecko({ marketsAt: () => NOW - 25 * 60_000 });
+    const provider = await loadProvider(cg);
+    await provider.getTokens();
+    advance(16_000);
+    await provider.getTokens();
+    expect(loggedFailing()).toBe(false);
+
+    advance(2 * 60_000);
+    await provider.getTokens();
+    expect(loggedFailing()).toBe(true);
+    expect((await provider.getStatus()).stale).toBe(true);
+
+    // Now a real failure: wait the full retry pause before building again.
+    const before = marketBuilds(cg);
+    advance(20_000);
+    await provider.getTokens();
+    expect(marketBuilds(cg)).toBe(before);
+    advance(15_000);
+    await provider.getTokens();
+    expect(marketBuilds(cg)).toBeGreaterThan(before);
   });
 
   it("does not flag pages that are only past their lifetime once (normal stale-while-revalidate)", async () => {

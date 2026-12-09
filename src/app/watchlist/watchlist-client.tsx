@@ -28,7 +28,7 @@ import {
   shortAddress,
 } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { Currency, ListToken, Token, WatchItem } from "@/lib/types";
+import type { Currency, OverviewToken, TokenSummary, WatchItem } from "@/lib/types";
 
 /**
  * A stored USD threshold, shown in the display currency. Rounded to 12 significant
@@ -96,7 +96,7 @@ function ThresholdField({
   );
 }
 
-export function WatchlistClient({ tokens: baseTokens }: { tokens: ListToken[] }) {
+export function WatchlistClient({ tokens: baseTokens }: { tokens: OverviewToken[] }) {
   const tokens = useScoredTokens(baseTokens);
   const { items, remove, updateItem, ready } = useWatchlist();
   const signedIn = useSessionUser() !== null;
@@ -110,7 +110,7 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: ListToken[] })
     const byId = new Map(tokens.map((token) => [token.id, token]));
     const term = query.trim().toLowerCase();
     const matches = (text: string) => !term || text.toLowerCase().includes(term);
-    const resolved: Array<{ item: WatchItem; token: Token }> = [];
+    const resolved: Array<{ item: WatchItem; token: TokenSummary }> = [];
     const missing: WatchItem[] = [];
     for (const item of items) {
       const token = byId.get(item.tokenId);
@@ -295,6 +295,7 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: ListToken[] })
                       <Button
                         size="xs"
                         variant="ghost"
+                        aria-label={`Remove ${token.symbol} from watchlist`}
                         onClick={() => {
                           remove(item.tokenId);
                           push({

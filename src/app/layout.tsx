@@ -15,6 +15,7 @@ import { WatchlistProvider } from "@/components/providers/watchlist-provider";
 import { CoinGeckoError } from "@/lib/data/coingecko/client";
 import { getDataSource } from "@/lib/data/resolve";
 import { siteUrl } from "@/lib/site";
+import { OPEN_GRAPH_BASE, SITE_DESCRIPTION, SITE_TITLE, TWITTER_BASE } from "@/lib/seo";
 import type { SourceInfo } from "@/lib/data/source";
 
 /**
@@ -41,7 +42,7 @@ export const metadata: Metadata = {
   // Absolute URLs for link previews once the site is hosted (SITE_URL); omitted until then.
   metadataBase: siteUrl() ?? undefined,
   title: {
-    default: "Longtail Scout AI — Solana long-tail intelligence",
+    default: SITE_TITLE,
     template: "%s · Longtail Scout AI",
   },
   description:
@@ -59,14 +60,9 @@ export const metadata: Metadata = {
     apple: [{ url: "/apple-icon", sizes: "180x180", type: "image/png" }],
   },
   // Link previews (WhatsApp, Telegram, X, …). The image is src/app/opengraph-image.tsx.
-  openGraph: {
-    type: "website",
-    siteName: "Longtail Scout AI",
-    title: "Longtail Scout AI — Solana long-tail intelligence",
-    description: "Find Solana tokens early: 1,500+ coins and fresh launches, a transparent Longtail Score and honest risk flags.",
-    locale: "en_US",
-  },
-  twitter: { card: "summary_large_image", site: "@AliPer770", creator: "@AliPer770" },
+  // Pages that set their own title use pageMetadata() (src/lib/seo.ts), which gives previews the same title.
+  openGraph: { ...OPEN_GRAPH_BASE, title: SITE_TITLE, description: SITE_DESCRIPTION },
+  twitter: { ...TWITTER_BASE, title: SITE_TITLE, description: SITE_DESCRIPTION },
   // Google Search Console's HTML-tag check (a public token, not a secret); DNS verification needs no code.
   ...(process.env.GOOGLE_SITE_VERIFICATION?.trim()
     ? { verification: { google: process.env.GOOGLE_SITE_VERIFICATION.trim() } }

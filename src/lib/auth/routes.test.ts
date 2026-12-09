@@ -34,6 +34,7 @@ import { POST as walletVerify } from "@/app/api/auth/wallet/verify/route";
 import { GET as avatarGet } from "@/app/api/avatar/[id]/route";
 import { DELETE as avatarDelete } from "@/app/api/me/avatar/route";
 import { PATCH as mePatch } from "@/app/api/me/route";
+import { limitKeyHash, networkKeyHash } from "@/lib/auth/counters";
 import { createSession, setAvatar, signInWith, storeLoginCode, userForSession } from "@/lib/auth/store";
 import { migrate } from "@/lib/db/schema";
 
@@ -237,9 +238,12 @@ describe("verify intents", () => {
       last = (await emailVerify(post("/api/auth/email/verify", { email: "victim@example.com", code: "000000" }))).status;
     }
     expect(last).toBe(429);
-    // Even the right code is refused once the daily cap is reached.
+    // Wrong tries cannot lock the owner out: the right code still signs in …
     await storeLoginCode(client(), "victim@example.com", "123456", SECRET);
-    expect((await emailVerify(post("/api/auth/email/verify", { email: "victim@example.com", code: "123456" }))).status).toBe(429);
+    expect((await emailVerify(post("/api/auth/email/verify", { email: "victim@example.com", code: "123456" }))).status).toBe(200);
+    // … while a further wrong code is still answered with 429.
+    await storeLoginCode(client(), "victim@example.com", "654321", SECRET);
+    expect((await emailVerify(post("/api/auth/email/verify", { email: "victim@example.com", code: "000000" }))).status).toBe(429);
   });
 });
 
@@ -312,9 +316,14 @@ describe("sign-in limits shared through the database", () => {
     expect(mail.sent.map((item) => item.email)).toEqual(aliases.map((email) => email.toLowerCase()));
     // The code is stored for the address as typed; the counters hold only keyed hashes.
     expect(await countRows("SELECT COUNT(*) AS n FROM email_codes WHERE email = 'vic.tim@gmail.com'")).toBe(1);
-    const keys = (await client().execute("SELECT DISTINCT key FROM auth_events")).rows.map((row) => String(row.key));
+    const keys = (await client().execute("SELECT DISTINCT key FROM auth_events WHERE kind = 'send'")).rows.map((row) => String(row.key));
     expect(keys).toHaveLength(1);
     expect(keys[0]).toMatch(/^email:[0-9a-f]{40}$/);
+    // Per-network counts: one per code sent (the refused sixth gave its own back), keyed hashes only.
+    const networks = (await client().execute("SELECT key FROM auth_events WHERE kind = 'send_net'")).rows.map((row) => String(row.key));
+    expect(networks).toHaveLength(5);
+    for (const key of networks) expect(key).toMatch(/^net:[0-9a-f]{40}$/);
+    expect(await countRows("SELECT COUNT(*) AS n FROM auth_events WHERE key LIKE '%198.51.100%'")).toBe(0);
     // Another mailbox is not affected.
     expect((await (await coldEmailStart())(post("/api/auth/email/start", { email: "someone@gmail.com" }))).status).toBe(200);
   });
@@ -325,6 +334,8 @@ describe("sign-in limits shared through the database", () => {
     expect(busy.status).toBe(503);
     expect(mail.sent).toEqual([]);
     expect(await countRows("SELECT COUNT(*) AS n FROM email_codes")).toBe(0);
+    // The visitor's per-network reservation was given back.
+    expect(await countRows("SELECT COUNT(*) AS n FROM auth_events WHERE kind = 'send_net'")).toBe(0);
     // A rolling window: once those sends are a day old, sending resumes.
     await client().execute({ sql: "UPDATE auth_events SET at = ?", args: [Date.now() - 24 * 3_600_000 - 1] });
     expect((await (await coldEmailStart())(post("/api/auth/email/start", { email: "new@example.com" }))).status).toBe(200);
@@ -343,19 +354,60 @@ describe("sign-in limits shared through the database", () => {
     expect(JSON.stringify(warn.mock.calls)).not.toContain("target");
   });
 
-  it("counts wrong codes per mailbox per day across instances", async () => {
+  it("caps code sends per network across instances (keyed hash only); another network still gets codes", async () => {
+    const from = (ip: string) => ({ "x-forwarded-for": ip });
+    for (let i = 0; i < 20; i += 1) {
+      const start = await coldEmailStart();
+      expect((await start(post("/api/auth/email/start", { email: `person${i}@example.com` }, from("203.0.113.7")))).status).toBe(200);
+    }
+    // Fresh instance (empty in-memory limiter): the database refuses the 21st code this hour.
+    const refused = await (await coldEmailStart())(post("/api/auth/email/start", { email: "person20@example.com" }, from("203.0.113.7")));
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(3_000);
+    expect(mail.sent).toHaveLength(20);
+    // Refused before the per-email and site-wide reservation, so nothing else was counted.
+    expect(await countRows("SELECT COUNT(*) AS n FROM auth_events WHERE kind = 'send'")).toBe(20);
+    const networks = (await client().execute("SELECT DISTINCT key FROM auth_events WHERE kind = 'send_net'")).rows.map((row) => String(row.key));
+    expect(networks).toEqual([networkKeyHash("203.0.113.7", SECRET)]);
+    // Another network is not affected.
+    const other = await (await coldEmailStart())(post("/api/auth/email/start", { email: "person20@example.com" }, from("203.0.113.8")));
+    expect(other.status).toBe(200);
+  });
+
+  it("caps code sends per network at 60 in the last 24 hours", async () => {
+    await seedEvents("send_net", networkKeyHash("203.0.113.9", SECRET), 60, 2 * 3_600_000);
+    const refused = await (await coldEmailStart())(post("/api/auth/email/start", { email: "late@example.com" }, { "x-forwarded-for": "203.0.113.9" }));
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(20 * 3_600);
+    expect(mail.sent).toEqual([]);
+  });
+
+  it("gives the per-network reservation back when the per-email cap refuses", async () => {
+    await seedEvents("send", limitKeyHash("full@example.com", SECRET), 5, 10 * 60_000);
+    const refused = await (await coldEmailStart())(post("/api/auth/email/start", { email: "full@example.com" }));
+    expect(refused.status).toBe(429);
+    expect(mail.sent).toEqual([]);
+    expect(await countRows("SELECT COUNT(*) AS n FROM auth_events WHERE kind = 'send_net'")).toBe(0);
+  });
+
+  it("counts wrong codes per mailbox per day across instances, but never refuses the right code", async () => {
     for (let i = 0; i < 20; i += 1) {
       if (i % 5 === 0) await storeLoginCode(client(), "victim+a@example.com", "123456", SECRET);
       const verify = await coldEmailVerify();
       expect((await verify(post("/api/auth/email/verify", { email: "victim+a@example.com", code: "000000" }))).status).toBeGreaterThanOrEqual(400);
     }
     expect(await countRows("SELECT COUNT(*) AS n FROM auth_events WHERE kind = 'wrong'")).toBe(20);
-    // A fresh instance, another alias of the same mailbox, and the right code: still refused today.
+    // A fresh instance, another alias of the same mailbox, and the right code: the owner still signs in.
     await storeLoginCode(client(), "victim+b@example.com", "654321", SECRET);
-    const refused = await (await coldEmailVerify())(post("/api/auth/email/verify", { email: "victim+b@example.com", code: "654321" }));
+    const owner = await (await coldEmailVerify())(post("/api/auth/email/verify", { email: "victim+b@example.com", code: "654321" }));
+    expect(owner.status).toBe(200);
+    expect(await countRows("SELECT COUNT(*) AS n FROM users WHERE email = 'victim+b@example.com'")).toBe(1);
+    // A further wrong code (fresh instance, another alias) is answered with 429 and still counted.
+    await storeLoginCode(client(), "victim+c@example.com", "111111", SECRET);
+    const refused = await (await coldEmailVerify())(post("/api/auth/email/verify", { email: "victim+c@example.com", code: "000000" }));
     expect(refused.status).toBe(429);
-    // The code was not used up by the refused try.
-    expect(await countRows("SELECT COUNT(*) AS n FROM email_codes WHERE email = 'victim+b@example.com' AND attempts = 0")).toBe(1);
+    expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(await countRows("SELECT COUNT(*) AS n FROM auth_events WHERE kind = 'wrong'")).toBe(21);
   });
 
   it("caps new accounts per hour across instances; existing accounts still sign in", async () => {

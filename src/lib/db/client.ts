@@ -34,10 +34,12 @@ let failedAt = 0;
  * on Vercel sets, so connecting a Turso database there needs no renaming.
  */
 export function remoteDatabaseSettings(env: Record<string, string | undefined> = process.env): { url: string; authToken?: string } | null {
-  const url = env.LIBSQL_URL?.trim() || env.TURSO_DATABASE_URL?.trim();
-  if (!url) return null;
-  const authToken = env.LIBSQL_AUTH_TOKEN?.trim() || env.TURSO_AUTH_TOKEN?.trim() || undefined;
-  return { url, authToken };
+  // The token always comes from the same pair as the URL, so one database's token is never sent to another host.
+  const own = env.LIBSQL_URL?.trim();
+  if (own) return { url: own, authToken: env.LIBSQL_AUTH_TOKEN?.trim() || undefined };
+  const turso = env.TURSO_DATABASE_URL?.trim();
+  if (turso) return { url: turso, authToken: env.TURSO_AUTH_TOKEN?.trim() || undefined };
+  return null;
 }
 
 /** Serverless hosts have a read-only filesystem: the local file fallback can't work there. */

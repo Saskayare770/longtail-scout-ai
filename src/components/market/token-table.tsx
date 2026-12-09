@@ -21,6 +21,8 @@ const COLUMNS: Array<{ key: SortKey | "token" | "spark" | "watch"; label: string
   { key: "price", label: "Price", align: "right", hide: "sm" },
   { key: "change24h", label: "24h", align: "right" },
   { key: "spark", label: "7d trend", hide: "sm" },
+  // A column for every sort key, so the active order (Explorer starts on market cap) is visible and can be restored.
+  { key: "marketCap", label: "Mkt cap", align: "right", hide: "md" },
   { key: "volume24h", label: "Volume", align: "right", hide: "md" },
   { key: "liquidity", label: "Liquidity", align: "right", hide: "lg" },
   { key: "holders", label: "Holders", align: "right", hide: "lg" },
@@ -51,6 +53,20 @@ function sortValue(token: TokenSummary, key: SortKey): number | null {
   }
 }
 
+/** How the footer names the active sort. */
+const SORT_LABEL: Record<SortKey, string> = {
+  score: "score",
+  price: "price",
+  change24h: "24h change",
+  volume24h: "volume",
+  liquidity: "liquidity",
+  holders: "holders",
+  marketCap: "market cap",
+  ageDays: "pool age",
+};
+
+const DEFAULT_EMPTY_HINT = "Try widening liquidity or lowering the score floor.";
+
 const HIDE_CLASS: Record<NonNullable<(typeof COLUMNS)[number]["hide"]>, string> = {
   sm: "hidden sm:table-cell",
   md: "hidden md:table-cell",
@@ -63,12 +79,15 @@ export function TokenTable({
   pageSize = 12,
   dense,
   emptyMessage = "No tokens match the current filters.",
+  emptyHint = DEFAULT_EMPTY_HINT,
 }: {
   tokens: TokenSummary[];
   initialSort?: SortKey;
   pageSize?: number;
   dense?: boolean;
   emptyMessage?: string;
+  /** What to try when nothing matches; the default suits scanner filters (liquidity, score floor). */
+  emptyHint?: string;
 }) {
   const { preferences } = usePreferences();
   const [sortKey, setSortKey] = useState<SortKey>(initialSort);
@@ -108,7 +127,7 @@ export function TokenTable({
           </svg>
         </div>
         <p className="text-[12.5px] text-muted">{emptyMessage}</p>
-        <p className="text-[10.5px] text-dim">Try widening liquidity or lowering the score floor.</p>
+        <p className="text-[10.5px] text-dim">{emptyHint}</p>
       </div>
     );
   }
@@ -220,6 +239,9 @@ export function TokenTable({
                   )}
                 </td>
                 <td className={cn("num px-2.5 py-2 text-right font-mono text-[11px] text-muted", HIDE_CLASS.md)}>
+                  {orDash(token.metrics.marketCap, (cap) => formatMoneyCompact(cap, preferences.currency))}
+                </td>
+                <td className={cn("num px-2.5 py-2 text-right font-mono text-[11px] text-muted", HIDE_CLASS.md)}>
                   {orDash(token.metrics.volume24h, (volume) => formatMoneyCompact(volume, preferences.currency))}
                 </td>
                 <td className={cn("num px-2.5 py-2 text-right font-mono text-[11px] text-muted", HIDE_CLASS.lg)}>
@@ -251,7 +273,12 @@ export function TokenTable({
           <span className="num">
             page {currentPage + 1}/{pageCount}
           </span>
-          {dense ? <span>· sorted by {sortKey === "ageDays" ? "pool age" : sortKey}</span> : null}
+          {dense ? (
+            <span>
+              · sorted by {SORT_LABEL[sortKey]}
+              {sortDir === "asc" ? ", ascending" : ""}
+            </span>
+          ) : null}
         </div>
         <div className="flex items-center gap-1">
           <button

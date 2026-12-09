@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import { NewListingsClient } from "@/app/new/new-client";
 import { ToneDot } from "@/components/ui/badge";
 import { getDataSource } from "@/lib/data/resolve";
@@ -6,12 +7,12 @@ import type { DataStatus } from "@/lib/data/provider";
 import { forListings } from "@/lib/data/slim";
 import { formatScanTime } from "@/lib/format";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMetadata({
   title: "New Solana tokens",
   description:
     "Brand-new Solana tokens and pools as they launch: price, liquidity, buys and sells, with paid boosts always labelled as paid.",
-  alternates: { canonical: "/new" },
-};
+  path: "/new",
+});
 
 /** What to say when the feed is not fully live: old (a refresh failed) or partial (a source did not answer). */
 function freshnessNote(status: DataStatus): string | null {

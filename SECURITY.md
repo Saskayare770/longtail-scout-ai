@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Longtail Scout AI is in phase one (`0.1.x`). Security fixes are made on the `main` branch only.
+Longtail Scout AI is a public beta (`0.1.x`), live at https://www.longtailscout.io. Security fixes are made on the `main` branch only.
 
 | Version | Supported |
 | --- | --- |

@@ -8,7 +8,7 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 The app shows live Solana data from the CoinGecko Pro API when a key is configured, and a labelled simulated dataset otherwise.
 
-- CoinGecko and DexScreener are called from the server only (`src/lib/data/coingecko/`, `src/lib/data/dexscreener/`). DexScreener needs no key and gets no credentials. AI research calls Gemini (`GEMINI_API_KEY`) and the Groq backup (`GROQ_API_KEY`) from the server only. No analytics yet.
+- CoinGecko and DexScreener are called from the server only (`src/lib/data/coingecko/`, `src/lib/data/dexscreener/`). DexScreener needs no key and gets no credentials. AI research calls Gemini (`GEMINI_API_KEY`) and the Groq backup (`GROQ_API_KEY`) from the server only. No third-party analytics (self-hosted, anonymous counts only).
 - A DexScreener boost is paid promotion: always label it as paid, never as a quality signal.
 - New third-party hosts (scripts, images, fonts, APIs) must be added to the Content-Security-Policy in `src/proxy.ts`, and must not be reachable from user-controlled input.
 - Provider names are not shown in the UI. The one exception is the footer credit line ("Data: CoinGecko · DexScreener"), which the data terms require. Link labels say "Chart" or "Market page", and fact sources say "Market data" or "Pair data".

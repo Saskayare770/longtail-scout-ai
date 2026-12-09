@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { config, proxy } from "@/proxy";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { config, plainPath, proxy } from "@/proxy";
 
 type Prefetch = "none" | "router" | "router-header-only" | "purpose";
 
@@ -79,6 +80,50 @@ describe("custom domain redirect", () => {
     expect(proxy(visit("https://longtail-scout-ai.vercel.app/")).status).toBe(200);
     vi.stubEnv("SITE_URL", "");
     expect(proxy(visit("https://longtail-scout-ai.vercel.app/")).status).toBe(200);
+  });
+
+  it("never turns a path into another host (no open redirect)", () => {
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("SITE_URL", "https://longtail.example");
+    for (const path of ["//evil.example/login", "///evil.example", "/%2F%2Fevil.example"]) {
+      const location = proxy(visit(`https://longtail-scout-ai.vercel.app${path}`)).headers.get("location");
+      expect(new URL(location ?? "").host).toBe("longtail.example");
+    }
+  });
+});
+
+describe("percent-encoded page paths", () => {
+  const visit = (path: string) => new NextRequest(`http://localhost${path}`, { headers: { "x-forwarded-for": "203.0.113.60" } });
+
+  it("redirects an encoded page path to its plain form", () => {
+    const response = proxy(visit("/%65xplorer?sector=Meme"));
+    expect(response.status).toBe(308);
+    expect(response.headers.get("location")).toBe("http://localhost/explorer?sector=Meme");
+  });
+
+  it("answers 404 when the decoded path is not a plain path", () => {
+    for (const path of ["/%2F%2Fevil.example", "/a%20b", "/%E0%A4%A", "/token/%3Cscript%3E"]) {
+      expect(proxy(visit(path)).status).toBe(404);
+    }
+  });
+
+  it("leaves plain paths alone", () => {
+    expect(plainPath("/token/bonk")).toBe("/token/bonk");
+    expect(proxy(visit("/explorer")).status).toBe(200);
+  });
+});
+
+describe("matcher coverage", () => {
+  it("runs on every page, including ones whose name starts with api or a file name, but not on /api or static files", async () => {
+    globalThis.AsyncLocalStorage ??= AsyncLocalStorage as unknown as typeof globalThis.AsyncLocalStorage;
+    const { unstable_doesMiddlewareMatch } = await import("next/experimental/testing/server");
+    const runs = (url: string) => unstable_doesMiddlewareMatch({ config, url });
+    for (const url of ["/", "/explorer", "/token/bonk", "/apix", "/apis/docs", "/robots.txtx", "/favicon.icox", "/opengraph-image"]) {
+      expect(runs(url), url).toBe(true);
+    }
+    for (const url of ["/api", "/api/me", "/_next/static/chunk.js", "/_next/image", "/favicon.ico", "/robots.txt", "/sitemap.xml"]) {
+      expect(runs(url), url).toBe(false);
+    }
   });
 });
 

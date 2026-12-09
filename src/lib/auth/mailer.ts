@@ -65,6 +65,8 @@ export async function sendLoginCode(email: string, code: string): Promise<"sent"
     host: process.env.SMTP_HOST?.trim() || "smtp.gmail.com",
     port: Number(process.env.SMTP_PORT) || 465,
     secure: (Number(process.env.SMTP_PORT) || 465) === 465,
+    // On other ports (e.g. 587) upgrade with STARTTLS or fail: the password never goes over plain text.
+    requireTLS: true,
     auth: { user, pass },
     ...SMTP_TIMEOUTS,
   });

@@ -72,7 +72,7 @@ export function LegalPage({
         <ol className="flex flex-wrap gap-x-3 gap-y-1 text-[11.5px]">
           {sections.map((section, index) => (
             <li key={section.id}>
-              <a href={`#${section.id}`} className="text-accent hover:underline pointer-coarse:inline-block pointer-coarse:py-1.5">
+              <a href={`#${section.id}`} className="text-accent hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center">
                 {index + 1}. {section.heading}
               </a>
             </li>

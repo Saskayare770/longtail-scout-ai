@@ -1,7 +1,7 @@
 "use client";
 
 import { useToast } from "@/components/providers/toast-provider";
-import { useWatchlist } from "@/components/providers/watchlist-provider";
+import { useWatchlist, WATCHLIST_MAX } from "@/components/providers/watchlist-provider";
 import { cn } from "@/lib/utils";
 
 export function WatchStar({
@@ -25,13 +25,22 @@ export function WatchStar({
   const onClick = (event: React.MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    toggle(tokenId, { symbol, name });
+    const result = toggle(tokenId, { symbol, name });
+    if (result === "full") {
+      push({
+        title: "Your watchlist is full",
+        description: `It holds up to ${WATCHLIST_MAX} tokens. Remove some on the Watchlist page to add more.`,
+        tone: "info",
+      });
+      return;
+    }
+    const removed = result === "removed";
     push({
-      title: active ? `Removed ${symbol ?? "token"} from watchlist` : `Added ${symbol ?? "token"} to watchlist`,
-      description: active
+      title: removed ? `Removed ${symbol ?? "token"} from watchlist` : `Added ${symbol ?? "token"} to watchlist`,
+      description: removed
         ? "Alerts for this token are now off."
         : "Find it on your Watchlist (the star at the top), where you can also set price alerts.",
-      tone: active ? "info" : "success",
+      tone: removed ? "info" : "success",
     });
   };
 

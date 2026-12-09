@@ -29,5 +29,10 @@ export function canonicalRedirect(url: URL, host: string | null, env: Env = proc
   const site = siteUrl(env);
   const requestHost = host?.trim().toLowerCase() ?? "";
   if (!site || !requestHost.endsWith(".vercel.app") || requestHost === site.host) return null;
-  return new URL(`${url.pathname}${url.search}`, site);
+  // Set the path on a copy of the site's origin; never resolve it against the site, where a path like
+  // "//evil.example/x" would become an authority and send the visitor to another host.
+  const target = new URL(site.origin);
+  target.pathname = url.pathname;
+  target.search = url.search;
+  return target;
 }

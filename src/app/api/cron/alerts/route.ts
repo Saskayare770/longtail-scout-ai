@@ -6,8 +6,9 @@ import { jsonError, jsonOk } from "@/lib/http/request";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-// Prices must be fresh on every run: never serve them from the fetch cache here.
-export const fetchCache = "force-no-store";
+// No route-wide fetchCache override: price requests set their own short cache (60 s, and quotes older
+// than 10 minutes are ignored), and "force-no-store" here would also bypass the shared Data Cache for the
+// daily mint map, making every cold instance download /coins/list again.
 export const maxDuration = 60;
 
 const MIN_SECRET_LENGTH = 16;

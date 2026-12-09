@@ -7,13 +7,13 @@ import type { ListToken, NewListing, OverviewToken, Token } from "@/lib/types";
  * scan time is sent: `useScoredTokens` rebuilds the full score (with the
  * user's weights) from the same metrics, `scoredAt` and `dataAsOf`, so the
  * result matches the server's exactly. Page-only detail (profile, chart
- * history) is dropped too.
+ * history, risk notes, pool, listing date, rank) is dropped too.
  */
 export function forList(tokens: readonly Token[]): ListToken[] {
-  return tokens.map(({ profile: _profile, chart: _chart, score, ...token }) => {
-    void _profile;
-    void _chart;
-    return { ...token, scoredAt: score.scoredAt };
+  return tokens.map((token) => {
+    const { profile, chart, score, riskNotes, pool, listedAt, marketCapRank, chain, ...kept } = token;
+    void [profile, chart, riskNotes, pool, listedAt, marketCapRank, chain];
+    return { ...kept, scoredAt: score.scoredAt };
   });
 }
 
@@ -21,7 +21,9 @@ export function forList(tokens: readonly Token[]): ListToken[] {
  * The Overview needs every token (averages, grade counts, movers and the
  * scanner highlights follow the user's weights and filters) but shows few
  * fields of each: only those are sent (`TokenSummary`, see the token table
- * and signal feed). About half the size of `forList` for the same tokens.
+ * and signal feed). About half the size of `forList` for the same tokens. The
+ * Watchlist uses it too: the watched ids live in the browser, so it needs
+ * every token, but only these fields.
  */
 export function forOverview(tokens: readonly Token[]): OverviewToken[] {
   return tokens.map((token) => ({

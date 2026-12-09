@@ -12,14 +12,14 @@ import type { ResearchPickerToken, ResearchPrefill } from "@/components/research
 import { formatAgo, orDash, formatCompact } from "@/lib/format";
 import { RESEARCH_PROMPT_SUGGESTIONS } from "@/lib/mock/research";
 import { averageScore, scoreSortValue } from "@/lib/score";
-import type { ListToken, ResearchRun, Token } from "@/lib/types";
+import type { ListToken, ResearchRun, Scored } from "@/lib/types";
 import { compareNullable, hashString, seededRandom } from "@/lib/utils";
 
 /** Label used instead of a model name: no model produces the simulated runs. */
 const SIMULATED_MODEL = "simulated";
 
 /** Builds a plausible structured thesis from the user's prompt + the simulated dataset. */
-function synthesizeRun(query: string, tokens: Token[], runId: string, agoMinutes = 0): ResearchRun {
+function synthesizeRun(query: string, tokens: Scored<ListToken>[], runId: string, agoMinutes = 0): ResearchRun {
   const term = query.toLowerCase();
   const matched = tokens.filter(
     (token) =>
@@ -88,7 +88,7 @@ function RunCard({
   onToggle,
 }: {
   run: ResearchRun;
-  tokens: Token[];
+  tokens: Scored<ListToken>[];
   expanded: boolean;
   onToggle: () => void;
 }) {

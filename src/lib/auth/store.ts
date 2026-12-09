@@ -13,8 +13,12 @@ export const CODE_TTL_MS = 10 * 60_000;
 export const CODE_MAX_ATTEMPTS = 5;
 export const NONCE_TTL_MS = 5 * 60_000;
 
-/** Synced per-user data and the most each may weigh (bytes of JSON). */
-export const DATA_KINDS = { preferences: 16_384, watchlist: 65_536, research: 524_288 } as const;
+/**
+ * Synced per-user data and the most each may weigh (characters of JSON). The
+ * watchlist limit fits a full list (WATCHLIST_MAX = 300 tokens) even with the
+ * longest notes and labels, so a list the browser accepts always syncs.
+ */
+export const DATA_KINDS = { preferences: 16_384, watchlist: 524_288, research: 524_288 } as const;
 export type DataKind = keyof typeof DATA_KINDS;
 
 interface UserRow {

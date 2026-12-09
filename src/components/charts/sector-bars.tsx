@@ -17,6 +17,11 @@ import { formatPct } from "@/lib/format";
 import type { SectorRotation } from "@/lib/types";
 import { SECTOR_ACCENT } from "@/lib/score";
 
+/** Text alternative for the bars, e.g. "Average 24h change by sector: Meme +12.92%, LST −2.99%". */
+export function describeSectorBars(data: ReadonlyArray<{ sector: string; change: number }>): string {
+  return `Average 24h change by sector: ${data.map((item) => `${item.sector} ${formatPct(item.change)}`).join(", ")}`;
+}
+
 export function SectorBars({ rotation, height = 168 }: { rotation: SectorRotation[]; height?: number }) {
   const data = useMemo(
     () =>
@@ -27,12 +32,22 @@ export function SectorBars({ rotation, height = 168 }: { rotation: SectorRotatio
         .slice(0, 8),
     [rotation],
   );
+  const summary = useMemo(() => describeSectorBars(data), [data]);
 
   const animate = useChartAnimation();
+  if (data.length === 0) {
+    return (
+      <div style={{ height }} className="grid place-items-center text-center text-[11.5px] text-dim">
+        No sector reported a 24h change
+      </div>
+    );
+  }
   return (
-    <div style={{ height }} className="-ml-2 w-[calc(100%+0.5rem)]">
+    // role="img" + summary is the text alternative; the SVG inside is presentational,
+    // so Recharts' focusable keyboard layer is turned off.
+    <div role="img" aria-label={summary} style={{ height }} className="-ml-2 w-[calc(100%+0.5rem)]">
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={data} margin={{ top: 6, right: 4, bottom: 0, left: 0 }}>
+        <BarChart data={data} margin={{ top: 6, right: 4, bottom: 0, left: 0 }} accessibilityLayer={false}>
           <CartesianGrid stroke="color-mix(in srgb, var(--color-glass) 5%, transparent)" vertical={false} strokeDasharray="2 4" />
           <XAxis
             dataKey="sector"

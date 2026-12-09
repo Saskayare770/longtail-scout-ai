@@ -5,7 +5,8 @@ import type { Client, InValue } from "@libsql/client";
  * Sign-in limits kept in the database, so they hold across serverless
  * instances and cold starts (the in-memory SlidingWindow in limits.ts stays
  * the cheap first line). Each counted event is one row in `auth_events`
- * (src/lib/db/schema.ts): a code sent, a wrong code, or a new account.
+ * (src/lib/db/schema.ts): a code sent (counted twice: per email and site-wide
+ * as "send", per network as "send_net"), a wrong code, or a new account.
  * Windows are exact and sliding ("the last 24 hours"), which matters for
  * Gmail's rolling daily sending limit: a fixed window would allow twice the
  * cap around its edge.
@@ -14,14 +15,17 @@ import type { Client, InValue } from "@libsql/client";
  * <every cap holds> RETURNING id), so parallel requests on any number of
  * instances can never exceed a cap. A refused request writes nothing.
  *
- * Keys never hold a readable email: `emailLimitKey` normalises the address
- * (Gmail-style +tags and gmail.com dots removed, so aliases share one limit)
- * and `limitKeyHash` turns it into a keyed hash. Rows older than a day are
- * deleted by the scheduled cleanup (src/lib/db/cleanup.ts).
+ * Keys never hold a readable email or IP address: `emailLimitKey` normalises
+ * the address (Gmail-style +tags and gmail.com dots removed, so aliases share
+ * one limit) and `limitKeyHash` turns it into a keyed hash; `networkKeyHash`
+ * does the same for the visitor's network (IPv4 address or IPv6 /64). Rows
+ * older than a day are deleted by the scheduled cleanup
+ * (src/lib/db/cleanup.ts), which deletes every kind in AUTH_EVENT_KINDS.
  */
 
-export type AuthEventKind = "send" | "wrong" | "signup";
-export const AUTH_EVENT_KINDS: readonly AuthEventKind[] = ["send", "wrong", "signup"];
+export type AuthEventKind = "send" | "send_net" | "wrong" | "signup";
+/** Every kind that is ever written; the cleanup deletes old rows of exactly these. */
+export const AUTH_EVENT_KINDS: readonly AuthEventKind[] = ["send", "send_net", "wrong", "signup"];
 /** The longest window any cap uses; older rows are no longer needed. */
 export const AUTH_EVENT_RETENTION_MS = 24 * 3_600_000;
 
@@ -30,7 +34,7 @@ export type WindowCap = readonly [limit: number, windowMs: number];
 
 export interface ReserveSpec {
   kind: AuthEventKind;
-  /** limitKeyHash(...) for per-email caps, or "all". */
+  /** limitKeyHash(...) for per-email caps, networkKeyHash(...) for per-network caps, or "all". */
   key: string;
   /** Caps on this key's own events. */
   perKey?: readonly WindowCap[];
@@ -68,6 +72,15 @@ export function limitKeyHash(limitKey: string, secret: string): string {
   return `email:${createHmac("sha256", secret).update(`auth-limit:${limitKey}`).digest("hex").slice(0, 40)}`;
 }
 
+/**
+ * Keyed hash of a visitor's network (`clientNetwork(request)`: an IPv4
+ * address or an IPv6 /64): the database never holds a readable IP address.
+ * Its own input prefix, so it can never equal an email's limitKeyHash.
+ */
+export function networkKeyHash(network: string, secret: string): string {
+  return `net:${createHmac("sha256", secret).update(`auth-net:${network}`).digest("hex").slice(0, 40)}`;
+}
+
 interface Check {
   scope: "key" | "all";
   limit: number;
@@ -93,8 +106,8 @@ function countArgs(check: Check, spec: ReserveSpec, now: number): InValue[] {
 
 /**
  * Counts one event for `spec.key` when every cap still allows it, in one
- * atomic statement. On refusal says which side refused ("key": this email,
- * "all": the site-wide cap) and when to retry; nothing is written.
+ * atomic statement. On refusal says which side refused ("key": this email or
+ * network, "all": the site-wide cap) and when to retry; nothing is written.
  */
 export async function reserveAuthEvent(client: Client, spec: ReserveSpec, now = Date.now()): Promise<Reservation> {
   const checks = checksOf(spec);
@@ -117,7 +130,7 @@ export async function reserveAuthEvent(client: Client, spec: ReserveSpec, now = 
   return { ok: false, scope: "all", retryAfterSeconds: 1 };
 }
 
-/** One read: the first cap that is full (per-email caps first) and when its oldest counted event leaves the window. */
+/** One read: the first cap that is full (per-key caps first) and when its oldest counted event leaves the window. */
 async function whichRefused(client: Client, spec: ReserveSpec, checks: readonly Check[], now: number): Promise<Reservation | null> {
   const args: InValue[] = [];
   const columns = checks.map((check, index) => {

@@ -112,6 +112,13 @@ export function AppShell({
 
   return (
     <div className="app-bg flex min-h-screen">
+      {/* First focusable element: lets keyboard users jump past the sidebar and top bar. Hidden until focused. */}
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-[calc(env(safe-area-inset-top)+0.75rem)] focus:z-[100] focus:rounded-lg focus:border focus:border-line-strong focus:bg-panel focus:px-3 focus:py-2 focus:text-[12px] focus:font-medium focus:text-ink focus:shadow-2xl"
+      >
+        Skip to content
+      </a>
       <div className="sticky top-0 hidden h-screen lg:block">
         <Sidebar source={source} />
       </div>
@@ -203,7 +210,15 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="min-w-0 flex-1 px-4 py-4 sm:px-5 sm:py-5 lg:px-6 lg:py-6">
+        {/*
+          Target of the skip link. tabIndex -1 lets it take focus so the next Tab continues inside the page; it is not
+          a control, so it draws no focus outline. The scroll margin keeps its top clear of the sticky top bar.
+        */}
+        <main
+          id="main"
+          tabIndex={-1}
+          className="min-w-0 flex-1 scroll-mt-[calc(3.5rem+env(safe-area-inset-top))] px-4 py-4 outline-none sm:px-5 sm:py-5 lg:px-6 lg:py-6"
+        >
           {source.active === "mock" ? <DemoBanner liveAvailable={source.liveAvailable} /> : null}
           {children}
         </main>
@@ -213,10 +228,10 @@ export function AppShell({
           <span>Data: CoinGecko · DexScreener</span>
           <XLinks />
           <span className="flex items-center gap-3">
-            <Link href="/privacy" className="hover:text-muted pointer-coarse:py-1.5">
+            <Link href="/privacy" className="hover:text-muted pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center">
               Privacy
             </Link>
-            <Link href="/terms" className="hover:text-muted pointer-coarse:py-1.5">
+            <Link href="/terms" className="hover:text-muted pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center">
               Terms
             </Link>
             <span>Not financial advice</span>

@@ -7,7 +7,10 @@ import { canonicalRedirect } from "@/lib/site";
  * Runs before every page request (not static files), prefetches included:
  *
  * 0. On the production deployment's *.vercel.app address, once SITE_URL is a
- *    custom domain: a permanent redirect there (`canonicalRedirect`).
+ *    custom domain: a permanent redirect there (`canonicalRedirect`). A page
+ *    path with percent-encoding (e.g. /%65xplorer, which Next answered with a
+ *    500) is redirected to its plain form, or answered 404 when that form is
+ *    not a plain path (page paths and slugs never need encoding).
  * 1. Rate limit on token pages and /research?tokens= links, the pages whose
  *    URL can trigger new upstream API calls (any Solana mint is a valid slug). Best effort: the
  *    counter lives in this server process, so with several instances
@@ -76,11 +79,38 @@ function isRouterPrefetch(request: NextRequest): boolean {
   return request.headers.get("next-router-prefetch") === "1" && request.headers.get("rsc") === "1";
 }
 
+/** Characters a page path can contain here: route segments, coin ids and base58 mints. */
+const PLAIN_PATH = /^\/[A-Za-z0-9._~-]*(\/[A-Za-z0-9._~-]+)*\/?$/;
+
+/** The decoded form of a percent-encoded page path, or null when it is not a plain single-slash path. */
+export function plainPath(pathname: string): string | null {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
+  return PLAIN_PATH.test(decoded) ? decoded : null;
+}
+
 export function proxy(request: NextRequest) {
   // Production on *.vercel.app once a custom domain is SITE_URL: send visitors and crawlers there (pages only;
   // /api is outside the matcher, so scheduled jobs that still call the old address keep working).
   const canonical = canonicalRedirect(request.nextUrl, request.headers.get("host") ?? request.nextUrl.host);
   if (canonical) return NextResponse.redirect(canonical, 308);
+
+  if (request.nextUrl.pathname.includes("%")) {
+    const plain = plainPath(request.nextUrl.pathname);
+    if (!plain) {
+      return new NextResponse("Not found", {
+        status: 404,
+        headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+      });
+    }
+    const target = request.nextUrl.clone();
+    target.pathname = plain;
+    return NextResponse.redirect(target, 308);
+  }
 
   const prefetch = isRouterPrefetch(request);
   const { pathname, searchParams } = request.nextUrl;
@@ -110,7 +140,8 @@ export function proxy(request: NextRequest) {
 }
 
 // No `missing` header rules: any client can send a prefetch header, and a request that skipped the
-// proxy would get a full render with neither the rate limit nor the CSP.
+// proxy would get a full render with neither the rate limit nor the CSP. The exclusions are anchored
+// ("api/" or exactly "api", "robots.txt$" …), so pages such as /apix or /robots.txtx still get the CSP.
 export const config = {
-  matcher: [{ source: "/((?!api|_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml).*)" }],
+  matcher: [{ source: "/((?!api/|api$|_next/static/|_next/image|favicon\\.ico$|robots\\.txt$|sitemap\\.xml$).*)" }],
 };

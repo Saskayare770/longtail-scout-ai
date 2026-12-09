@@ -7,7 +7,7 @@ import { TELEMETRY_STATEMENTS } from "@/lib/telemetry/schema";
  * Schema, applied idempotently. Times are epoch milliseconds. Secrets are
  * never stored in plain form: sessions are kept by the SHA-256 of their
  * token, login codes by a keyed hash, sign-in limit keys by a keyed hash of
- * the (normalised) email.
+ * the (normalised) email or of the visitor's network.
  *
  * Versioned: `schema_meta.version` records the last SCHEMA_VERSION applied.
  * Opening a database that is current costs one read; otherwise the columns
@@ -64,8 +64,9 @@ const CORE_STATEMENTS = [
     PRIMARY KEY (user_id, kind)
   )`,
   // Sign-in limits shared by every server instance (src/lib/auth/counters.ts): one row per
-  // code sent ("send"), wrong code ("wrong") or account created ("signup"). `key` is a keyed
-  // hash of the normalised email, or "all". Rows older than a day are deleted by the cleanup.
+  // code sent ("send"), code sent from a network ("send_net"), wrong code ("wrong") or account
+  // created ("signup"). `key` is a keyed hash of the normalised email or of the visitor's network
+  // ("net:…"), or "all". Rows older than a day are deleted by the cleanup.
   `CREATE TABLE IF NOT EXISTS auth_events (
     id INTEGER PRIMARY KEY,
     kind TEXT NOT NULL,

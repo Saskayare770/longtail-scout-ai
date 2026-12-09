@@ -90,7 +90,10 @@ export function RangeInput({
         value={value}
         onChange={(event) => onChange(Number(event.target.value))}
         className={cn(
-          "relative z-10 h-6 w-full cursor-pointer appearance-none bg-transparent outline-none pointer-coarse:h-8",
+          // Keyboard focus outlines the whole slider band (the thumb drops the native focus ring with appearance-none).
+          // No `outline-none` here: in Tailwind 4 it would also zero `--tw-outline-style` and hide this outline.
+          "relative z-10 h-6 w-full cursor-pointer appearance-none rounded-md bg-transparent pointer-coarse:h-8",
+          "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
           "[&::-webkit-slider-runnable-track]:h-full [&::-webkit-slider-runnable-track]:bg-transparent",
           // Solid brand thumb in every engine (WebKit/Blink drew a hollow ring without a background), with a
           // void-coloured rim so it stands out on the filled track in both themes.

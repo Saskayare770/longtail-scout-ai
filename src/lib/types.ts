@@ -147,11 +147,14 @@ export interface Token {
 
 /**
  * A token as list screens receive it from the server: no page-only detail
- * (profile, chart) and no score. `useScoredTokens` rebuilds the score in the
- * browser from the metrics, `scoredAt` and `dataAsOf` with the user's
- * weights; computeScore is deterministic, so server render and hydration agree.
+ * (profile, chart, risk notes, pool, listing date, rank) and no score.
+ * `useScoredTokens` rebuilds the score in the browser from the metrics,
+ * `scoredAt` and `dataAsOf` with the user's weights; computeScore is
+ * deterministic, so server render and hydration agree.
  */
-export type ListToken = Omit<Token, "profile" | "chart" | "score"> & { scoredAt: string };
+export type ListToken = Omit<Token, ListOnlyOmitted> & { scoredAt: string };
+/** Token fields only the token page shows; list payloads leave them out (1,500 tokens add up). */
+type ListOnlyOmitted = "profile" | "chart" | "score" | "riskNotes" | "pool" | "listedAt" | "marketCapRank" | "chain";
 
 /** What the token table, the signal feed and the Overview cards read from a token. */
 export type TokenSummary = Pick<

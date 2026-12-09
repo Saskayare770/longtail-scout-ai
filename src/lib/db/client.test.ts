@@ -18,6 +18,11 @@ describe("remoteDatabaseSettings", () => {
     });
   });
 
+  it("never pairs one database URL with the other pair's token", () => {
+    expect(remoteDatabaseSettings({ LIBSQL_URL: "libsql://a.example", TURSO_AUTH_TOKEN: "t2" })).toEqual({ url: "libsql://a.example", authToken: undefined });
+    expect(remoteDatabaseSettings({ TURSO_DATABASE_URL: "libsql://b.turso.io", LIBSQL_AUTH_TOKEN: "t1" })).toEqual({ url: "libsql://b.turso.io", authToken: undefined });
+  });
+
   it("is null without a remote database (the local file is used)", () => {
     expect(remoteDatabaseSettings({})).toBeNull();
     expect(remoteDatabaseSettings({ LIBSQL_URL: "  " })).toBeNull();

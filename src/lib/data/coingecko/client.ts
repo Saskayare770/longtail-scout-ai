@@ -220,6 +220,8 @@ export function createCoinGeckoClient(options: CoinGeckoClientOptions): CoinGeck
     try {
       response = await fetchImpl(url, {
         headers: { accept: "application/json", "x-cg-pro-api-key": apiKey },
+        // fetch would forward the custom key header to wherever a redirect points: never follow one.
+        redirect: "error",
         // The signal is not part of Next's cache key, so a cache-only request still finds the cached entry.
         signal: cacheOnly ? AbortSignal.abort() : AbortSignal.timeout(Math.max(1, Math.ceil(attemptTimeoutMs))),
         ...(revalidateSeconds > 0 ? { next: { revalidate: revalidateSeconds } } : { cache: "no-store" }),
