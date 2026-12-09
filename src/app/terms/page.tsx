@@ -5,6 +5,7 @@ import { ContactLine, LegalPage, REPOSITORY_URL, type LegalSection } from "@/com
 export const metadata: Metadata = {
   title: "Terms of Use",
   description: "The rules for using Longtail Scout AI: research only, not financial advice, no trading.",
+  alternates: { canonical: "/terms" },
 };
 
 // Reads CONTACT_EMAIL at request time.

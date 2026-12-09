@@ -15,6 +15,9 @@ import { forList } from "@/lib/data/slim";
 
 export const metadata: Metadata = {
   title: "AI Research",
+  description:
+    "AI research on Solana tokens from live market data only: every claim cites the figure it comes from, in English or Somali. Not financial advice.",
+  alternates: { canonical: "/research" },
 };
 
 type SearchParams = Record<string, string | string[] | undefined>;

@@ -7,6 +7,8 @@ import type { Sector } from "@/lib/types";
 
 export const metadata: Metadata = {
   title: "Settings",
+  // Personal and empty for a crawler.
+  robots: { index: false },
 };
 
 export default async function SettingsPage() {

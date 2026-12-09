@@ -83,7 +83,8 @@ cp .env.example .env.local
 | `TRUSTED_PROXY_HOPS` | For hosting | How many proxies append to X-Forwarded-For (default 1). |
 | `LIBSQL_URL` / `LIBSQL_AUTH_TOKEN` | For hosting | Accounts database. Empty means a local SQLite file at `data/app.db` (gitignored). A hosted deploy needs a libSQL server such as Turso; serverless hosts refuse to start without one. |
 | `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | For hosting | The names Vercel's Turso integration sets; read when `LIBSQL_URL` is empty. |
-| `SITE_URL` | For hosting | Public https address; used for link previews, robots.txt and sitemap.xml, and switches off `AUTH_DEV_CODES`. |
+| `SITE_URL` | For hosting | Public https address; used for link previews, canonical links, robots.txt and sitemap.xml, and switches off `AUTH_DEV_CODES`. When it is a custom domain, page visits to the production `*.vercel.app` address redirect there. |
+| `GOOGLE_SITE_VERIFICATION` | No | Google Search Console's HTML-tag token (public). Not needed when the domain is verified by DNS. |
 | `CONTACT_EMAIL` | No | Contact address on `/privacy` and `/terms` (the app's own mailbox, never a personal one). Empty: the pages point to the GitHub repository. |
 | `FREECODE_PREVIEW_HOST` | No | Extra hostname allowed to load dev-server resources when `next dev` is reached through a preview proxy instead of `localhost`. Leave empty for normal local development. |
 
@@ -265,6 +266,18 @@ Before going public: the per-visitor limits (token pages in `src/proxy.ts`, AI r
 2. **Storage → Turso**: create a database and connect it to the project. It sets `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN`, which the app reads.
 3. Set `SITE_URL` to the project's https address and redeploy.
 4. Alerts: Hobby cron jobs run at most daily, so `.github/workflows/alerts.yml` calls `GET /api/cron/alerts` every 5 minutes from GitHub Actions. Add the repository secret `CRON_SECRET` (same value as on Vercel) and the repository variable `ALERTS_SITE_URL` (the https address). `vercel.json` adds a daily Vercel cron as a backup (it also runs the database cleanup) and turns off preview builds for Dependabot branches, so they never run with the project's secrets.
+
+### Custom domain and search
+
+Some networks block `*.vercel.app` addresses, and a domain of your own is easier to find and share.
+
+1. Buy a domain (Vercel → Domains, or any registrar).
+2. Vercel → the project → Settings → Domains → add it (and `www`, set to redirect to it). Follow the DNS steps until Vercel shows "Valid Configuration".
+3. Only then set `SITE_URL` to `https://<your domain>` (Production) and redeploy. Page visits to the `*.vercel.app` address now redirect (308) to the domain; API routes are not redirected, so scheduled calls keep working.
+4. Change the GitHub repository variable `ALERTS_SITE_URL` to the new address.
+5. Google Search Console: add the domain (DNS verification, or `GOOGLE_SITE_VERIFICATION` with a URL-prefix property) and submit `https://<your domain>/sitemap.xml`.
+
+Visitors sign in again on the new address and turn notifications on again per device; data a signed-out visitor kept only in the browser stays with the old address. Every page has a title, a description and a link-preview image (`src/app/opengraph-image.tsx`); the public screens carry canonical links and are listed in the sitemap, while token pages (API cost) and personal pages (watchlist, settings, account) stay out of search.
 
 Accounts need a database the host can write to. The default local file (`data/app.db`) does not survive on serverless hosts such as Vercel, so set `LIBSQL_URL` and `LIBSQL_AUTH_TOKEN` (for example Turso) before deploying. The per-network sign-in limit is also per server process; the per-email, site-wide sending, wrong-code and new-account limits are kept in the database, so they hold across serverless instances. Visitor addresses are read from X-Forwarded-For (right-most entry; set `TRUSTED_PROXY_HOPS` if more than one proxy appends to it) — a server reached directly with no proxy cannot tell visitors apart. Set `SITE_URL` before going public: wallet sign-in only works on that address, and cross-site requests are checked against it. AI research routes visitors in the EEA, UK and Switzerland to the backup provider using the host's country header (`x-vercel-ip-country` on Vercel, `cf-ipcountry` behind Cloudflare); without one, every visitor gets Gemini first.
 

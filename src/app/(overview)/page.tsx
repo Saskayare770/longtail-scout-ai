@@ -6,6 +6,9 @@ import { forListings, forOverview } from "@/lib/data/slim";
 
 export const metadata: Metadata = {
   title: "Market Overview",
+  description:
+    "Live Solana market overview: 1,500+ tokens, sector rotation, top movers, scanner signals and the newest launches, with a transparent Longtail Score.",
+  alternates: { canonical: "/" },
 };
 
 /** The overview waits at most this long for the optional launch feed (it keeps loading for the next visit). */

@@ -11,6 +11,7 @@ import type { SourceInfo } from "@/lib/data/source";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { useAlertsFeed } from "@/components/alerts/alerts-feed";
 import { useSessionUser } from "@/components/providers/session-provider";
+import { XLinks } from "@/components/layout/x-links";
 import { formatPct, formatPrice } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useEffect, useState } from "react";
@@ -210,6 +211,7 @@ export function AppShell({
         <footer className="mt-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-line px-4 py-3 text-[10.5px] text-dim sm:px-5 lg:px-6">
           {/* Attribution required by the data providers' terms: keep it on every page, readable in both themes. */}
           <span>Data: CoinGecko · DexScreener</span>
+          <XLinks />
           <span className="flex items-center gap-3">
             <Link href="/privacy" className="hover:text-muted pointer-coarse:py-1.5">
               Privacy

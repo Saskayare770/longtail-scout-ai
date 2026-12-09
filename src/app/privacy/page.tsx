@@ -5,6 +5,7 @@ import { ContactLine, LegalPage, type LegalSection } from "@/components/legal/le
 export const metadata: Metadata = {
   title: "Privacy Policy",
   description: "What Longtail Scout AI stores, why, who processes it and how to delete it.",
+  alternates: { canonical: "/privacy" },
 };
 
 // Reads CONTACT_EMAIL at request time.

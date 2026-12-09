@@ -5,6 +5,9 @@ import { forList } from "@/lib/data/slim";
 
 export const metadata: Metadata = {
   title: "Token Explorer",
+  description:
+    "Search and sort 1,500+ Solana tokens by Longtail Score, liquidity, volume and momentum. Missing data is shown as missing, never as zero.",
+  alternates: { canonical: "/explorer" },
 };
 
 export default async function ExplorerPage() {

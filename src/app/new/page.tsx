@@ -7,7 +7,10 @@ import { forListings } from "@/lib/data/slim";
 import { formatScanTime } from "@/lib/format";
 
 export const metadata: Metadata = {
-  title: "New",
+  title: "New Solana tokens",
+  description:
+    "Brand-new Solana tokens and pools as they launch: price, liquidity, buys and sells, with paid boosts always labelled as paid.",
+  alternates: { canonical: "/new" },
 };
 
 /** What to say when the feed is not fully live: old (a refresh failed) or partial (a source did not answer). */

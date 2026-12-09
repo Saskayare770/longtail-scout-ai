@@ -5,6 +5,9 @@ import { forList } from "@/lib/data/slim";
 
 export const metadata: Metadata = {
   title: "Longtail Scanner",
+  description:
+    "Scan Solana's long tail: filter by pool liquidity, holders, pool age, score and risk to find setups with real exit liquidity.",
+  alternates: { canonical: "/scanner" },
 };
 
 export default async function ScannerPage() {

@@ -5,6 +5,8 @@ import { forList } from "@/lib/data/slim";
 
 export const metadata: Metadata = {
   title: "Watchlist",
+  // Personal and empty for a crawler.
+  robots: { index: false },
 };
 
 export default async function WatchlistPage() {

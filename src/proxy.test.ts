@@ -57,6 +57,31 @@ describe("token page rate limit", () => {
   });
 });
 
+describe("custom domain redirect", () => {
+  const visit = (url: string) => new NextRequest(url, { headers: { host: new URL(url).host, "x-forwarded-for": "203.0.113.50" } });
+
+  it("sends production visits on *.vercel.app to SITE_URL, keeping path and query", () => {
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("SITE_URL", "https://longtail.example");
+    const response = proxy(visit("https://longtail-scout-ai.vercel.app/explorer?sector=Meme"));
+    expect(response.status).toBe(308);
+    expect(response.headers.get("location")).toBe("https://longtail.example/explorer?sector=Meme");
+  });
+
+  it("leaves previews, the site's own host, other hosts and an unset SITE_URL alone", () => {
+    vi.stubEnv("SITE_URL", "https://longtail.example");
+    vi.stubEnv("VERCEL_ENV", "preview");
+    expect(proxy(visit("https://longtail-scout-ai-git-x.vercel.app/")).status).toBe(200);
+    vi.stubEnv("VERCEL_ENV", "production");
+    expect(proxy(visit("https://longtail.example/")).status).toBe(200);
+    expect(proxy(visit("http://localhost:3000/")).status).toBe(200);
+    vi.stubEnv("SITE_URL", "https://longtail-scout-ai.vercel.app");
+    expect(proxy(visit("https://longtail-scout-ai.vercel.app/")).status).toBe(200);
+    vi.stubEnv("SITE_URL", "");
+    expect(proxy(visit("https://longtail-scout-ai.vercel.app/")).status).toBe(200);
+  });
+});
+
 describe("matcher", () => {
   it("never skips the proxy because of a request header", () => {
     for (const entry of config.matcher) {

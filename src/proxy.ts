@@ -1,10 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { IMAGE_HOSTS } from "@/lib/data/coingecko/images";
 import { clientNetwork } from "@/lib/http/request";
+import { canonicalRedirect } from "@/lib/site";
 
 /**
  * Runs before every page request (not static files), prefetches included:
  *
+ * 0. On the production deployment's *.vercel.app address, once SITE_URL is a
+ *    custom domain: a permanent redirect there (`canonicalRedirect`).
  * 1. Rate limit on token pages and /research?tokens= links, the pages whose
  *    URL can trigger new upstream API calls (any Solana mint is a valid slug). Best effort: the
  *    counter lives in this server process, so with several instances
@@ -74,6 +77,11 @@ function isRouterPrefetch(request: NextRequest): boolean {
 }
 
 export function proxy(request: NextRequest) {
+  // Production on *.vercel.app once a custom domain is SITE_URL: send visitors and crawlers there (pages only;
+  // /api is outside the matcher, so scheduled jobs that still call the old address keep working).
+  const canonical = canonicalRedirect(request.nextUrl, request.headers.get("host") ?? request.nextUrl.host);
+  if (canonical) return NextResponse.redirect(canonical, 308);
+
   const prefetch = isRouterPrefetch(request);
   const { pathname, searchParams } = request.nextUrl;
   // Token pages, and research links that prefill tokens, can trigger upstream lookups.

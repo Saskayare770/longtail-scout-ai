@@ -47,20 +47,30 @@ export const metadata: Metadata = {
   description:
     "Solana token discovery and market intelligence: 1,500+ coins and fresh launches, a transparent Longtail Score and honest risk flags.",
   applicationName: "Longtail Scout AI",
-  keywords: ["Solana", "crypto", "token scanner", "market intelligence", "AI research"],
+  keywords: ["Solana", "Solana tokens", "crypto", "token scanner", "new Solana tokens", "market intelligence", "AI research"],
   icons: {
+    // Real files, not data: URIs, so search engines can show the icon: the SVG for browsers, and a
+    // 96px PNG (a multiple of 48px, as Google asks) from the PWA icon route; /favicon.ico serves it too.
     icon: [
-      {
-        url:
-          "data:image/svg+xml," +
-          encodeURIComponent(
-            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a78bfa"/><stop offset="1" stop-color="#5b21b6"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#g)"/><path d="M6 23 L12 14.4 L17.2 18.8 L26 8" fill="none" stroke="#ffffff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="26" cy="8" r="2.6" fill="#ffffff"/></svg>',
-          ),
-      },
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/pwa-icon/96", sizes: "96x96", type: "image/png" },
     ],
     // Home-screen icon on iPhone/iPad (PNG from src/app/apple-icon.tsx).
     apple: [{ url: "/apple-icon", sizes: "180x180", type: "image/png" }],
   },
+  // Link previews (WhatsApp, Telegram, X, …). The image is src/app/opengraph-image.tsx.
+  openGraph: {
+    type: "website",
+    siteName: "Longtail Scout AI",
+    title: "Longtail Scout AI — Solana long-tail intelligence",
+    description: "Find Solana tokens early: 1,500+ coins and fresh launches, a transparent Longtail Score and honest risk flags.",
+    locale: "en_US",
+  },
+  twitter: { card: "summary_large_image", site: "@AliPer770", creator: "@AliPer770" },
+  // Google Search Console's HTML-tag check (a public token, not a secret); DNS verification needs no code.
+  ...(process.env.GOOGLE_SITE_VERIFICATION?.trim()
+    ? { verification: { google: process.env.GOOGLE_SITE_VERIFICATION.trim() } }
+    : {}),
   // Installed on a phone's home screen, it opens like an app (needed for alerts on iPhone).
   // "black" gives the status bar its own opaque black strip with white text, readable over both the
   // dark and the light theme ("black-translucent" put white clock text over the light header). The

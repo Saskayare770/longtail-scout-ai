@@ -75,6 +75,7 @@ These keep the app consistent and deterministic. Pull requests that break them w
 
 - Use the design tokens defined in `@theme` in `src/app/globals.css` (`bg-brand`, `text-accent`, `text-mint`, `bg-glass/[0.05]`, `bg-panel`, `border-line`, …) rather than arbitrary hex values, and check new UI in both the dark and the light theme.
 - Numbers in tables and charts use the `num` class plus `font-mono` so they align.
+- A new public screen also needs a `description` and `alternates.canonical` in its `metadata` and an entry in `src/app/sitemap.ts`; personal screens get `robots: { index: false }` instead.
 - Every new screen needs an entry in `TITLES` in `src/components/layout/app-shell.tsx` and in `NAV_ROUTES` (`src/components/layout/nav-config.ts`). Placement lists decide where it appears: `NAV_PRIMARY` (sidebar), `NAV_MORE` (the sidebar's More menu), `NAV_SECONDARY` (sidebar bottom) and `NAV_MOBILE` (the five-item phone bottom bar). The watchlist lives only in the top bar.
 - The command palette loads its tokens from `GET /api/palette` when first opened; don't pass large lists through the root layout, which ships with every page.
 - Interactive elements smaller than 32px get `pointer-coarse:min-h-9` (or `pointer-coarse:size-9` for icon buttons) so touch targets grow without changing desktop spacing.
