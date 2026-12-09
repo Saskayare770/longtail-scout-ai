@@ -1,6 +1,7 @@
 "use client";
 
 import type { SourceInfo } from "@/lib/data/source";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useId, useState } from "react";
@@ -13,19 +14,15 @@ import { cn } from "@/lib/utils";
 export function Logo({ compact }: { compact?: boolean }) {
   return (
     <Link href="/" className="group flex items-center gap-2.5" aria-label="Longtail Scout AI home">
-      <span className="relative grid size-7 place-items-center rounded-[8px] bg-[linear-gradient(145deg,#a78bfa,#7c3aed_50%,#4c1d95)] shadow-[0_0_20px_-4px_rgba(124,58,237,0.75)] transition-transform group-hover:scale-105">
-        <svg viewBox="0 0 16 16" className="size-3.5 text-white" aria-hidden>
-          <path
-            d="M2.5 11.5 L6 7.2 L8.6 9.4 L13.5 3.5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.9"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <circle cx="13.5" cy="3.5" r="1.4" fill="currentColor" />
-        </svg>
-      </span>
+      {/* The owner's logo (public/brand/). Its own dark tile reads on both themes; the glow is the brand purple. */}
+      <Image
+        src="/brand/icon-96.png"
+        alt=""
+        width={28}
+        height={28}
+        priority
+        className="size-7 rounded-[8px] shadow-[0_0_20px_-4px_rgba(124,58,237,0.75)] transition-transform group-hover:scale-105"
+      />
       {!compact ? (
         <span className="flex flex-col leading-none">
           <span className="text-[12.5px] font-semibold tracking-[0.02em] text-ink">

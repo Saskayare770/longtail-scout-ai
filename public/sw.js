@@ -41,8 +41,9 @@ self.addEventListener("push", (event) => {
     body: text(data.body, 300, ""),
     tag: text(data.tag, 64, undefined),
     data: { url: safePath(data.url) },
-    icon: "/pwa-icon/192",
-    badge: "/pwa-icon/96",
+    icon: "/brand/icon-192.png",
+    // Android draws the badge from the alpha channel only: a white silhouette of the logo.
+    badge: "/brand/badge-96.png",
   };
   event.waitUntil(
     (async () => {

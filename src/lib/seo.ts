@@ -51,3 +51,29 @@ export function pageMetadata({
     twitter: { ...TWITTER_BASE, title: shareTitle, description },
   };
 }
+
+/**
+ * Schema.org data for the home page: the organisation behind the site, with
+ * the logo Google may show for it (a crawlable PNG of at least 112px), its X
+ * account, and the site itself. Absolute URLs from SITE_URL.
+ */
+export function structuredData(site: URL): object[] {
+  const origin = site.origin;
+  return [
+    {
+      "@context": "https://schema.org",
+      "@type": "Organization",
+      name: SITE_NAME,
+      url: origin,
+      logo: `${origin}/brand/icon-512.png`,
+      sameAs: [`https://x.com/${X_HANDLE.slice(1)}`],
+    },
+    { "@context": "https://schema.org", "@type": "WebSite", name: SITE_NAME, url: origin, description: SITE_DESCRIPTION },
+  ];
+}
+
+/** JSON for a script tag: "<" is escaped so the text can never close the element. */
+export function jsonForScript(value: unknown): string {
+  // String.fromCharCode(92) is a backslash: the JSON escape for "<" is backslash + u003c.
+  return JSON.stringify(value).replaceAll("<", `${String.fromCharCode(92)}u003c`);
+}

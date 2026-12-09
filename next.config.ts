@@ -32,10 +32,6 @@ const nextConfig: NextConfig = {
       { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache" }] },
     ];
   },
-  // Browsers and crawlers ask for /favicon.ico on their own: answer with the 96px PNG icon instead of a 404.
-  async rewrites() {
-    return [{ source: "/favicon.ico", destination: "/pwa-icon/96" }];
-  },
   turbopack: {
     rules: {
       "*.css": {

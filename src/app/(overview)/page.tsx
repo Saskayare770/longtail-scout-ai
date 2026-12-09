@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
-import { pageMetadata, SITE_TITLE } from "@/lib/seo";
+import { jsonForScript, pageMetadata, SITE_TITLE, structuredData } from "@/lib/seo";
+import { siteUrl } from "@/lib/site";
+import { headers } from "next/headers";
 import { after } from "next/server";
 import { OverviewClient } from "@/app/overview-client";
 import { getDataSource } from "@/lib/data/resolve";
@@ -44,16 +46,25 @@ export default async function OverviewPage() {
   // loads above, so it describes the data this page shows rather than the build before it.
   const status = await provider.getStatus();
 
+  // Tells search engines the site's name, logo and X account (only once the site has a public address).
+  const site = siteUrl();
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
+
   return (
-    <OverviewClient
-      market={market}
-      tokens={forOverview(tokens)}
-      signals={signals}
-      research={research}
-      launches={listings ? forListings(listings.slice(0, 4)) : null}
-      launchCount={listings ? listings.length : null}
-      launchesAsOf={listings?.[0]?.dataAsOf ?? null}
-      freshness={{ stale: status.stale, partial: status.partial }}
-    />
+    <>
+      {site ? (
+        <script type="application/ld+json" nonce={nonce} dangerouslySetInnerHTML={{ __html: jsonForScript(structuredData(site)) }} />
+      ) : null}
+      <OverviewClient
+        market={market}
+        tokens={forOverview(tokens)}
+        signals={signals}
+        research={research}
+        launches={listings ? forListings(listings.slice(0, 4)) : null}
+        launchCount={listings ? listings.length : null}
+        launchesAsOf={listings?.[0]?.dataAsOf ?? null}
+        freshness={{ stale: status.stale, partial: status.partial }}
+      />
+    </>
   );
 }

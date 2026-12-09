@@ -116,7 +116,7 @@ Before opening a pull request, `typecheck`, `lint`, `test` and `build` should al
 
 ## Testing
 
-Unit tests use [Vitest](https://vitest.dev) and live next to the code they cover (`*.test.ts` / `*.test.tsx`, 70 files and 762 tests). They cover the Longtail Score, formatting and selectors, the CoinGecko and DexScreener clients and normalisers, live exchange rates, AI research (Gemini, Groq, validation), accounts (sign-in, sessions, sync, wallets), alerts, the proxy (rate limit, CSP, redirects) and telemetry. They never call a real API.
+Unit tests use [Vitest](https://vitest.dev) and live next to the code they cover (`*.test.ts` / `*.test.tsx`, 70 files and 764 tests). They cover the Longtail Score, formatting and selectors, the CoinGecko and DexScreener clients and normalisers, live exchange rates, AI research (Gemini, Groq, validation), accounts (sign-in, sessions, sync, wallets), alerts, the proxy (rate limit, CSP, redirects) and telemetry. They never call a real API.
 
 ```bash
 bun run test          # run once

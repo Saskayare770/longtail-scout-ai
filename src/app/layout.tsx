@@ -50,14 +50,16 @@ export const metadata: Metadata = {
   applicationName: "Longtail Scout AI",
   keywords: ["Solana", "Solana tokens", "crypto", "token scanner", "new Solana tokens", "market intelligence", "AI research"],
   icons: {
-    // Real files, not data: URIs, so search engines can show the icon: the SVG for browsers, and a
-    // 96px PNG (a multiple of 48px, as Google asks) from the PWA icon route; /favicon.ico serves it too.
+    // The owner's logo (public/brand/, made from the source artwork): favicon.ico for browsers, and PNGs in
+    // multiples of 48px, which is what Google shows next to search results.
     icon: [
-      { url: "/icon.svg", type: "image/svg+xml" },
-      { url: "/pwa-icon/96", sizes: "96x96", type: "image/png" },
+      { url: "/favicon.ico", sizes: "16x16 32x32 48x48" },
+      { url: "/brand/icon-48.png", sizes: "48x48", type: "image/png" },
+      { url: "/brand/icon-96.png", sizes: "96x96", type: "image/png" },
+      { url: "/brand/icon-192.png", sizes: "192x192", type: "image/png" },
     ],
-    // Home-screen icon on iPhone/iPad (PNG from src/app/apple-icon.tsx).
-    apple: [{ url: "/apple-icon", sizes: "180x180", type: "image/png" }],
+    // Home-screen icon on iPhone/iPad.
+    apple: [{ url: "/brand/apple-icon-180.png", sizes: "180x180", type: "image/png" }],
   },
   // Link previews (WhatsApp, Telegram, X, …). The image is src/app/opengraph-image.tsx.
   // Pages that set their own title use pageMetadata() (src/lib/seo.ts), which gives previews the same title.
