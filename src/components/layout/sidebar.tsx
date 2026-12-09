@@ -14,14 +14,14 @@ import { cn } from "@/lib/utils";
 export function Logo({ compact }: { compact?: boolean }) {
   return (
     <Link href="/" className="group flex items-center gap-2.5" aria-label="Longtail Scout AI home">
-      {/* The owner's logo (public/brand/). Its own dark tile reads on both themes; the glow is the brand purple. */}
+      {/* The owner's logo on a transparent background (public/brand/logo-wide.png, 234×168): no tile behind it. */}
       <Image
-        src="/brand/icon-96.png"
+        src="/brand/logo-wide.png"
         alt=""
-        width={28}
+        width={39}
         height={28}
         priority
-        className="size-7 rounded-[8px] shadow-[0_0_20px_-4px_rgba(124,58,237,0.75)] transition-transform group-hover:scale-105"
+        className="h-7 w-auto transition-transform group-hover:scale-105"
       />
       {!compact ? (
         <span className="flex flex-col leading-none">

@@ -5,7 +5,8 @@ import { OG_IMAGE_ALT } from "@/lib/seo";
 
 /**
  * The link-preview image (WhatsApp, Telegram, X, search results): the
- * owner's logo, the name and what the app does, on the dark brand background.
+ * owner's logo (transparent, straight on the page background), the name and
+ * what the app does, on the dark brand background.
  * Literal colours because the image is drawn outside the page (they match
  * --color-void and --color-accent in globals.css). Built once at build time,
  * so the logo is read from public/brand/ on disk.
@@ -44,7 +45,7 @@ export default async function OpenGraphImage() {
           <div style={{ display: "flex", fontSize: 22, color: "#a3a8cf" }}>Research tool, not financial advice</div>
         </div>
         {/* eslint-disable-next-line @next/next/no-img-element -- ImageResponse renders plain <img>, not next/image. */}
-        <img src={logoSrc} width={380} height={380} alt="" style={{ borderRadius: 48, boxShadow: "0 0 80px rgba(124,58,237,0.55)" }} />
+        <img src={logoSrc} width={420} height={420} alt="" />
       </div>
     ),
     size,
