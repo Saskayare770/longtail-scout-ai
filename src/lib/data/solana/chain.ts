@@ -24,6 +24,12 @@ export const MINT_TTL_MS = 10 * 60_000;
 export const LARGEST_TTL_MS = 15 * 60_000;
 export const NETWORK_TTL_MS = 30_000;
 export const MINT_LOOKUPS_PER_MINUTE = 120;
+/**
+ * getTokenLargestAccounts scans every token account of the mint, so it is slow
+ * on widely held tokens (JUP often needed more than 2.5 s on a free plan, checked 2026-12-09).
+ * One long attempt, no retry: a retry would repeat the heaviest call.
+ */
+export const LARGEST_TIMEOUT_MS = 10_000;
 const MAX_ENTRIES = 2_000;
 const RATE_LIMIT_PAUSE_MS = 60_000;
 const AUTH_PAUSE_MS = 5 * 60_000;
@@ -31,6 +37,8 @@ const AUTH_PAUSE_MS = 5 * 60_000;
 export interface SolanaChain {
   /** The mint account, or null (not a mint, or the chain could not be read). */
   mint(address: string): Promise<OnchainMint | null>;
+  /** False when largest accounts are never read (public endpoint). */
+  readonly largestAccountsEnabled: boolean;
   /** The ten largest token accounts of a mint, or null. */
   largestAccounts(mint: OnchainMint): Promise<LargestAccounts | null>;
   /** Network throughput and epoch, or null. */
@@ -135,6 +143,8 @@ export function createSolanaChain(rpc: SolanaRpcClient, options: SolanaChainOpti
   }
 
   return {
+    largestAccountsEnabled: !rpc.isPublic,
+
     async mint(address) {
       if (!isMintAddress(address)) return null;
       const cached = mints.get(address);
@@ -161,7 +171,10 @@ export function createSolanaChain(rpc: SolanaRpcClient, options: SolanaChainOpti
       if (paused("getTokenLargestAccounts")) return null;
       return largest.load(mint.address, async () => {
         try {
-          const answer = await rpc.call<unknown>("getTokenLargestAccounts", [mint.address, { commitment: "confirmed" }]);
+          const answer = await rpc.call<unknown>("getTokenLargestAccounts", [mint.address, { commitment: "confirmed" }], {
+            timeoutMs: LARGEST_TIMEOUT_MS,
+            maxRetries: 0,
+          });
           const parsed = parseLargestAccounts(answer.result, mint, answer.fetchedAt);
           return { value: parsed, keep: parsed !== null };
         } catch (error) {

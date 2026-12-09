@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createSolanaChain, isMintAddress, MINT_LOOKUPS_PER_MINUTE, MINT_TTL_MS, NETWORK_TTL_MS } from "@/lib/data/solana/chain";
+import { createSolanaChain, isMintAddress, LARGEST_TIMEOUT_MS, MINT_LOOKUPS_PER_MINUTE, MINT_TTL_MS, NETWORK_TTL_MS } from "@/lib/data/solana/chain";
 import { TOKEN_PROGRAM } from "@/lib/data/solana/parse";
 import { SolanaRpcError, type SolanaRpcClient } from "@/lib/data/solana/rpc";
 import { withChainRisk } from "@/lib/data/solana/apply";
@@ -50,7 +50,7 @@ function setup(handler: (method: string) => unknown, isPublic = false) {
   let now = Date.parse(AT);
   const { rpc, calls } = fakeRpc(handler, isPublic);
   const chain = createSolanaChain(rpc, { now: () => now, log: () => undefined });
-  return { chain, calls, advance: (ms: number) => (now += ms) };
+  return { chain, calls, rpc, advance: (ms: number) => (now += ms) };
 }
 
 describe("isMintAddress", () => {
@@ -109,6 +109,25 @@ describe("createSolanaChain", () => {
     const mint = await chain.mint(MINT);
     expect(await chain.largestAccounts(mint!)).toBeNull();
     expect(calls).toEqual(["getAccountInfo"]);
+    expect(chain.largestAccountsEnabled).toBe(false);
+  });
+
+  it("gives the largest-accounts call one long attempt and retries it on the next visit", async () => {
+    let fail = true;
+    const { chain, rpc, calls } = setup((method) => {
+      if (method === "getAccountInfo") return mintAnswer;
+      return fail ? new SolanaRpcError("timeout", "slow") : { context: { slot: 6 }, value: [{ address: MINT, amount: "25" }] };
+    });
+    expect(chain.largestAccountsEnabled).toBe(true);
+    const mint = await chain.mint(MINT);
+    expect(await chain.largestAccounts(mint!)).toBeNull();
+    expect(rpc.call).toHaveBeenLastCalledWith("getTokenLargestAccounts", [MINT, { commitment: "confirmed" }], {
+      timeoutMs: LARGEST_TIMEOUT_MS,
+      maxRetries: 0,
+    });
+    fail = false;
+    expect((await chain.largestAccounts(mint!))?.accounts).toHaveLength(1);
+    expect(calls.filter((method) => method === "getTokenLargestAccounts")).toHaveLength(2);
   });
 
   it("loads the largest accounts on a dedicated endpoint", async () => {

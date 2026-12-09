@@ -137,6 +137,7 @@ async function loadProvider(cg: ReturnType<typeof fakeCoinGecko>, dex = fakeDex(
 function fakeChain(mint: OnchainMint | null) {
   const asked: string[] = [];
   const chain: SolanaChain = {
+    largestAccountsEnabled: true,
     mint: vi.fn(async (address: string) => {
       asked.push(address);
       return mint && mint.address === address ? mint : null;

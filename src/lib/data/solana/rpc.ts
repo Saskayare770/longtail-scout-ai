@@ -10,7 +10,8 @@ import { observedAt } from "@/lib/data/observed-at";
  * - `redirect: "error"`: fetch would otherwise send the request, and the key
  *   in its URL, on to wherever a redirect points.
  * - Timeout per attempt; one retry with backoff on 5xx, timeouts and network
- *   errors, never on a rate limit (that would only add load).
+ *   errors, never on a rate limit (that would only add load). A call can set
+ *   its own timeout and retries (slow methods such as getTokenLargestAccounts).
  * - Nothing is cached here (JSON-RPC errors arrive with HTTP 200 and must not
  *   be stored); the chain service (`chain.ts`) memoizes the answers.
  */
@@ -51,10 +52,16 @@ export interface SolanaRpcResult<T> {
   fetchedAt: string;
 }
 
+/** Per-call overrides, for methods that are slow on large tokens. */
+export interface SolanaCallOptions {
+  timeoutMs?: number;
+  maxRetries?: number;
+}
+
 export interface SolanaRpcClient {
   /** True for the public endpoint (strict rate limits; some methods are refused there). */
   readonly isPublic: boolean;
-  call<T>(method: string, params?: readonly unknown[]): Promise<SolanaRpcResult<T>>;
+  call<T>(method: string, params?: readonly unknown[], options?: SolanaCallOptions): Promise<SolanaRpcResult<T>>;
 }
 
 export interface SolanaRpcOptions {
@@ -111,14 +118,14 @@ export function createSolanaRpc(endpoint: URL, options: SolanaRpcOptions = {}): 
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = options.now ?? Date.now;
 
-  async function attempt<T>(method: string, params: readonly unknown[]): Promise<SolanaRpcResult<T>> {
+  async function attempt<T>(method: string, params: readonly unknown[], timeout: number): Promise<SolanaRpcResult<T>> {
     let response: Response;
     try {
       response = await fetchImpl(url, {
         method: "POST",
         headers: { "content-type": "application/json", accept: "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(timeout),
         redirect: "error",
         cache: "no-store",
       });
@@ -148,14 +155,16 @@ export function createSolanaRpc(endpoint: URL, options: SolanaRpcOptions = {}): 
 
   return {
     isPublic,
-    async call<T>(method: string, params: readonly unknown[] = []) {
+    async call<T>(method: string, params: readonly unknown[] = [], callOptions: SolanaCallOptions = {}) {
       if (!METHOD.test(method)) throw new SolanaRpcError("rpc_error", "Invalid Solana RPC method name");
+      const timeout = callOptions.timeoutMs ?? timeoutMs;
+      const retries = callOptions.maxRetries ?? maxRetries;
       for (let retry = 0; ; retry += 1) {
         try {
-          return await attempt<T>(method, params);
+          return await attempt<T>(method, params, timeout);
         } catch (error) {
           const normalised = error instanceof SolanaRpcError ? error : new SolanaRpcError("network", `Solana RPC request failed (${method})`);
-          if (!normalised.retryable || retry >= maxRetries) throw normalised;
+          if (!normalised.retryable || retry >= retries) throw normalised;
           await sleep(backoffMs * 2 ** retry);
         }
       }

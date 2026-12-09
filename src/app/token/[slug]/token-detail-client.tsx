@@ -85,7 +85,8 @@ export function TokenDetailClient({
   research: ResearchRun | null;
   trades: Trade[];
   /** Live data only: the largest token accounts from the Solana RPC, when it could read them. */
-  holders?: LargestAccounts | null;
+  /** Streams in after the page renders; null when the chain is not read for holders. */
+  holders?: Promise<LargestAccounts | null> | null;
   /** Live data only: whether AI research can run on this server, and why not. */
   ai?: { available: boolean; reason: string | null } | null;
 }) {

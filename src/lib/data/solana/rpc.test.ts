@@ -82,6 +82,21 @@ describe("createSolanaRpc", () => {
     }
   });
 
+  it("lets a call set its own timeout and retries", async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw Object.assign(new Error("timed out"), { name: "TimeoutError" });
+    });
+    const rpc = createSolanaRpc(ENDPOINT, { fetchImpl: fetchImpl as unknown as typeof fetch, sleep: async () => undefined });
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+    await expect(rpc.call("getTokenLargestAccounts", ["abc"], { timeoutMs: 10_000, maxRetries: 0 })).rejects.toMatchObject({ kind: "timeout" });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(timeoutSpy).toHaveBeenLastCalledWith(10_000);
+    await expect(rpc.call("getEpochInfo")).rejects.toMatchObject({ kind: "timeout" });
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(timeoutSpy).toHaveBeenLastCalledWith(6_000);
+    timeoutSpy.mockRestore();
+  });
+
   it("rejects method names that are not plain words", async () => {
     const { rpc, requests } = client([]);
     await expect(rpc.call("get/../x")).rejects.toMatchObject({ kind: "rpc_error" });

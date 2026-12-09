@@ -18,8 +18,12 @@ export const maxDuration = 60;
 /** Longest the page waits for the shared token list (peers and sector rank only); it keeps loading for later requests. */
 const PEERS_WAIT_MS = 20_000;
 
-/** Longest the page waits for the largest token accounts from the Solana RPC (optional; cached for the next visit). */
-const HOLDERS_WAIT_MS = 2_500;
+/**
+ * Longest the largest token accounts may take. The page does not wait for them:
+ * they stream into the on-chain card (Suspense) after the rest is shown. Just
+ * above the RPC's own 10 s timeout; slower work still finishes and is cached.
+ */
+const HOLDERS_WAIT_MS = 12_000;
 
 interface TokenPageProps {
   params: Promise<{ slug: string }>;
@@ -64,8 +68,10 @@ export default async function TokenPage({ params }: TokenPageProps) {
   if (!token) notFound();
 
   // Needs the mint account's supply, so it starts once the token is known. Live data only.
+  // Not awaited: the 404 is decided above, so streaming this part cannot turn a missing token into a 200.
   const chain = provider.live ? solanaChainFromEnv() : null;
-  const holders = chain && token.onchain ? await optionalWithin(chain.largestAccounts(token.onchain), HOLDERS_WAIT_MS) : null;
+  const holders =
+    chain?.largestAccountsEnabled && token.onchain ? optionalWithin(chain.largestAccounts(token.onchain), HOLDERS_WAIT_MS) : null;
 
   // The same token may be listed under its CoinGecko id while this page was opened by mint (or vice versa).
   const isSelf = (item: Token) =>
