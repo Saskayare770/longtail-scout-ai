@@ -2,6 +2,8 @@ import { CoinGeckoError, type CoinGeckoClient, type CoinGeckoErrorKind } from "@
 import { isCoinId } from "@/lib/data/coingecko/coins";
 import { toNumber } from "@/lib/data/coingecko/normalize";
 import { isSolanaMint, type Quote } from "@/lib/alerts/rules";
+import type { DexScreenerClient } from "@/lib/data/dexscreener/client";
+import { dexPairsByToken, type DexPair } from "@/lib/data/dexscreener/normalize";
 
 /**
  * Live prices for alert checks, as cheaply as possible:
@@ -11,7 +13,8 @@ import { isSolanaMint, type Quote } from "@/lib/alerts/rules";
  *
  * Every id is validated (isCoinId / isSolanaMint) right before it is put in
  * a request; anything else never goes upstream. The worker hands over only
- * ids the live data already tracks. A run prices at most MAX_IDS_PER_RUN
+ * ids the live data already tracks to CoinGecko; watched mints it does not
+ * track yet go to DexScreener instead (fetchDexQuotes, below). A run prices at most MAX_IDS_PER_RUN
  * tokens (MAX_MINTS_PER_RUN of them mints), most-watched first.
  *
  * A failed call costs only its own batch (those tokens have no quote this
@@ -245,6 +248,56 @@ export async function fetchQuotes(client: CoinGeckoClient, plan: QuotePlan, now 
         { revalidateSeconds: PRICE_REVALIDATE_SECONDS, timeoutMs: timeoutMs() },
       );
       return fresh(result.fetchedAt, now) ? parseOnchainPrice(result.data, mints) : new Map();
+    });
+  }
+  return runBatches(tasks, CONCURRENCY, () => deadline === undefined || clock() + MIN_CALL_MS <= deadline);
+}
+
+// ---------------------------------------------------------------- mints the live data does not track
+
+/**
+ * Watched mints the live data does not track yet (brand-new pools, trending
+ * or New-feed tokens that are not on CoinGecko's coin list) are priced from
+ * DexScreener's free pair endpoint: the same source token pages use for such
+ * mints, no key and no CoinGecko credits. A mint without a Solana pair simply
+ * gets no quote. At most MAX_DEX_MINTS_PER_RUN per run (DEX_BATCH per call).
+ */
+export const DEX_BATCH = 30;
+export const MAX_DEX_MINTS_PER_RUN = 120;
+/** DexScreener pair data is cached this long (alerts read at most 1 minute old prices). */
+export const DEX_REVALIDATE_SECONDS = 60;
+
+/** The most liquid Solana pair per mint → its USD price and 24h change. */
+export function quotesFromDexPairs(pairs: ReadonlyMap<string, DexPair>, mints: readonly string[]): Map<string, Quote> {
+  const quotes = new Map<string, Quote>();
+  for (const mint of mints) {
+    const pair = pairs.get(mint);
+    if (pair && pair.priceUsd !== null) quotes.set(mint, { price: pair.priceUsd, change24h: pair.change24h });
+  }
+  return quotes;
+}
+
+/**
+ * Quotes for untracked mints from DexScreener. Every failure (including a
+ * DexScreener rate limit) costs only its own batch: the CoinGecko quotes of
+ * the same run are unaffected. Past the deadline no call starts.
+ */
+export async function fetchDexQuotes(
+  client: DexScreenerClient,
+  mints: readonly string[],
+  now = Date.now(),
+  options: FetchQuotesOptions = {},
+): Promise<QuoteFetch> {
+  const clock = options.clock ?? Date.now;
+  const deadline = options.deadline;
+  const valid = [...new Set(mints.filter(isSolanaMint))].slice(0, MAX_DEX_MINTS_PER_RUN);
+  const tasks: Array<() => Promise<Map<string, Quote>>> = [];
+  for (let index = 0; index < valid.length; index += DEX_BATCH) {
+    const batch = valid.slice(index, index + DEX_BATCH);
+    tasks.push(async () => {
+      // Base58 that decodes to 32 bytes only: safe as a path segment.
+      const result = await client.get<unknown>(`/tokens/v1/solana/${batch.join(",")}`, { revalidateSeconds: DEX_REVALIDATE_SECONDS });
+      return fresh(result.fetchedAt, now) ? quotesFromDexPairs(dexPairsByToken(result.data), batch) : new Map();
     });
   }
   return runBatches(tasks, CONCURRENCY, () => deadline === undefined || clock() + MIN_CALL_MS <= deadline);

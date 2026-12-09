@@ -21,7 +21,11 @@ const state = vi.hoisted(() => ({
   groq: undefined as unknown as Mock<Generate>,
   getToken: undefined as unknown as Mock<(id: string) => Promise<unknown>>,
   check: undefined as unknown as Mock<(id: string) => IdCheck>,
+  /** What the shared (database) limits answer; null = unavailable, the in-memory limits apply. */
+  shared: null as null | { ok: true; remaining: number } | { kind: "rate_limited" | "quota" | "busy"; retryAfterSeconds: number; message: string },
 }));
+
+vi.mock("@/lib/ai/shared-limits", () => ({ reserveSharedResearchRun: async () => state.shared }));
 
 vi.mock("@/lib/ai/gemini", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/ai/gemini")>();
@@ -68,6 +72,27 @@ beforeEach(() => {
   state.groq = vi.fn<Generate>(async () => VALID);
   state.getToken = vi.fn(async (id: string) => ({ ...TOKENS[0], id }));
   state.check = vi.fn((): IdCheck => "known");
+  state.shared = null;
+});
+
+describe("shared research limits", () => {
+  it("refuses a run the shared counts refuse, before any model call, and gives the local slot back", async () => {
+    const { runResearch, ResearchFailure } = await load();
+    state.shared = { kind: "rate_limited", retryAfterSeconds: 1_200, message: "You can run 5 AI research runs an hour." };
+    const refused = await runResearch(request("bonk"), "v1", null).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(ResearchFailure);
+    expect(refused).toMatchObject({ kind: "rate_limited", retryAfterSeconds: 1_200 });
+    expect(state.gemini).not.toHaveBeenCalled();
+    // The local allowance was not spent by the refused run.
+    state.shared = null;
+    expect((await runResearch(request("bonk"), "v1", null)).remainingThisHour).toBe(4);
+  });
+
+  it("reports the smaller of the shared and local remaining runs", async () => {
+    const { runResearch } = await load();
+    state.shared = { ok: true, remaining: 1 };
+    expect((await runResearch(request("bonk"), "v1", null)).remainingThisHour).toBe(1);
+  });
 });
 
 describe("research provider fallback", () => {

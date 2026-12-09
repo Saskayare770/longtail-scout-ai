@@ -23,9 +23,10 @@ import type { Client, InValue } from "@libsql/client";
  * (src/lib/db/cleanup.ts), which deletes every kind in AUTH_EVENT_KINDS.
  */
 
-export type AuthEventKind = "send" | "send_net" | "wrong" | "signup";
+/** "research" counts AI research runs (src/lib/ai/shared-limits.ts): the same atomic windows, shared by every instance. */
+export type AuthEventKind = "send" | "send_net" | "wrong" | "signup" | "research";
 /** Every kind that is ever written; the cleanup deletes old rows of exactly these. */
-export const AUTH_EVENT_KINDS: readonly AuthEventKind[] = ["send", "send_net", "wrong", "signup"];
+export const AUTH_EVENT_KINDS: readonly AuthEventKind[] = ["send", "send_net", "wrong", "signup", "research"];
 /** The longest window any cap uses; older rows are no longer needed. */
 export const AUTH_EVENT_RETENTION_MS = 24 * 3_600_000;
 
@@ -151,6 +152,15 @@ async function whichRefused(client: Client, spec: ReserveSpec, checks: readonly 
 /** Takes back a reserved event (e.g. a code that could not be sent). */
 export async function refundAuthEvent(client: Client, id: number): Promise<void> {
   await client.execute({ sql: "DELETE FROM auth_events WHERE id = ?", args: [id] });
+}
+
+/** How many events of `kind` `key` has in the last `windowMs` (one read). */
+export async function countAuthEvents(client: Client, kind: AuthEventKind, key: string, windowMs: number, now = Date.now()): Promise<number> {
+  const result = await client.execute({
+    sql: "SELECT COUNT(*) AS n FROM auth_events WHERE kind = ? AND key = ? AND at > ?",
+    args: [kind, key, now - windowMs],
+  });
+  return Number((result.rows[0] as unknown as { n: number } | undefined)?.n ?? 0);
 }
 
 /** Counts one event without checking (e.g. a wrong code, after the fact). */

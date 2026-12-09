@@ -2,6 +2,7 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { buildFactSheet, cleanText, sourcesFor } from "@/lib/ai/facts";
 import { ResearchLimiter, TtlCache } from "@/lib/ai/limits";
+import { reserveSharedResearchRun } from "@/lib/ai/shared-limits";
 import { PROMPT_VERSION, systemInstruction, userMessage } from "@/lib/ai/prompt";
 import { configuredProviders, DEFAULT_ORDER, FALLBACK_KINDS, PROVIDERS, ProviderError, providerOrder, type ProviderId } from "@/lib/ai/providers";
 import type { AiErrorKind, AiResearchRequest, AiResearchResponse, AiResearchRun } from "@/lib/ai/types";
@@ -184,6 +185,14 @@ export async function runResearch(request: AiResearchRequest, visitor: string, c
 
   const slot = limiter.acquire(visitor);
   if ("kind" in slot) throw new ResearchFailure(slot.kind, slot.message, slot.retryAfterSeconds);
+  // The same hourly and daily caps in the database, so they hold across server instances. Null when the
+  // database (or AUTH_SECRET) is unavailable: this instance's limits above still apply.
+  const shared = await reserveSharedResearchRun(visitor);
+  if (shared && "kind" in shared) {
+    slot.refund();
+    throw new ResearchFailure(shared.kind, shared.message, shared.retryAfterSeconds);
+  }
+  const remainingThisHour = shared ? Math.min(shared.remaining, slot.remaining) : slot.remaining;
 
   // The token load starts right away and may call CoinGecko, so a reserved run always counts, even if it
   // fails later (no refund: a failing request must not be a free way to load token data).
@@ -242,7 +251,7 @@ export async function runResearch(request: AiResearchRequest, visitor: string, c
       cached: false,
     };
     cache.set(key, run);
-    return { run, remainingThisHour: slot.remaining };
+    return { run, remainingThisHour };
   } finally {
     slot.release();
   }

@@ -45,6 +45,7 @@ import type { AlertTarget, FiredAlert } from "@/lib/alerts/rules";
 import { sha256Hex } from "@/lib/auth/crypto";
 import { createSession, deleteAllSessions, deleteOtherSessions, deleteSession, deleteUser, putUserData, SESSION_TTL_MS, signInWith, userForSession } from "@/lib/auth/store";
 import { CoinGeckoError, type CoinGeckoClient, type QueryValue, type RequestOptions as CoinGeckoRequestOptions } from "@/lib/data/coingecko/client";
+import type { DexScreenerClient } from "@/lib/data/dexscreener/client";
 import { runCleanup } from "@/lib/db/cleanup";
 import { migrate } from "@/lib/db/schema";
 
@@ -530,7 +531,32 @@ async function watch(userId: string, items: unknown[], preferences?: unknown) {
 }
 
 function deps(extra: AlertRunDeps): AlertRunDeps {
-  return { client, knownIds: ALL_KNOWN, send: recordingSender().send, env: NO_ENV, ...extra };
+  // No DexScreener unless a test passes a fake one: unit tests never call a real API.
+  return { client, knownIds: ALL_KNOWN, send: recordingSender().send, env: NO_ENV, dexscreener: null, ...extra };
+}
+
+/** A DexScreener client answering /tokens/v1/solana/<mints> with one Solana pair per priced mint. */
+function fakeDexScreener(prices: Record<string, { usd: number; change?: number }>, options: { fail?: Error } = {}) {
+  const calls: string[] = [];
+  const dexscreener: DexScreenerClient = {
+    async get<T>(path: string) {
+      calls.push(path);
+      if (options.fail) throw options.fail;
+      const mints = path.split("/").at(-1)?.split(",") ?? [];
+      const pairs = mints
+        .filter((mint) => prices[mint])
+        .map((mint) => ({
+          chainId: "solana",
+          baseToken: { address: mint, symbol: "NEW", name: "New token" },
+          quoteToken: { symbol: "SOL" },
+          priceUsd: String(prices[mint].usd),
+          priceChange: { h24: prices[mint].change ?? 0 },
+          liquidity: { usd: 25_000 },
+        }));
+      return { data: pairs as T, fetchedAt: new Date(NOW).toISOString() };
+    },
+  };
+  return { dexscreener, calls };
 }
 
 const IDLE = { users: 0, tokens: 0, fired: 0, pushed: 0, unconfirmed: 0, capped: 0, failedBatches: 0, deferred: 0 };
@@ -612,6 +638,40 @@ describe("runAlertCheck", () => {
     const cold = fakeCoinGecko({ bonk: { usd: 1 } });
     expect(await runAlertCheck(NOW + 5 * 60_000, deps({ coingecko: cold.coingecko, knownIds: null }))).toMatchObject({ tokens: 0, unconfirmed: 6 });
     expect(cold.calls).toEqual([]);
+  });
+
+  it("prices watched mints the live data does not track from DexScreener, without CoinGecko credits", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const alice = await newUser("alice@example.com");
+    await watch(
+      alice,
+      [
+        { tokenId: "bonk", alertAbove: 0.000001 },
+        { tokenId: MINT_B, alertAbove: 2, symbol: "NEWB" },
+        { tokenId: "w", alertAbove: 0.000001 },
+      ],
+      { alerts: { enabled: true, priceMovePct: 0 } },
+    );
+    const { coingecko, calls } = fakeCoinGecko({ bonk: { usd: 1 }, [MINT_B]: { usd: 99 } });
+    const dex = fakeDexScreener({ [MINT_B]: { usd: 2.5, change: 12 } });
+    const summary = await runAlertCheck(NOW, deps({ coingecko, knownIds: (id) => id === "bonk", dexscreener: dex.dexscreener }));
+    // bonk from CoinGecko, the untracked mint from DexScreener; the simulated id "w" stays unchecked.
+    expect(summary).toMatchObject({ tokens: 2, fired: 2, unconfirmed: 1, skipped: null });
+    expect(calls.map((call) => call.query?.ids ?? call.path)).toEqual(["bonk"]);
+    expect(dex.calls).toEqual([`/tokens/v1/solana/${MINT_B}`]);
+    const titles = (await listAlertEvents(client, alice, 10)).map((event) => event.title);
+    expect(titles).toContain("NEWB is above $2.00");
+  });
+
+  it("keeps the CoinGecko alerts when DexScreener fails", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const alice = await newUser("alice@example.com");
+    await watch(alice, [{ tokenId: "bonk", alertAbove: 0.000001 }, { tokenId: MINT_B, alertAbove: 2 }], { alerts: { enabled: true, priceMovePct: 0 } });
+    const { coingecko } = fakeCoinGecko({ bonk: { usd: 1 } });
+    const dex = fakeDexScreener({}, { fail: new Error("DexScreener is down") });
+    const summary = await runAlertCheck(NOW, deps({ coingecko, knownIds: (id) => id === "bonk", dexscreener: dex.dexscreener }));
+    expect(summary).toMatchObject({ tokens: 1, fired: 1, unconfirmed: 1, failedBatches: 1, skipped: null });
   });
 
   it("caps each account's ids and interleaves accounts round-robin, each in its own order", () => {

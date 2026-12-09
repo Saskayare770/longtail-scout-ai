@@ -1,11 +1,13 @@
 import "server-only";
 import type { Client } from "@libsql/client";
 import { newPushRun, pushManyToUser, type PushPayload, type PushRun, type PushSender } from "@/lib/alerts/push";
-import { fetchQuotes, planQuotes, type QuoteFetch } from "@/lib/alerts/prices";
+import { fetchDexQuotes, fetchQuotes, MAX_DEX_MINTS_PER_RUN, planQuotes, type QuoteFetch } from "@/lib/alerts/prices";
+import { createDexScreenerClient, type DexScreenerClient } from "@/lib/data/dexscreener/client";
 import {
   alertSettingsFrom,
   alertTargetsFrom,
   evaluateAlerts,
+  isSolanaMint,
   needsQuote,
   type AlertSettings,
   type AlertState,
@@ -36,9 +38,13 @@ import { db } from "@/lib/db/client";
  *
  * - Runs only on live data (COINGECKO_API_KEY set), through the shared
  *   CoinGecko circuit breaker. Simulated data never produces alerts.
- * - Only ids the live data already tracks are priced (knownLiveIds: tracked
- *   universe, New feed or daily mint map); anything else — including ids of
- *   the simulated dataset — is skipped and counted as `unconfirmed`. Each
+ * - Ids the live data already tracks (knownLiveIds: tracked universe, New
+ *   feed or daily mint map) are priced from CoinGecko. Watched Solana mints it
+ *   does not track (a new pool, a trending or New-feed token that has left the
+ *   feed, a cold instance) are priced from DexScreener's free pair endpoint
+ *   (at most MAX_DEX_MINTS_PER_RUN, no CoinGecko credits). Anything else —
+ *   unknown coin ids, ids of the simulated dataset — is skipped and counted as
+ *   `unconfirmed`. Each
  *   account contributes at most MAX_IDS_PER_USER ids, picked round-robin
  *   across accounts (each account's ids in its own order, starting from the
  *   rotating account) before the per-run caps apply — so accounts with long
@@ -89,6 +95,8 @@ export interface AlertRunDeps {
   coingecko?: CoinGeckoClient | null;
   /** Known live ids (default: knownLiveIds() from the provider); null = nothing confirmed yet. */
   knownIds?: ((id: string) => boolean) | null;
+  /** Prices watched mints the live data does not track (default: a DexScreener client; null = skip them). */
+  dexscreener?: DexScreenerClient | null;
   send?: PushSender;
   env?: Record<string, string | undefined>;
   /** Wall-clock budget for this run (default IN_PROCESS_BUDGET_MS). */
@@ -362,33 +370,52 @@ async function runOnce(now: number, deps: AlertRunDeps): Promise<AlertRunSummary
     }
     const selection = selectTokens(order, known);
     const plan = planQuotes(selection.ranked);
+    // Valid mints the live data does not track, with the same per-account fairness as the tracked ones.
+    const untracked = selectTokens(order, (id) => isSolanaMint(id) && !(known?.(id) ?? false)).ranked.slice(0, MAX_DEX_MINTS_PER_RUN);
+    const dexscreener = deps.dexscreener === undefined ? createDexScreenerClient({ maxRetries: 0 }) : deps.dexscreener;
+    // Started now, alongside the CoinGecko calls; DexScreener failures never stop the run.
+    const dexFetch: Promise<QuoteFetch | null> =
+      dexscreener && untracked.length > 0
+        ? fetchDexQuotes(dexscreener, untracked, now, { deadline: fetchDeadline, clock }).catch((error: unknown) => {
+            console.warn("[alerts] DexScreener prices unavailable this run:", messageOf(error));
+            return null;
+          })
+        : Promise.resolve(null);
     const capped = selection.confirmed - plan.coinIds.length - plan.mints.length;
     if (plan.overCap.length > 0) {
       const sample = plan.overCap.slice(0, 10).join(", ");
       console.warn(`[alerts] ${plan.overCap.length} watched token(s) over the per-run cap were not checked: ${sample}${plan.overCap.length > 10 ? ", …" : ""}`);
     }
-    if (selection.unconfirmed > 0) {
-      console.info(`[alerts] ${selection.unconfirmed} watched token(s) are not tracked by the live data yet and were not checked`);
-    }
-
     let fetched: QuoteFetch;
     try {
       fetched = await fetchQuotes(coingecko, plan, now, { deadline: fetchDeadline, clock });
     } catch (error) {
+      await dexFetch;
       const pause = error instanceof CoinGeckoError ? PAUSE_MS[error.kind] : undefined;
       if (pause) shared.pausedUntil = Math.max(shared.pausedUntil, now + pause);
       console.warn("[alerts] price check stopped; no alerts this run:", messageOf(error));
       return { ...EMPTY, users: plans.length, unconfirmed: selection.unconfirmed, capped, skipped: "upstream_error" };
     }
+    const dexFetched = await dexFetch;
+    if (dexFetched) {
+      for (const [id, quote] of dexFetched.quotes) fetched.quotes.set(id, quote);
+      fetched.failedBatches += dexFetched.failedBatches;
+      fetched.firstError ??= dexFetched.firstError;
+    }
     if (fetched.failedBatches > 0) {
       console.warn(`[alerts] ${fetched.failedBatches} price call(s) failed; their tokens were not checked this run:`, messageOf(fetched.firstError));
+    }
+    // Watched ids neither tracked nor priced from DexScreener (unknown coin ids, mints without a pair, over the cap).
+    const unconfirmed = Math.max(0, selection.unconfirmed - (dexFetched?.quotes.size ?? 0));
+    if (unconfirmed > 0) {
+      console.info(`[alerts] ${unconfirmed} watched token(s) have no live price source yet and were not checked`);
     }
 
     const summary: AlertRunSummary = {
       ...EMPTY,
       users: plans.length,
       tokens: fetched.quotes.size,
-      unconfirmed: selection.unconfirmed,
+      unconfirmed,
       capped,
       failedBatches: fetched.failedBatches,
       skipped: null,
