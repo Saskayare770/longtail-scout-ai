@@ -11,6 +11,7 @@ import { SectorBars } from "@/components/charts/sector-bars";
 import { SectorHeatmap } from "@/components/market/sector-heatmap";
 import { SignalFeed } from "@/components/market/signal-feed";
 import { ResearchBrief } from "@/components/market/research-brief";
+import { SolanaNetworkCard } from "@/components/market/solana-network";
 import { TokenTable } from "@/components/market/token-table";
 import { changeTone } from "@/components/market/token-mark";
 import { Badge, ToneDot } from "@/components/ui/badge";
@@ -25,7 +26,7 @@ import { useScoredTokens } from "@/components/providers/use-scored-tokens";
 import { averageScore, scoreSortValue } from "@/lib/score";
 import { filterLongtail, sectorsIn, unverifiedChecks } from "@/lib/selectors";
 import { cn, compareNullable } from "@/lib/utils";
-import type { ChartGranularity, MarketSnapshot, NewListing, OverviewToken, ResearchRun, Signal } from "@/lib/types";
+import type { ChartGranularity, MarketSnapshot, NewListing, OverviewToken, ResearchRun, Signal, SolanaNetworkStatus } from "@/lib/types";
 
 interface OverviewProps {
   market: MarketSnapshot;
@@ -40,6 +41,8 @@ interface OverviewProps {
   launchesAsOf: string | null;
   /** Freshness of live data (ignored on the simulated dataset). */
   freshness: { stale: boolean; partial: boolean };
+  /** Live Solana network status; null when it could not be read, undefined when not shown (simulated data, RPC off). */
+  network?: SolanaNetworkStatus | null;
 }
 
 export function OverviewClient({
@@ -51,6 +54,7 @@ export function OverviewClient({
   launchCount,
   launchesAsOf,
   freshness,
+  network,
 }: OverviewProps) {
   const tokens = useScoredTokens(baseTokens);
   const sectors = useMemo(() => sectorsIn(tokens), [tokens]);
@@ -298,6 +302,7 @@ export function OverviewClient({
 
         <div className="flex min-w-0 flex-col gap-2.5">
           {brief ? <ResearchBrief run={brief} compact /> : null}
+          {network !== undefined ? <SolanaNetworkCard status={network} /> : null}
           <Card>
             <div className="p-3.5">
               <CardHeader

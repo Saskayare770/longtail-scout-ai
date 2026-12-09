@@ -11,6 +11,7 @@ import { PriceChart } from "@/components/charts/price-chart";
 import { ScoreRadar } from "@/components/charts/score-radar";
 import { TokenMark, ScorePill, factorColor, gradeHint, changeTone } from "@/components/market/token-mark";
 import { WatchStar } from "@/components/market/watch-star";
+import { OnchainCard } from "@/components/market/onchain-card";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
@@ -31,7 +32,7 @@ import {
 } from "@/lib/format";
 import { priceSeries } from "@/lib/selectors";
 import { cn } from "@/lib/utils";
-import type { ChartGranularity, Currency, ListToken, ResearchRun, Sector, Token, Trade, TokenProfile } from "@/lib/types";
+import type { ChartGranularity, Currency, LargestAccounts, ListToken, ResearchRun, Sector, Token, Trade, TokenProfile } from "@/lib/types";
 
 const TABS = [
   { value: "overview", label: "Overview" },
@@ -70,6 +71,7 @@ export function TokenDetailClient({
   rankSector,
   research,
   trades,
+  holders = null,
   ai = null,
 }: {
   token: Token;
@@ -82,6 +84,8 @@ export function TokenDetailClient({
   rankSector: Sector;
   research: ResearchRun | null;
   trades: Trade[];
+  /** Live data only: the largest token accounts from the Solana RPC, when it could read them. */
+  holders?: LargestAccounts | null;
   /** Live data only: whether AI research can run on this server, and why not. */
   ai?: { available: boolean; reason: string | null } | null;
 }) {
@@ -582,12 +586,16 @@ export function TokenDetailClient({
                   {token.source === "mock"
                     ? "Simulated risk data. Verify contract authority and holder concentration before taking size."
                     : token.dataProvider === "dexscreener"
-                      ? "This token isn't in the main market index yet, so no security checks ran. Treat it as unverified."
+                      ? token.onchain
+                        ? "This token isn't in the main market index yet. Mint and freeze authority were read on-chain; holder and honeypot checks did not run."
+                        : "This token isn't in the main market index yet, so no security checks ran. Treat it as unverified."
                       : "From live on-chain data. Unconfirmed checks are not treated as safe — verify before taking size."}
                 </p>
               </div>
             </div>
           </Card>
+
+          {token.onchain ? <OnchainCard mint={token.onchain} holders={holders} /> : null}
 
           <Card>
             <div className="p-3.5">

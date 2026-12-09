@@ -112,8 +112,9 @@ const SECTIONS: LegalSection[] = [
             Mozilla or Microsoft), which receives the encrypted notification and your device&apos;s push address.
           </li>
           <li>
-            <strong>Market data</strong> comes from CoinGecko and DexScreener; our server asks them for token data and never
-            sends anything about you. Token logos load in your browser directly from their image servers, which therefore see
+            <strong>Market data</strong> comes from CoinGecko and DexScreener, and token and network facts from the Solana
+            blockchain through an RPC provider (Helius or the public Solana endpoint); our server asks them for token data
+            (token addresses only) and never sends anything about you. Token logos load in your browser directly from their image servers, which therefore see
             your IP address.
           </li>
           <li>

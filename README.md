@@ -2,6 +2,8 @@
 
 An AI-powered Solana token discovery and market intelligence dashboard. Built for the long tail — the thousands of small-cap tokens where liquidity depth, holder spread and volume momentum actually tell a story.
 
+**Live demo: <https://www.longtailscout.io>** — open to everyone; browsing needs no account.
+
 > **Live Solana market data (CoinGecko and DexScreener)** when a CoinGecko Pro API key is configured on the server; otherwise a clearly labelled simulated dataset. Optional accounts (a one-time email code or a Solana wallet signature) keep your watchlist, settings and research on every device. No trading. Nothing here is financial advice — see [Disclaimer](#disclaimer).
 
 ![Market Overview](artifacts/01-overview-desktop.png)
@@ -70,6 +72,7 @@ cp .env.example .env.local
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `COINGECKO_API_KEY` | No | CoinGecko Pro API key for live data. Server-side only — never prefix with `NEXT_PUBLIC_`. Without it the app uses the simulated dataset. |
+| `SOLANA_RPC_URL` | No | Solana RPC endpoint (https) for on-chain checks and the network card, e.g. a Helius URL with its key. Server-side only. Unset: the public `api.mainnet-beta.solana.com` (no largest-holder list there). `off` turns on-chain reads off. |
 | `GEMINI_API_KEY` | No | Google AI Studio key for AI research (`gemini-3.5-flash-lite`). Server-side only. |
 | `GROQ_API_KEY` | No | Groq key, the backup AI provider (`openai/gpt-oss-120b`): used when Gemini fails, for visitors in the EEA, UK or Switzerland, or alone when no Gemini key is set. Server-side only. |
 | `AUTH_SECRET` | For accounts | At least 32 random characters; signs sign-in codes. Generate one with `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`. |
@@ -116,7 +119,7 @@ Before opening a pull request, `typecheck`, `lint`, `test` and `build` should al
 
 ## Testing
 
-Unit tests use [Vitest](https://vitest.dev) and live next to the code they cover (`*.test.ts` / `*.test.tsx`, 70 files and 764 tests). They cover the Longtail Score, formatting and selectors, the CoinGecko and DexScreener clients and normalisers, live exchange rates, AI research (Gemini, Groq, validation), accounts (sign-in, sessions, sync, wallets), alerts, the proxy (rate limit, CSP, redirects) and telemetry. They never call a real API.
+Unit tests use [Vitest](https://vitest.dev) and live next to the code they cover (`*.test.ts` / `*.test.tsx`, 73 files and 793 tests). They cover the Longtail Score, formatting and selectors, the CoinGecko and DexScreener clients and normalisers, the Solana RPC client and parsers, live exchange rates, AI research (Gemini, Groq, validation), accounts (sign-in, sessions, sync, wallets), alerts, the proxy (rate limit, CSP, redirects) and telemetry. They never call a real API.
 
 ```bash
 bun run test          # run once
@@ -158,6 +161,7 @@ Desktop and mobile captures of every screen live in [`artifacts/`](artifacts/).
 | Provider | Status | Notes |
 | --- | --- | --- |
 | CoinGecko Pro API (`coingecko`) | Default when `COINGECKO_API_KEY` is set | Live Solana on-chain data, read on the server only. |
+| Solana RPC (`SOLANA_RPC_URL`, public endpoint by default) | Used alongside CoinGecko on live data | Reads mint accounts, the largest token accounts and network status straight from the blockchain (see [Solana integration](#solana-integration)). |
 | DexScreener public API | Used alongside CoinGecko on live data | Free, no key. New-token profiles, boosts, takeovers and pair data (price, liquidity, buys/sells, links) for new listings and mint pages. |
 | Simulated dataset (`mock`) | Fallback without a key, or chosen on the error page when live data fails (a banner switches back) | Deterministic demo data, labelled "simulated" everywhere. |
 
@@ -192,6 +196,33 @@ DexScreener allows about 60 requests a minute on the profile/boost endpoints and
 The coin list is built at most once a minute per server and shared by all visitors; a cold build waits at most ~20 seconds and keeps filling the cache in the background. Expected use is roughly 5–8k credits a day — inside a 500k/month plan. Token pages only accept tracked coin ids or real Solana mints. A mint the app does not track is first checked on the free DexScreener API; CoinGecko is only asked about mints that trade somewhere, at most 60 new lookups a minute per server, and each visitor can open at most 40 token pages a minute (`src/proxy.ts`). If a refresh fails, the last list is shown for at most 15 minutes and the top bar says "Live · delayed" (it also does when a cached coin page is more than 20 minutes old or the SOL price more than 10); while sectors or liquidity are still loading it says "Live · partial". After an auth error or a persistent rate limit, CoinGecko calls pause briefly instead of piling up; during the pause pages are still served from what is already cached, and only requests that would have to reach CoinGecko fail. The key is sent only in the `x-cg-pro-api-key` header to the fixed Pro API host.
 
 **Not available from CoinGecko**, so shown as "—" or left out on live data: social activity (the "Longtail heat" index), Solana-ecosystem total market cap, new-pool counts, and week-over-week history. Signals on live data are rule-based (e.g. 24h volume above market cap, a 10%+ hourly move, a pool younger than two days) and state the measured value — no narrative is invented.
+
+## Solana integration
+
+Solana data comes from three places: the **Solana blockchain itself** through a JSON-RPC endpoint, and two indexers, CoinGecko (its Solana network endpoints) and DexScreener. Every call is made by the server; the browser's Content-Security-Policy only lets it connect to the site itself.
+
+**Straight from the blockchain (Solana JSON-RPC, `src/lib/data/solana/`):**
+
+| What | RPC method | Used for |
+| --- | --- | --- |
+| Mint account | `getAccountInfo` (`jsonParsed`) | Token pages: mint and freeze authority, SPL Token or Token-2022, on-chain supply and decimals, and Token-2022 extensions. Risky extensions (transfer fee, permanent delegate, transfer hook, frozen-by-default accounts, paused or non-transferable tokens) count as confirmed risk flags. The chain's answer replaces the indexer's for the two authorities. |
+| Largest token accounts | `getTokenLargestAccounts` | Token pages: the ten largest token accounts and their share of supply (they include pools, exchanges and burn addresses, so this is shown for information and never changes the risk level). Needs a dedicated endpoint: the public one refuses this method. |
+| Network status | `getRecentPerformanceSamples`, `getEpochInfo` | Overview: transactions per second (non-vote, 5-minute average), slot time, current slot, block height and epoch progress. |
+
+The endpoint is `SOLANA_RPC_URL` (any https RPC, for example Helius with its key in the URL; server-side only, never logged), or the public `https://api.mainnet-beta.solana.com` when unset. Only real mint addresses (base58 that decodes to 32 bytes) are sent. Answers are kept per server (mints 10 minutes, largest accounts 15 minutes, network 30 seconds), at most 120 new mints are looked up a minute, and a rate-limited method pauses for a minute. Every on-chain read is optional: without an answer a page shows what the indexers reported.
+
+**From the indexers:**
+
+| What | Endpoint | Used for |
+| --- | --- | --- |
+| Solana coins | CoinGecko `/coins/markets?category=solana-ecosystem` | The ~1,500-coin list |
+| Mint addresses | CoinGecko `/coins/list?include_platform=true` (the `solana` platform) | Linking each coin to its SPL mint |
+| Solana on-chain data | CoinGecko `/onchain/networks/solana/…`: `tokens/multi`, `tokens/{mint}/info`, `tokens/{mint}/ohlcv`, `pools/{pool}/trades`, `trending_pools`, `new_pools` | Liquidity, holders, mint/freeze authority, honeypot check, charts, recent trades, trending and brand-new pools |
+| Solana pairs | DexScreener `/tokens/v1/solana/{mints}` | New tokens, pair data, alert prices for mints CoinGecko has not indexed yet |
+| Wallet sign-in | Injected and Wallet Standard wallets (Phantom, Solflare, Backpack) | The wallet signs a one-time text message (`signMessage`, never a transaction); the server checks the Ed25519 signature with Node crypto (`/api/auth/wallet/nonce`, `/api/auth/wallet/verify`) |
+| Explorer links | `https://solscan.io/token/{mint}`, `https://solscan.io/account/{address}` | The About card; authorities and token accounts in the On-chain checks card |
+
+A token page accepts a tracked coin id or a Solana mint address in base58 form, for example [`/token/DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263`](https://www.longtailscout.io/token/DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263) (BONK). Anything else is rejected before an API call is made.
 
 ## Architecture
 
@@ -287,9 +318,9 @@ A research and discovery tool — it never trades, holds funds or asks a wallet 
 - **List view vs token page.** In lists, holders, token age and security checks are not loaded for coin-list tokens (they would cost thousands of calls); they show as "—" / unchecked and the scanner counts them as unverified. Opening a token loads them.
 - **New listings are the riskiest corner of the market.** The New on Solana list shows market data only — mint/freeze authority, honeypot and holder checks run when you open a token, not in the list. A DexScreener "boost" is paid promotion, not a quality signal. Many new tokens go to zero.
 - **First load after a restart is slow.** CoinGecko's 250-coin pages can take 10–50 seconds; the first build waits at most ~20s, then pages are served from cache.
-- **Coverage gaps are real gaps.** About a quarter of pools report no market cap; holder data is a CoinGecko beta; mint/freeze authority and honeypot checks are often "unknown". Missing values are shown as "—", and unknown security checks keep risk at "medium" at best.
+- **Coverage gaps are real gaps.** About a quarter of pools report no market cap; holder data is a CoinGecko beta; honeypot checks are often "unknown" (mint and freeze authority are read from the blockchain when the RPC answers). Missing values are shown as "—", and unknown security checks keep risk at "medium" at best.
 - **AI Research uses free AI tiers.** It needs `GEMINI_API_KEY` and/or `GROQ_API_KEY` on the server and runs only on live data. Groq answers when Gemini fails and for visitors in the EEA, UK or Switzerland. Only public market figures and the app's own derived values are sent (never token descriptions or anything about you); on the free tier Google may use prompts to improve its products. Free quota is small, so runs are limited to 5 an hour per visitor and 300 a day for the whole site, identical questions are answered from a 15-minute cache, and the model has no web access — it can only explain the data the app already shows.
-- **Alerts need an account, live data and a secure address.** The server checks prices every few minutes (not tick by tick), only for signed-in users and only on live data. Notifications need https (or localhost) and permission on each device; on iPhone/iPad only after Add to Home Screen. Phones can't reach a server on your own computer's localhost, so phone alerts need the hosted https site. On Vercel's free plan the 5-minute checks come from GitHub Actions, which can start runs late or skip them under load.
+- **Alerts need an account, live data and a secure address.** The server checks prices every few minutes (not tick by tick), only for signed-in users and only on live data. Notifications need https (or localhost) and permission on each device; on iPhone/iPad only after Add to Home Screen. Phones can't reach a server on your own computer's localhost, so phone alerts need the hosted https site. On Vercel's free plan the 5-minute checks come from an outside scheduler (a cron-job.org job on the live site); if it stops, the daily Vercel cron still checks once a day.
 - **Sync needs an account.** Signed out, preferences, the watchlist and research history live only in this browser's `localStorage`. Signed in, they are also saved to your account: the first sign-in in a browser merges what was there (the account's settings win), later visits take the account copy so changes made on other devices show up, and signing out removes the account's data from that browser. Edits to the same list on two devices at once are last-write-wins.
 - **Exchange rates.** Prices are fetched in USD. On live data EUR/GBP/SOL use live rates (up to 10 minutes old; Settings shows when they were updated); if they can't be fetched, the app falls back to the fixed demo table and says so.
 - **Accounts are passwordless.** Sign-in is by email code or wallet signature only, so there is no password to reset; losing access to both the email and the wallet means losing the account.

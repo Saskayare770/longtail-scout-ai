@@ -28,10 +28,10 @@ Only the maintainers can see the report. This is a volunteer project, so respons
 
 ## Scope
 
-The app renders on a server that calls the CoinGecko Pro API (with a secret key) and the public DexScreener API, then shows that data in the browser. Signed-out visitors keep preferences and the watchlist in their own `localStorage`. Optional accounts (email code or Solana wallet signature) store an email or wallet address, a name and photo, synced preferences, watchlist and research history, alert levels and push subscriptions in a libSQL database, next to anonymous page-view and error counts. Relevant reports include:
+The app renders on a server that calls the CoinGecko Pro API (with a secret key), the public DexScreener API and a Solana RPC endpoint (whose URL may carry a key), then shows that data in the browser. Signed-out visitors keep preferences and the watchlist in their own `localStorage`. Optional accounts (email code or Solana wallet signature) store an email or wallet address, a name and photo, synced preferences, watchlist and research history, alert levels and push subscriptions in a libSQL database, next to anonymous page-view and error counts. Relevant reports include:
 
 - **the server-side API key:** any way to read `COINGECKO_API_KEY` or make it reach the browser, logs or another host;
-- **quota abuse:** ways to make the server spend CoinGecko credits or DexScreener calls at scale (for example around the `/token/*` rate limit in `src/proxy.ts` or the untracked-mint lookup budget), or to make every page fail;
+- **quota abuse:** ways to make the server spend CoinGecko credits, DexScreener calls or Solana RPC credits at scale (for example around the `/token/*` rate limit in `src/proxy.ts` or the untracked-mint lookup budget), or to make every page fail;
 - **cache poisoning:** making one visitor's request change what other visitors see;
 - **third-party content:** token names, descriptions, links and logos come from token creators via CoinGecko and DexScreener — cross-site scripting, unsafe links (anything other than https, or a link labelled as one site that leads to another) or images from hosts outside the allow-list;
 - **AI research** (`POST /api/research`, `src/lib/ai/`): leaking `GEMINI_API_KEY` or `GROQ_API_KEY`, bypassing the per-visitor/daily limits, prompt injection through token names or the question that gets the model to break its rules (advice, invented facts) past validation, or getting non-public data into a prompt;

@@ -34,6 +34,8 @@ export interface LiveRiskIndicators {
   top10HolderPct: number | null;
   /** GeckoTerminal's own trust score (0–100), when reported. */
   gtScore: number | null;
+  /** Confirmed Token-2022 risks read from the mint account on-chain (src/lib/data/solana). */
+  extensionWarnings?: string[];
 }
 
 export interface LiveTokenProfile {
@@ -346,7 +348,7 @@ export function applyDailyOhlcv(snapshot: LiveTokenSnapshot, body: unknown): Liv
 export interface RiskSummary {
   /** Confirmed problems. */
   flags: number;
-  /** Facts CoinGecko could not confirm either way. */
+  /** Facts the sources could not confirm either way. */
   unknown: number;
   reasons: string[];
 }
@@ -367,6 +369,10 @@ export function riskSummary(risk: LiveRiskIndicators): RiskSummary {
   check(risk.mintAuthority, "Mint authority not renounced", "Mint authority");
   check(risk.freezeAuthority, "Freeze authority not renounced", "Freeze authority");
   check(risk.honeypot, "Flagged as a possible honeypot", "Honeypot check");
+  for (const warning of risk.extensionWarnings ?? []) {
+    flags += 1;
+    reasons.push(warning);
+  }
   if (risk.top10HolderPct === null) {
     unknown += 1;
     reasons.push("Holder concentration unknown");

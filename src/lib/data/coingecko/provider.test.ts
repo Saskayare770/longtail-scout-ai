@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoinGeckoClient, RequestOptions } from "@/lib/data/coingecko/client";
 import type { DexScreenerClient } from "@/lib/data/dexscreener/client";
+import type { SolanaChain } from "@/lib/data/solana/chain";
+import type { OnchainMint } from "@/lib/types";
 
 /**
  * The live provider with fake CoinGecko and DexScreener clients: invented
@@ -126,10 +128,23 @@ function fakeDex(options: { failing?: Set<string> } = {}) {
   return { client: { get: get as unknown as DexScreenerClient["get"] }, calls };
 }
 
-async function loadProvider(cg: ReturnType<typeof fakeCoinGecko>, dex = fakeDex()) {
+async function loadProvider(cg: ReturnType<typeof fakeCoinGecko>, dex = fakeDex(), chain: SolanaChain | null = null) {
   vi.resetModules();
   const { createCoinGeckoProvider } = await import("@/lib/data/coingecko/provider");
-  return createCoinGeckoProvider(cg.client, dex.client);
+  return createCoinGeckoProvider(cg.client, dex.client, chain);
+}
+
+function fakeChain(mint: OnchainMint | null) {
+  const asked: string[] = [];
+  const chain: SolanaChain = {
+    mint: vi.fn(async (address: string) => {
+      asked.push(address);
+      return mint && mint.address === address ? mint : null;
+    }),
+    largestAccounts: vi.fn(async () => null),
+    network: vi.fn(async () => null),
+  };
+  return { chain, asked };
 }
 
 const advance = (ms: number) => vi.setSystemTime(Date.now() + ms);
@@ -278,6 +293,45 @@ describe("token pages", () => {
     expect(trades?.options).toMatchObject({ revalidateSeconds: 600, maxRetries: 1 });
     expect(trades?.options?.deadline).toBeGreaterThan(NOW);
     expect(trades?.options?.deadline).toBeLessThanOrEqual(NOW + 25_000);
+  });
+});
+
+describe("on-chain checks from the Solana RPC", () => {
+  const mintAccount: OnchainMint = {
+    address: MINT_NEW,
+    program: "spl-token-2022",
+    mintAuthority: null,
+    freezeAuthority: POOL_NEW,
+    supplyRaw: "1000000000000",
+    decimals: 6,
+    supply: 1_000_000,
+    warnings: ["Transfer fee of 5% on every transfer"],
+    notes: [],
+    slot: 1,
+    fetchedAt: iso(NOW),
+  };
+
+  it("replaces unknown authorities with the chain's answer and adds Token-2022 warnings to the risk", async () => {
+    const { chain, asked } = fakeChain(mintAccount);
+    const provider = await loadProvider(fakeCoinGecko(), fakeDex(), chain);
+    const token = await provider.getToken(MINT_NEW);
+    expect(asked).toEqual([MINT_NEW]);
+    expect(token?.onchain).toEqual(mintAccount);
+    expect(token?.riskNotes).toContain("Freeze authority not renounced");
+    expect(token?.riskNotes).toContain("Transfer fee of 5% on every transfer");
+    expect(token?.riskNotes.some((note) => note.startsWith("Mint authority"))).toBe(false);
+    expect(token?.metrics.safetyFlags).toBe(2);
+    expect(token?.risk).toBe("medium");
+    expect(token?.profile?.totalSupply).toBe(1_000_000);
+  });
+
+  it("keeps the indexer's answer when the chain gives none", async () => {
+    const { chain } = fakeChain(null);
+    const provider = await loadProvider(fakeCoinGecko(), fakeDex(), chain);
+    const token = await provider.getToken(MINT_NEW);
+    expect(token?.onchain).toBeUndefined();
+    expect(token?.riskNotes).toContain("Mint authority unknown");
+    expect(token?.metrics.safetyFlags).toBe(0);
   });
 });
 

@@ -11,8 +11,8 @@ import type { ListToken, NewListing, OverviewToken, Token } from "@/lib/types";
  */
 export function forList(tokens: readonly Token[]): ListToken[] {
   return tokens.map((token) => {
-    const { profile, chart, score, riskNotes, pool, listedAt, marketCapRank, chain, ...kept } = token;
-    void [profile, chart, riskNotes, pool, listedAt, marketCapRank, chain];
+    const { profile, chart, score, riskNotes, pool, listedAt, marketCapRank, chain, onchain, ...kept } = token;
+    void [profile, chart, riskNotes, pool, listedAt, marketCapRank, chain, onchain];
     return { ...kept, scoredAt: score.scoredAt };
   });
 }

@@ -28,6 +28,7 @@ import {
   applyDailyOhlcv,
   applyTokenData,
   applyTokenInfo,
+  emptyRisk,
   normalizePoolList,
   riskSummary,
   snapshotFromTokenData,
@@ -43,9 +44,11 @@ import {
   type DexPair,
 } from "@/lib/data/dexscreener/normalize";
 import type { DataProvider, DataStatus, TokenIdCheck } from "@/lib/data/provider";
+import type { SolanaChain } from "@/lib/data/solana/chain";
+import { withChainRisk, withChainSnapshot } from "@/lib/data/solana/apply";
 import { averageScore, computeScore, riskFor } from "@/lib/score";
 import { rotationOf, sumKnown } from "@/lib/selectors";
-import type { MarketSnapshot, NewListing, Sector, Token, TokenLink, TokenProfile, Trade } from "@/lib/types";
+import type { MarketSnapshot, NewListing, OnchainMint, Sector, Token, TokenLink, TokenProfile, Trade } from "@/lib/types";
 import { hashString } from "@/lib/utils";
 
 /**
@@ -831,6 +834,15 @@ function timeLeft(page: BudgetedClient): number {
   return Math.max(0, page.deadline - Date.now());
 }
 
+/** Longest a token page waits for the mint account from the Solana RPC (it is optional). */
+const CHAIN_WAIT_MS = 4_000;
+
+/** The mint account read from the blockchain, within the page budget; null without a chain reader or an answer. */
+function chainMint(chain: SolanaChain | null, mint: string, page: BudgetedClient): Promise<OnchainMint | null> {
+  if (!chain || !mint) return Promise.resolve(null);
+  return within(chain.mint(mint), Math.min(CHAIN_WAIT_MS, timeLeft(page)));
+}
+
 /** On-chain snapshot for a mint. Null when CoinGecko does not know it. */
 const loadTokenSnapshot = cache(async (client: CoinGeckoClient, address: string): Promise<LiveTokenSnapshot | null> => {
   if (!isSolanaAddress(address)) return null;
@@ -858,7 +870,7 @@ async function loadOnChainFacts(client: CoinGeckoClient, address: string): Promi
 }
 
 /** A coin page: `page` (budgeted) for this coin's own calls, `client` for the shared daily sector map. */
-async function loadCoinDetail(client: CoinGeckoClient, page: BudgetedClient, id: string): Promise<Token | null> {
+async function loadCoinDetail(client: CoinGeckoClient, page: BudgetedClient, id: string, chain: SolanaChain | null): Promise<Token | null> {
   let detailResponse;
   try {
     detailResponse = await page.get<unknown>(
@@ -875,11 +887,12 @@ async function loadCoinDetail(client: CoinGeckoClient, page: BudgetedClient, id:
 
   const chartPath = `/coins/${id}/market_chart`;
   // No separate 1-day request: coinChartWindows takes the 24H window from the 7-day hourly series.
-  const [day7, day90, onChain, sectorMap] = await Promise.all([
+  const [day7, day90, onChain, sectorMap, mintAccount] = await Promise.all([
     optional(page.get<unknown>(chartPath, { vs_currency: "usd", days: 7 }, { revalidateSeconds: TTL.coinChartShort })),
     optional(page.get<unknown>(chartPath, { vs_currency: "usd", days: 90, interval: "daily" }, { revalidateSeconds: TTL.coinChartLong })),
     detail.mint ? loadOnChainFacts(page, detail.mint) : Promise.resolve(null),
     dailySectorMap(client, Math.min(1_500, timeLeft(page))),
+    chainMint(chain, detail.mint ?? "", page),
   ]);
 
   // Sector before building the token, so its accent matches.
@@ -892,7 +905,17 @@ async function loadCoinDetail(client: CoinGeckoClient, page: BudgetedClient, id:
   });
   if (!token) return null;
   if (onChain) {
-    token = mergeOnChain(token, onChain);
+    token = mergeOnChain(token, withChainSnapshot(onChain, mintAccount));
+  } else if (mintAccount) {
+    // No pool data, but the blockchain still answered for the authorities and extensions.
+    const summary = riskSummary(withChainRisk(emptyRisk(), mintAccount));
+    token = {
+      ...token,
+      metrics: { ...token.metrics, safetyFlags: summary.flags },
+      risk: riskFor(summary.flags, summary.unknown),
+      riskUnknown: summary.unknown,
+      riskNotes: ["Pool data for this mint could not be loaded, so holder and honeypot checks did not run", ...summary.reasons],
+    };
   } else {
     token = {
       ...token,
@@ -905,6 +928,7 @@ async function loadCoinDetail(client: CoinGeckoClient, page: BudgetedClient, id:
   }
   return {
     ...token,
+    onchain: mintAccount ?? undefined,
     tags: detail.profile.categories.slice(0, 4),
     description: detail.profile.description ?? "",
     profile: detail.profile,
@@ -912,7 +936,7 @@ async function loadCoinDetail(client: CoinGeckoClient, page: BudgetedClient, id:
   };
 }
 
-const loadTokenDetail = cache(async (client: CoinGeckoClient, dex: DexScreenerClient, slug: string): Promise<Token | null> => {
+const loadTokenDetail = cache(async (client: CoinGeckoClient, dex: DexScreenerClient, chain: SolanaChain | null, slug: string): Promise<Token | null> => {
   if (isKnownMissing(slug)) return null;
   const page = pageClientFor(client);
 
@@ -936,7 +960,7 @@ const loadTokenDetail = cache(async (client: CoinGeckoClient, dex: DexScreenerCl
       }
       throw new CoinGeckoError("upstream", "The token list is still loading; try again in a moment");
     }
-    const token = await loadCoinDetail(client, page, slug);
+    const token = await loadCoinDetail(client, page, slug, chain);
     if (!token) rememberMissing(slug);
     return token;
   }
@@ -954,13 +978,14 @@ const loadTokenDetail = cache(async (client: CoinGeckoClient, dex: DexScreenerCl
     rememberFound(slug);
   }
   // Transient CoinGecko errors propagate (error page) instead of being cached as "not found".
-  const snapshot = await loadTokenSnapshot(page, slug);
-  if (!snapshot) return loadDexOnlyToken(dex, slug);
+  // The mint account is read from the blockchain at the same time (never fails: null without an answer).
+  const [snapshot, mintAccount] = await Promise.all([loadTokenSnapshot(page, slug), chainMint(chain, slug, page)]);
+  if (!snapshot) return loadDexOnlyToken(dex, slug, mintAccount);
   rememberFound(slug);
   const info = await optional(
     page.get<JsonData>(`/onchain/networks/${NETWORK}/tokens/${slug}/info`, undefined, { revalidateSeconds: TTL.info }),
   );
-  const facts = info ? applyTokenInfo(snapshot, info.data.data) : snapshot;
+  const facts = withChainSnapshot(info ? applyTokenInfo(snapshot, info.data.data) : snapshot, mintAccount);
   const base = `/onchain/networks/${NETWORK}/tokens/${slug}`;
   const [daily, hourly, pair] = await Promise.all([
     optional(page.get<unknown>(`${base}/ohlcv/day`, { limit: 90 }, { revalidateSeconds: TTL.ohlcvDay })),
@@ -972,6 +997,7 @@ const loadTokenDetail = cache(async (client: CoinGeckoClient, dex: DexScreenerCl
   const token = toToken(enriched);
   return {
     ...token,
+    onchain: mintAccount ?? undefined,
     image: token.image ?? pair?.imageUrl ?? null,
     profile: linksOnlyProfile(
       [
@@ -981,6 +1007,7 @@ const loadTokenDetail = cache(async (client: CoinGeckoClient, dex: DexScreenerCl
       ],
       enriched.profile.categories,
       enriched.profile.description,
+      mintAccount?.supply ?? null,
     ),
     chart: tokenChartWindows(daily?.data, hourly?.data),
   };
@@ -1048,18 +1075,24 @@ async function checkDexPair(
  * check left unknown. Remembered as missing only when DexScreener answered and
  * had no pair either.
  */
-async function loadDexOnlyToken(dex: DexScreenerClient, mint: string): Promise<Token | null> {
+async function loadDexOnlyToken(dex: DexScreenerClient, mint: string, mintAccount: OnchainMint | null): Promise<Token | null> {
   const pair = await checkDexPair(dex, mint);
   if (!pair.pair) {
     if (pair.answered) rememberMissing(mint);
     return null;
   }
   rememberFound(mint);
-  const token = toToken(snapshotFromDexPair(pair.pair, pair.fetchedAt ?? new Date().toISOString()));
+  const token = toToken(withChainSnapshot(snapshotFromDexPair(pair.pair, pair.fetchedAt ?? new Date().toISOString()), mintAccount));
   return {
     ...token,
     dataProvider: "dexscreener",
-    riskNotes: ["This token isn't in the main market index yet, so holder and security checks could not run", ...token.riskNotes],
+    onchain: mintAccount ?? undefined,
+    riskNotes: [
+      mintAccount
+        ? "This token isn't in the main market index yet, so holder and honeypot checks could not run"
+        : "This token isn't in the main market index yet, so holder and security checks could not run",
+      ...token.riskNotes,
+    ],
     profile: linksOnlyProfile(
       [
         ...pair.pair.links,
@@ -1068,13 +1101,14 @@ async function loadDexOnlyToken(dex: DexScreenerClient, mint: string): Promise<T
       ],
       [],
       null,
+      mintAccount?.supply ?? null,
     ),
     chart: {},
   };
 }
 
 /** About-card profile for on-chain tokens: links and categories only; CoinGecko-index facts stay unknown. */
-function linksOnlyProfile(links: TokenLink[], categories: string[], description: string | null): TokenProfile {
+function linksOnlyProfile(links: TokenLink[], categories: string[], description: string | null, totalSupply: number | null = null): TokenProfile {
   return {
     description,
     linksSource: "dexscreener",
@@ -1086,7 +1120,8 @@ function linksOnlyProfile(links: TokenLink[], categories: string[], description:
     atl: null,
     atlDate: null,
     circulatingSupply: null,
-    totalSupply: null,
+    // On-chain supply (minted minus burned) when the mint account was read.
+    totalSupply,
     maxSupply: null,
     change30d: null,
     change1y: null,
@@ -1255,9 +1290,9 @@ const loadNewListings = cache(async (client: CoinGeckoClient, dex: DexScreenerCl
   return refreshListings(client, dex);
 });
 
-async function loadTrades(client: CoinGeckoClient, dex: DexScreenerClient, slug: string): Promise<Trade[]> {
+async function loadTrades(client: CoinGeckoClient, dex: DexScreenerClient, chain: SolanaChain | null, slug: string): Promise<Trade[]> {
   // Same request-scoped cache as the page's getToken, so this adds no calls; unknown slugs stop here.
-  const token = await optional(loadTokenDetail(client, dex, slug));
+  const token = await optional(loadTokenDetail(client, dex, chain, slug));
   if (!token || token.dataProvider === "dexscreener") return [];
   const mint = token.mint || null;
   if (!mint) return [];
@@ -1316,7 +1351,8 @@ async function loadMarket(client: CoinGeckoClient): Promise<MarketSnapshot> {
   };
 }
 
-export function createCoinGeckoProvider(rawClient: CoinGeckoClient, dex: DexScreenerClient): DataProvider {
+/** `chain` reads mint accounts from the Solana blockchain for token pages; null (tests, or RPC off) skips it. */
+export function createCoinGeckoProvider(rawClient: CoinGeckoClient, dex: DexScreenerClient, chain: SolanaChain | null = null): DataProvider {
   const client = guardClient(rawClient, (error) => logUpstream("coingecko", error));
   return {
     id: "coingecko",
@@ -1324,11 +1360,11 @@ export function createCoinGeckoProvider(rawClient: CoinGeckoClient, dex: DexScre
     live: true,
     getMarket: () => loadMarket(client),
     getTokens: () => loadUniverse(client),
-    getToken: (slug) => loadTokenDetail(client, dex, slug),
+    getToken: (slug) => loadTokenDetail(client, dex, chain, slug),
     getSignals: async () => signalsFrom(await loadUniverse(client)),
     // No AI provider yet (phase 5): never present templated text as research on live data.
     getResearchRuns: async () => [],
-    getTrades: (slug) => loadTrades(client, dex, slug),
+    getTrades: (slug) => loadTrades(client, dex, chain, slug),
     getNewListings: () => loadNewListings(client, dex),
     getStatus: async () => universeStatus(),
     getNewListingsStatus: async () => listingsStatus(),

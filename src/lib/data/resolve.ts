@@ -5,6 +5,7 @@ import { coinGeckoFromEnv, type CoinGeckoClient } from "@/lib/data/coingecko/cli
 import { createCoinGeckoProvider } from "@/lib/data/coingecko/provider";
 import { createDexScreenerClient, type DexScreenerClient } from "@/lib/data/dexscreener/client";
 import { mockProvider } from "@/lib/data/mock-provider";
+import { solanaChainFromEnv } from "@/lib/data/solana/chain";
 import type { DataProvider } from "@/lib/data/provider";
 import { SOURCE_COOKIE, type SourceInfo } from "@/lib/data/source";
 
@@ -39,7 +40,7 @@ function getDexClient(): DexScreenerClient {
 let liveProvider: DataProvider | undefined;
 
 function getLiveProvider(client: CoinGeckoClient): DataProvider {
-  liveProvider ??= createCoinGeckoProvider(client, getDexClient());
+  liveProvider ??= createCoinGeckoProvider(client, getDexClient(), solanaChainFromEnv());
   return liveProvider;
 }
 

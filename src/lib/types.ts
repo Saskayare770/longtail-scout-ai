@@ -143,6 +143,78 @@ export interface Token {
   pool: string;
   verified: boolean;
   listedAt: string;
+  /** Live token pages only: facts read from the mint account on the Solana blockchain. */
+  onchain?: OnchainMint;
+}
+
+/**
+ * A token's mint account as read from the Solana blockchain (RPC
+ * `getAccountInfo`). The chain is the source of truth for authorities and
+ * Token-2022 extensions, so these override what an indexer reported.
+ */
+export interface OnchainMint {
+  address: string;
+  /** SPL Token or Token-2022 (which can carry extensions such as transfer fees). */
+  program: "spl-token" | "spl-token-2022";
+  /** Address that can mint more tokens; null when renounced. */
+  mintAuthority: string | null;
+  /** Address that can freeze holders' token accounts; null when renounced. */
+  freezeAuthority: string | null;
+  /** Supply in base units, as a decimal string (it can exceed 2^53). */
+  supplyRaw: string;
+  decimals: number;
+  /** Supply in whole tokens, for display. */
+  supply: number | null;
+  /** Confirmed Token-2022 risks; each counts as a safety flag. */
+  warnings: string[];
+  /** Token-2022 settings worth knowing that are not problems by themselves. */
+  notes: string[];
+  /** Slot the account was read at. */
+  slot: number | null;
+  /** ISO time it was read. */
+  fetchedAt: string;
+}
+
+/** One of a token's largest token accounts (RPC `getTokenLargestAccounts`). */
+export interface TokenAccountShare {
+  /** Token account address (not the owner's wallet). */
+  address: string;
+  /** Balance in whole tokens. */
+  amount: number | null;
+  /** Percent of the current supply. */
+  sharePct: number | null;
+}
+
+/**
+ * The largest token accounts of a mint. They include liquidity pools,
+ * exchanges and burn addresses, so the share is shown for information only
+ * and never feeds the risk level.
+ */
+export interface LargestAccounts {
+  accounts: TokenAccountShare[];
+  /** Combined share of the ten largest accounts, in percent. */
+  top10Pct: number | null;
+  slot: number | null;
+  fetchedAt: string;
+}
+
+/** Live state of the Solana network (RPC `getRecentPerformanceSamples` + `getEpochInfo`). */
+export interface SolanaNetworkStatus {
+  /** Non-vote transactions per second, averaged over the samples. */
+  tps: number | null;
+  /** Average slot time over the samples, in milliseconds. */
+  slotTimeMs: number | null;
+  /** Minutes covered by the performance samples. */
+  sampleMinutes: number | null;
+  slot: number | null;
+  blockHeight: number | null;
+  epoch: number | null;
+  /** How far the current epoch is, in percent. */
+  epochProgressPct: number | null;
+  /** Estimated time left in the epoch (remaining slots × average slot time), in milliseconds. */
+  epochEndsInMs: number | null;
+  /** ISO time it was read. */
+  fetchedAt: string;
 }
 
 /**
@@ -154,7 +226,7 @@ export interface Token {
  */
 export type ListToken = Omit<Token, ListOnlyOmitted> & { scoredAt: string };
 /** Token fields only the token page shows; list payloads leave them out (1,500 tokens add up). */
-type ListOnlyOmitted = "profile" | "chart" | "score" | "riskNotes" | "pool" | "listedAt" | "marketCapRank" | "chain";
+type ListOnlyOmitted = "profile" | "chart" | "score" | "riskNotes" | "pool" | "listedAt" | "marketCapRank" | "chain" | "onchain";
 
 /** What the token table, the signal feed and the Overview cards read from a token. */
 export type TokenSummary = Pick<
