@@ -90,18 +90,27 @@ export function CapChart({
       })),
     [data, metric],
   );
+  // Points without a reported value (volume can be missing) stay null: the line has a gap there, never a 0.
+  const known = useMemo(() => series.flatMap((point) => (point.value === null ? [] : [point.value])), [series]);
   const name = seriesLabel ?? (metric === "cap" ? "Market cap" : "24h volume");
   const summary = useMemo(() => {
     const range = axis.tooltips.length > 1 ? `, ${axis.tooltips[0]} to ${axis.tooltips[axis.tooltips.length - 1]}` : "";
-    return describeSeries(`${name}${range}`, series.map((point) => point.value), formatValue);
-  }, [axis, series, name, formatValue]);
+    return describeSeries(`${name}${range}`, known, formatValue);
+  }, [axis, known, name, formatValue]);
 
   const animate = useChartAnimation();
-  const min = Math.min(...series.map((item) => item.value));
-  const max = Math.max(...series.map((item) => item.value));
+  if (known.length === 0) {
+    return (
+      <div style={{ height }} className="grid place-items-center text-center text-[11.5px] text-dim">
+        {name}: not reported for this period
+      </div>
+    );
+  }
+  const min = Math.min(...known);
+  const max = Math.max(...known);
   // Currency symbols ("◎ ", "€") make tick labels wider than "$": size the axis to the longest end label.
   const axisWidth =
-    series.length > 0
+    known.length > 0
       ? Math.min(64, Math.max(44, Math.ceil(Math.max(formatTick(min).length, formatTick(max).length) * AXIS_CHAR_PX) + 6))
       : 44;
   const gradientId = `cap-grad-${color.replace(/[^a-z0-9]/gi, "")}`;

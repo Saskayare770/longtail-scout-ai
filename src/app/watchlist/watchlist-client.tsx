@@ -28,7 +28,7 @@ import {
   shortAddress,
 } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { Currency, Token, WatchItem } from "@/lib/types";
+import type { Currency, ListToken, Token, WatchItem } from "@/lib/types";
 
 /**
  * A stored USD threshold, shown in the display currency. Rounded to 12 significant
@@ -96,7 +96,7 @@ function ThresholdField({
   );
 }
 
-export function WatchlistClient({ tokens: baseTokens }: { tokens: Token[] }) {
+export function WatchlistClient({ tokens: baseTokens }: { tokens: ListToken[] }) {
   const tokens = useScoredTokens(baseTokens);
   const { items, remove, updateItem, ready } = useWatchlist();
   const signedIn = useSessionUser() !== null;

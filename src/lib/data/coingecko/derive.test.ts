@@ -158,6 +158,10 @@ describe("charts", () => {
       { date: new Date(2000).toISOString().slice(0, 16), marketCap: 61.2, volume: 7 },
     ]);
     expect(marketChartPoints({ prices: [[86_400_000, 60]] }, "day")[0].date).toBe("1970-01-02");
+    // A price without a matching volume keeps an unknown volume, never 0.
+    expect(marketChartPoints({ prices: [[1000, 60]], total_volumes: [[2000, 7]] }, "hour")[0].volume).toBeNull();
+    const [candle] = tokenChartWindows(null, { data: { attributes: { ohlcv_list: [[1, 1, 1, 1, 0.5], [2, 1, 1, 1, 0.6, 9]] } } })["24H"] ?? [];
+    expect(candle?.volume).toBeNull();
     expect(marketChartPoints({}, "day")).toEqual([]);
     expect(marketChartWindows([], [])).toEqual({});
   });

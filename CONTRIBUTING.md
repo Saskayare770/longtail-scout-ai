@@ -61,7 +61,8 @@ These keep the app consistent and deterministic. Pull requests that break them w
 **Data and architecture**
 
 - Screens never import `@/lib/mock/*` directly. Server pages call `getDataSource()` in `src/lib/data/resolve.ts`, which returns a `DataProvider` (live CoinGecko or simulated).
-- Any metric may be `null`. Display it with `orDash`, sort with `compareNullable`, sum with `sumKnown` — never replace missing data with 0, and never show simulated content as live.
+- Any metric may be `null` (token metrics, sector change/breadth/shares, chart volume). Display it with `orDash`, sort with `compareNullable`, sum with `sumKnown` — never replace missing data with 0, and never show simulated content as live.
+- List pages send tokens without their score (`forList`, and the smaller `forOverview` for the Overview); client screens score them with `useScoredTokens`, which applies the user's weights. If the Overview starts showing another token field, add it to `TokenSummary` and `forOverview` in `src/lib/data/slim.ts`.
 - The Longtail Score is the pure function `computeScore` in `src/lib/score.ts`. Default weights are volume 30, momentum 20, liquidity quality 20, data quality 15, market-cap suitability 15; users can change them, and any set must add up to 100. Missing data must stay `null` — never substitute 0. Risk flags stay separate from the score. Don't move scoring logic into components.
 - All mock timestamps derive from `MOCK_NOW` in `src/lib/mock/clock.ts`.
 - Mock series use the seeded PRNG (`hashString` + `seededRandom` in `src/lib/utils.ts`). Never use `Math.random()` in data modules — it breaks hydration.

@@ -20,10 +20,11 @@ import { SECTOR_ACCENT } from "@/lib/score";
 export function SectorBars({ rotation, height = 168 }: { rotation: SectorRotation[]; height?: number }) {
   const data = useMemo(
     () =>
-      [...rotation]
-        .sort((a, b) => b.change24h - a.change24h)
-        .slice(0, 8)
-        .map((item) => ({ sector: item.sector, change: item.change24h, tokens: item.tokens })),
+      // A bar needs a value: sectors without a reported 24h change are left out here (the heatmap shows them as "—").
+      rotation
+        .flatMap((item) => (item.change24h === null ? [] : [{ sector: item.sector, change: item.change24h, tokens: item.tokens }]))
+        .sort((a, b) => b.change - a.change)
+        .slice(0, 8),
     [rotation],
   );
 

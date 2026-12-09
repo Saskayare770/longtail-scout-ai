@@ -25,11 +25,12 @@ import { useScoredTokens } from "@/components/providers/use-scored-tokens";
 import { averageScore, scoreSortValue } from "@/lib/score";
 import { filterLongtail, sectorsIn, unverifiedChecks } from "@/lib/selectors";
 import { cn, compareNullable } from "@/lib/utils";
-import type { ChartGranularity, MarketSnapshot, ResearchRun, Signal, Token, NewListing } from "@/lib/types";
+import type { ChartGranularity, MarketSnapshot, NewListing, OverviewToken, ResearchRun, Signal } from "@/lib/types";
 
 interface OverviewProps {
   market: MarketSnapshot;
-  tokens: Token[];
+  /** Every tracked token, summary fields only (`forOverview`); scored here with the user's weights. */
+  tokens: OverviewToken[];
   signals: Signal[];
   research: ResearchRun[];
   /** Newest launches (live only); null when the feed could not be loaded. */
@@ -98,7 +99,7 @@ export function OverviewClient({
   );
 
   const watchedTokens = useMemo(
-    () => items.map((item) => tokens.find((token) => token.id === item.tokenId)).filter(Boolean) as Token[],
+    () => items.flatMap((item) => tokens.find((token) => token.id === item.tokenId) ?? []),
     [items, tokens],
   );
 
@@ -305,10 +306,12 @@ export function OverviewClient({
                     <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-glass/[0.06]">
                       <div
                         className="h-full rounded-full bg-[linear-gradient(90deg,var(--color-brand),var(--color-mint))]"
-                        style={{ width: `${item.breadth}%` }}
+                        style={{ width: `${item.breadth ?? 0}%` }}
                       />
                     </div>
-                    <span className="num w-8 text-right font-mono text-[10px] text-dim">{item.breadth}%</span>
+                    <span className="num w-8 text-right font-mono text-[10px] text-dim">
+                      {orDash(item.breadth, (breadth) => `${breadth}%`)}
+                    </span>
                   </div>
                 ))}
               </div>

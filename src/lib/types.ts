@@ -145,6 +145,29 @@ export interface Token {
   listedAt: string;
 }
 
+/**
+ * A token as list screens receive it from the server: no page-only detail
+ * (profile, chart) and no score. `useScoredTokens` rebuilds the score in the
+ * browser from the metrics, `scoredAt` and `dataAsOf` with the user's
+ * weights; computeScore is deterministic, so server render and hydration agree.
+ */
+export type ListToken = Omit<Token, "profile" | "chart" | "score"> & { scoredAt: string };
+
+/** What the token table, the signal feed and the Overview cards read from a token. */
+export type TokenSummary = Pick<
+  Token,
+  "id" | "slug" | "symbol" | "name" | "sector" | "accent" | "image" | "metrics" | "sparkline" | "score" | "risk" | "source" | "verified" | "dataAsOf"
+>;
+
+/** Overview tokens on the wire: only the summary fields; the score is rebuilt in the browser like a ListToken's. */
+export type OverviewToken = Omit<TokenSummary, "score"> & { scoredAt: string };
+
+/** What any score-less wire token needs to be scored. */
+export type ScoreSource = Pick<Token, "metrics" | "dataAsOf"> & { scoredAt: string };
+
+/** A wire token after scoring: its fields plus the score for the active weights (`scoredAt` moves into it). */
+export type Scored<T extends ScoreSource> = Omit<T, "scoredAt"> & { score: ScoreBreakdown };
+
 /** The few fields the shell needs (command palette, watchlist count) — keeps every page light. */
 export type PaletteToken = Pick<Token, "id" | "slug" | "symbol" | "name" | "sector" | "accent" | "mint"> & {
   change24h: number | null;
@@ -216,19 +239,24 @@ export interface TokenProfile {
   genesisDate: string | null;
 }
 
+/** One sector's 24h picture. Null fields were not reported by any of its tokens (never shown as 0). */
 export interface SectorRotation {
   sector: Sector;
-  change24h: number;
-  marketShare: number;
-  volumeShare: number;
-  breadth: number;
+  /** Average 24h change of the tokens that reported one. */
+  change24h: number | null;
+  /** Percent of the known market cap / 24h volume across all sectors. */
+  marketShare: number | null;
+  volumeShare: number | null;
+  /** Percent of the tokens that reported a 24h change that were up. */
+  breadth: number | null;
   tokens: number;
 }
 
 export interface MarketPoint {
   date: string;
   marketCap: number;
-  volume: number;
+  /** Traded volume in USD, or null when the source did not report it for this point. */
+  volume: number | null;
 }
 
 /** Market overview. Null fields were not available from the active source. */

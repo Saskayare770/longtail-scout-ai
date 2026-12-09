@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Badge, ToneDot } from "@/components/ui/badge";
 import { formatAgo, formatScanTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { Signal, SignalKind, Token } from "@/lib/types";
+import type { Signal, SignalKind, TokenSummary } from "@/lib/types";
 
 const KIND_META: Record<SignalKind, { label: string; tone: "mint" | "amber" | "cyan" | "rose" | "violet" }> = {
   breakout: { label: "Breakout", tone: "violet" },
@@ -21,7 +21,7 @@ export function SignalFeed({
   compact,
 }: {
   signals: Signal[];
-  tokens: Token[];
+  tokens: TokenSummary[];
   limit?: number;
   compact?: boolean;
 }) {

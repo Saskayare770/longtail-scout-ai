@@ -1,4 +1,5 @@
 import type { MarketPoint, Sector, SectorRotation, Token } from "@/lib/types";
+import { compareNullable } from "@/lib/utils";
 
 /** Sum of the known values, or null when none is known. Missing values are skipped, not counted as 0. */
 export function sumKnown(values: ReadonlyArray<number | null | undefined>): number | null {
@@ -25,10 +26,8 @@ export function sectorChange(group: ReadonlyArray<Token>): { change24h: number; 
 
 /**
  * Sector rotation from whatever data is known. Shares are of the known totals;
- * averages and breadth use only tokens that reported a 24h change. A sector in
- * which no token reported a 24h change is left out: its change and breadth are
- * unknown, and `SectorRotation` has no way to say so yet (they would read as
- * a flat 0%). Shares of the sectors shown are still of the full totals.
+ * averages and breadth use only tokens that reported a 24h change. What no
+ * token in a sector reported stays null (shown as "—"), never 0%.
  */
 export function rotationOf(tokens: ReadonlyArray<Token>): SectorRotation[] {
   const totalCap = sumKnown(tokens.map((token) => token.metrics.marketCap)) ?? 0;
@@ -36,23 +35,20 @@ export function rotationOf(tokens: ReadonlyArray<Token>): SectorRotation[] {
   const bySector = new Map<Sector, Token[]>();
   for (const token of tokens) bySector.set(token.sector, [...(bySector.get(token.sector) ?? []), token]);
   return Array.from(bySector.entries())
-    .flatMap(([sector, group]) => {
+    .map(([sector, group]): SectorRotation => {
       const change = sectorChange(group);
-      if (!change) return [];
-      const cap = sumKnown(group.map((token) => token.metrics.marketCap)) ?? 0;
-      const volume = sumKnown(group.map((token) => token.metrics.volume24h)) ?? 0;
-      return [
-        {
-          sector,
-          change24h: change.change24h,
-          marketShare: totalCap > 0 ? Number(((cap / totalCap) * 100).toFixed(2)) : 0,
-          volumeShare: totalVolume > 0 ? Number(((volume / totalVolume) * 100).toFixed(2)) : 0,
-          breadth: change.breadth,
-          tokens: group.length,
-        },
-      ];
+      const cap = sumKnown(group.map((token) => token.metrics.marketCap));
+      const volume = sumKnown(group.map((token) => token.metrics.volume24h));
+      return {
+        sector,
+        change24h: change?.change24h ?? null,
+        marketShare: cap !== null && totalCap > 0 ? Number(((cap / totalCap) * 100).toFixed(2)) : null,
+        volumeShare: volume !== null && totalVolume > 0 ? Number(((volume / totalVolume) * 100).toFixed(2)) : null,
+        breadth: change?.breadth ?? null,
+        tokens: group.length,
+      };
     })
-    .sort((a, b) => b.marketShare - a.marketShare || b.volumeShare - a.volumeShare);
+    .sort((a, b) => compareNullable(a.marketShare, b.marketShare) || compareNullable(a.volumeShare, b.volumeShare));
 }
 
 /** Sectors present in a token list, sorted. Works for any provider's data. */
@@ -61,8 +57,8 @@ export function sectorsIn(tokens: ReadonlyArray<Pick<Token, "sector">>): Sector[
 }
 
 /** Returns tokens that pass the longtail scanner filters. */
-export function filterLongtail(
-  tokens: Token[],
+export function filterLongtail<T extends Pick<Token, "metrics" | "score" | "sector" | "risk">>(
+  tokens: readonly T[],
   filters: {
     minLiquidity: number;
     maxAgeDays: number;
@@ -73,7 +69,7 @@ export function filterLongtail(
     /** Exclude tokens whose value for an active threshold is missing. Default false. */
     requireVerified?: boolean;
   },
-): Token[] {
+): T[] {
   const strict = filters.requireVerified ?? false;
   return tokens.filter((token) => {
     const { liquidity, ageDays, holders } = token.metrics;
@@ -92,7 +88,7 @@ export function filterLongtail(
 
 /** Threshold checks a token could not be verified against (its value is missing). */
 export function unverifiedChecks(
-  token: Token,
+  token: Pick<Token, "metrics">,
   filters: { minLiquidity: number; minHolders: number },
 ): Array<"liquidity" | "age" | "holders"> {
   const missing: Array<"liquidity" | "age" | "holders"> = [];
@@ -136,7 +132,8 @@ export function priceSeries(token: Token, points = 40): MarketPoint[] {
     return {
       date: `T-${points - index}`,
       marketCap: Math.max(trend + wave, 0),
-      volume: 0,
+      // A drawn price path has no traded volume.
+      volume: null,
     };
   });
 }

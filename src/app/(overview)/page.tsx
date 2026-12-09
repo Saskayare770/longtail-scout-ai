@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { after } from "next/server";
 import { OverviewClient } from "@/app/overview-client";
 import { getDataSource } from "@/lib/data/resolve";
-import { forList, forListings } from "@/lib/data/slim";
+import { forListings, forOverview } from "@/lib/data/slim";
 
 export const metadata: Metadata = {
   title: "Market Overview",
@@ -42,7 +42,7 @@ export default async function OverviewPage() {
   return (
     <OverviewClient
       market={market}
-      tokens={forList(tokens)}
+      tokens={forOverview(tokens)}
       signals={signals}
       research={research}
       launches={listings ? forListings(listings.slice(0, 4)) : null}

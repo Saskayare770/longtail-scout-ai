@@ -70,7 +70,7 @@ export function marketWindow(granularity: "24H" | "7D" | "30D" | "90D"): MarketP
         return {
           date: `${point.date}T${String(hour * 2).padStart(2, "0")}:00`,
           marketCap: Math.round(drift),
-          volume: Math.round(point.volume / 24),
+          volume: point.volume === null ? null : Math.round(point.volume / 24),
         };
       });
     });
@@ -83,7 +83,7 @@ export function marketWindow(granularity: "24H" | "7D" | "30D" | "90D"): MarketP
     return {
       date: date.toISOString().slice(0, 10),
       marketCap: Math.round(series[0].marketCap * factor),
-      volume: Math.round(series[0].volume * factor),
+      volume: series[0].volume === null ? null : Math.round(series[0].volume * factor),
     };
   });
   return [...prefix, ...series];

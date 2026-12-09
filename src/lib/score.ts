@@ -3,6 +3,8 @@ import type {
   NewListing,
   RiskLevel,
   ScoreBreakdown,
+  Scored,
+  ScoreSource,
   ScoreFactor,
   ScoreFactorKey,
   ScoreGrade,
@@ -404,6 +406,16 @@ export function rescoreToken(token: Token, weights: ScoreWeights): Token {
     ...token,
     score: computeScore(token.metrics, { weights, now: token.score.scoredAt, asOf: token.score.dataAsOf }),
   };
+}
+
+/**
+ * Scores a list token that arrived without its score (see `ListToken`), from
+ * the same metrics and times the server used — identical to the server's score
+ * for the same weights.
+ */
+export function scoreListToken<T extends ScoreSource>(token: T, weights: ScoreWeights): Scored<T> {
+  const { scoredAt, ...rest } = token;
+  return { ...rest, score: computeScore(token.metrics, { weights, now: scoredAt, asOf: token.dataAsOf }) };
 }
 
 /** Score inputs of a new listing. Listings are too young for a 7-day change, so it stays unknown. */

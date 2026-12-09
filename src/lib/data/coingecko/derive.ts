@@ -124,7 +124,7 @@ function toPoints(candles: Candle[], resolution: PointResolution): MarketPoint[]
   return candles.map((candle) => ({
     date: pointDate(candle.ts * 1000, resolution),
     marketCap: candle.close,
-    volume: candle.volume ?? 0,
+    volume: candle.volume,
   }));
 }
 
@@ -171,7 +171,7 @@ export function marketChartPoints(body: unknown, resolution: PointResolution): M
     .map((row) => ({ ts: toNumber(row[0]), price: toNumber(row[1]) }))
     .filter((row): row is { ts: number; price: number } => row.ts !== null && row.price !== null && row.price > 0)
     .sort((a, b) => a.ts - b.ts)
-    .map((row) => ({ date: pointDate(row.ts, resolution), marketCap: row.price, volume: volumes.get(row.ts) ?? 0 }));
+    .map((row) => ({ date: pointDate(row.ts, resolution), marketCap: row.price, volume: volumes.get(row.ts) ?? null }));
 }
 
 /** 24H from hourly points; 7D/30D/90D from daily points. */

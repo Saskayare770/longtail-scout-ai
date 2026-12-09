@@ -27,7 +27,7 @@ import { useScoredTokens } from "@/components/providers/use-scored-tokens";
 import { filterLongtail, sectorsIn, unverifiedChecks } from "@/lib/selectors";
 import { FACTOR_META } from "@/lib/score";
 import { cn, compareNullable } from "@/lib/utils";
-import type { Sector, Token } from "@/lib/types";
+import type { ListToken, Sector } from "@/lib/types";
 
 type SortMode = "score" | "change24h" | "liquidity" | "ageDays";
 
@@ -49,7 +49,7 @@ function pluralTokens(count: number): string {
   return `${formatInt(count)} token${count === 1 ? "" : "s"}`;
 }
 
-export function ScannerClient({ tokens: baseTokens }: { tokens: Token[] }) {
+export function ScannerClient({ tokens: baseTokens }: { tokens: ListToken[] }) {
   const tokens = useScoredTokens(baseTokens);
   const sectors = useMemo(() => sectorsIn(tokens), [tokens]);
   const { preferences, updateSection } = usePreferences();

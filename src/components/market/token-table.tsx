@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { formatAge, formatCompactInt, formatMoneyCompact, formatPct, formatPrice, orDash } from "@/lib/format";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { cn, compareNullable } from "@/lib/utils";
-import type { Token } from "@/lib/types";
+import type { TokenSummary } from "@/lib/types";
 
 type SortKey = "score" | "price" | "change24h" | "volume24h" | "liquidity" | "holders" | "marketCap" | "ageDays";
 type SortDir = "asc" | "desc";
@@ -30,7 +30,7 @@ const COLUMNS: Array<{ key: SortKey | "token" | "spark" | "watch"; label: string
   { key: "watch", label: "" },
 ];
 
-function sortValue(token: Token, key: SortKey): number | null {
+function sortValue(token: TokenSummary, key: SortKey): number | null {
   switch (key) {
     case "score":
       return token.score.total;
@@ -64,7 +64,7 @@ export function TokenTable({
   dense,
   emptyMessage = "No tokens match the current filters.",
 }: {
-  tokens: Token[];
+  tokens: TokenSummary[];
   initialSort?: SortKey;
   pageSize?: number;
   dense?: boolean;

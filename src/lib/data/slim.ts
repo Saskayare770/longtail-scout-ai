@@ -1,24 +1,45 @@
-import type { NewListing, Token } from "@/lib/types";
+import type { ListToken, NewListing, OverviewToken, Token } from "@/lib/types";
 
 /**
  * Trims tokens for list pages before they are sent to the browser.
  *
- * With 1,500+ tokens, the per-factor score breakdown is the largest part of
- * the payload. It is dropped here and rebuilt in the browser by
- * `useScoredTokens`, which re-runs the deterministic `computeScore` from the
- * same metrics and timestamps (scoredAt, dataAsOf) — so the result is
- * identical, just not shipped.
- * Page-only detail (profile, chart history) is dropped too.
+ * With 1,500+ tokens the score is a large part of the payload, so only its
+ * scan time is sent: `useScoredTokens` rebuilds the full score (with the
+ * user's weights) from the same metrics, `scoredAt` and `dataAsOf`, so the
+ * result matches the server's exactly. Page-only detail (profile, chart
+ * history) is dropped too.
  */
-export function forList(tokens: readonly Token[]): Token[] {
-  return tokens.map(({ profile: _profile, chart: _chart, ...token }) => {
+export function forList(tokens: readonly Token[]): ListToken[] {
+  return tokens.map(({ profile: _profile, chart: _chart, score, ...token }) => {
     void _profile;
     void _chart;
-    return {
-      ...token,
-      score: { ...token.score, headline: "", factors: [] },
-    };
+    return { ...token, scoredAt: score.scoredAt };
   });
+}
+
+/**
+ * The Overview needs every token (averages, grade counts, movers and the
+ * scanner highlights follow the user's weights and filters) but shows few
+ * fields of each: only those are sent (`TokenSummary`, see the token table
+ * and signal feed). About half the size of `forList` for the same tokens.
+ */
+export function forOverview(tokens: readonly Token[]): OverviewToken[] {
+  return tokens.map((token) => ({
+    id: token.id,
+    slug: token.slug,
+    symbol: token.symbol,
+    name: token.name,
+    sector: token.sector,
+    accent: token.accent,
+    image: token.image,
+    metrics: token.metrics,
+    sparkline: token.sparkline,
+    risk: token.risk,
+    source: token.source,
+    verified: token.verified,
+    dataAsOf: token.dataAsOf,
+    scoredAt: token.score.scoredAt,
+  }));
 }
 
 /**

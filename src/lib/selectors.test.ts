@@ -131,7 +131,7 @@ describe("mock market snapshot", () => {
   });
 
   it("sector shares sum to roughly 100%", () => {
-    const share = MOCK_MARKET.rotation.reduce((acc, item) => acc + item.marketShare, 0);
+    const share = MOCK_MARKET.rotation.reduce((acc, item) => acc + (item.marketShare ?? 0), 0);
     expect(share).toBeGreaterThan(99);
     expect(share).toBeLessThan(101);
   });
@@ -260,11 +260,26 @@ describe("missing data in filters and totals", () => {
     const known = { ...withMetrics({ marketCap: 300, volume24h: 30, change24h: -2 }), sector: "Meme" as const };
     const unknown = { ...withMetrics({ marketCap: 100, volume24h: 10, change24h: null }), sector: "AI" as const };
     const rows = rotationOf([known, unknown]);
-    expect(rows.map((row) => row.sector)).toEqual(["Meme"]);
-    // Shares stay of the full known totals, so the hidden sector is not silently redistributed.
+    expect(rows.map((row) => row.sector)).toEqual(["Meme", "AI"]);
     expect(rows[0]).toMatchObject({ change24h: -2, breadth: 0, marketShare: 75, volumeShare: 75 });
+    // The sector stays listed with its shares; what nobody reported is null ("—"), not 0%.
+    expect(rows[1]).toMatchObject({ change24h: null, breadth: null, marketShare: 25, volumeShare: 25, tokens: 1 });
     expect(sectorChange([unknown])).toBeNull();
     expect(sectorChange([known, unknown])).toEqual({ change24h: -2, breadth: 0 });
+  });
+
+  it("leaves a share null when no token in the sector reported it, and sorts it last", () => {
+    const capped = { ...withMetrics({ marketCap: 300, volume24h: null, change24h: 1 }), sector: "Meme" as const };
+    const blank = { ...withMetrics({ marketCap: null, volume24h: 10, change24h: 2 }), sector: "AI" as const };
+    const rows = rotationOf([blank, capped]);
+    expect(rows.map((row) => row.sector)).toEqual(["Meme", "AI"]);
+    expect(rows[0]).toMatchObject({ marketShare: 100, volumeShare: null });
+    expect(rows[1]).toMatchObject({ marketShare: null, volumeShare: 100 });
+  });
+
+  it("draws price paths without inventing a traded volume", () => {
+    const [token] = TOKENS;
+    expect(priceSeries(token).every((point) => point.volume === null)).toBe(true);
   });
 
   it("sectorsIn lists each sector once, sorted", () => {

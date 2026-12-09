@@ -15,7 +15,7 @@ import { formatMoneyCompact, orDash } from "@/lib/format";
 import { averageScore } from "@/lib/score";
 import { sectorsIn, sumKnown } from "@/lib/selectors";
 import { cn } from "@/lib/utils";
-import type { Sector, Token, TokenTier } from "@/lib/types";
+import type { ListToken, Sector, TokenTier } from "@/lib/types";
 
 type TierFilter = "all" | TokenTier;
 type RiskFilter = "all" | "low" | "medium" | "high";
@@ -34,7 +34,7 @@ const RISK_OPTIONS = [
   { value: "high", label: "High only" },
 ];
 
-export function ExplorerClient({ tokens: baseTokens }: { tokens: Token[] }) {
+export function ExplorerClient({ tokens: baseTokens }: { tokens: ListToken[] }) {
   const tokens = useScoredTokens(baseTokens);
   const sectors = useMemo(() => sectorsIn(tokens), [tokens]);
   const { preferences } = usePreferences();

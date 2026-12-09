@@ -12,7 +12,7 @@ import type { ResearchPickerToken, ResearchPrefill } from "@/components/research
 import { formatAgo, orDash, formatCompact } from "@/lib/format";
 import { RESEARCH_PROMPT_SUGGESTIONS } from "@/lib/mock/research";
 import { averageScore, scoreSortValue } from "@/lib/score";
-import type { ResearchRun, Token } from "@/lib/types";
+import type { ListToken, ResearchRun, Token } from "@/lib/types";
 import { compareNullable, hashString, seededRandom } from "@/lib/utils";
 
 /** Label used instead of a model name: no model produces the simulated runs. */
@@ -240,7 +240,7 @@ function RunCard({
 }
 
 /** The simulated dataset's research demo: runs are templated locally and never sent to a model. */
-function SimulatedResearch({ runs, tokens: baseTokens }: { runs: ResearchRun[]; tokens: Token[] }) {
+function SimulatedResearch({ runs, tokens: baseTokens }: { runs: ResearchRun[]; tokens: ListToken[] }) {
   const tokens = useScoredTokens(baseTokens);
   const { push } = useToast();
   const [history, setHistory] = useState<ResearchRun[]>(runs);
@@ -466,7 +466,7 @@ function SimulatedResearch({ runs, tokens: baseTokens }: { runs: ResearchRun[]; 
 }
 
 export type ResearchClientProps =
-  | { mode: "simulated"; runs: ResearchRun[]; tokens: Token[] }
+  | { mode: "simulated"; runs: ResearchRun[]; tokens: ListToken[] }
   | { mode: "live"; availability: ResearchAvailability; tokens: ResearchPickerToken[]; prefill: ResearchPrefill };
 
 export function ResearchClient(props: ResearchClientProps) {

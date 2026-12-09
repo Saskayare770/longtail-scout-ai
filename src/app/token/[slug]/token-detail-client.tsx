@@ -31,7 +31,7 @@ import {
 } from "@/lib/format";
 import { priceSeries } from "@/lib/selectors";
 import { cn } from "@/lib/utils";
-import type { ChartGranularity, Currency, ResearchRun, Sector, Token, Trade, TokenProfile } from "@/lib/types";
+import type { ChartGranularity, Currency, ListToken, ResearchRun, Sector, Token, Trade, TokenProfile } from "@/lib/types";
 
 const TABS = [
   { value: "overview", label: "Overview" },
@@ -74,7 +74,7 @@ export function TokenDetailClient({
 }: {
   token: Token;
   /** A few sector peers (not the whole sector). */
-  peers: Token[];
+  peers: ListToken[];
   /** Rank by market cap within the sector (0 = not in the tracked list). */
   rank: number;
   sectorSize: number;
