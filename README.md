@@ -261,7 +261,7 @@ Before going public: the per-visitor limits (token pages in `src/proxy.ts`, AI r
 1. Import the GitHub repository in Vercel. Before the first deploy, paste the contents of your `.env.local` into **Environment Variables** (Vercel accepts a pasted `.env` file). Leave out `AUTH_DEV_CODES`.
 2. **Storage → Turso**: create a database and connect it to the project. It sets `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN`, which the app reads.
 3. Set `SITE_URL` to the project's https address and redeploy.
-4. Alerts: Hobby cron jobs run at most daily, so `.github/workflows/alerts.yml` calls `GET /api/cron/alerts` every 5 minutes from GitHub Actions. Add the repository secret `CRON_SECRET` (same value as on Vercel) and the repository variable `ALERTS_SITE_URL` (the https address). `vercel.json` adds a daily Vercel cron as a backup (it also runs the database cleanup) and turns off preview builds for Dependabot branches, so they never run with the project's secrets.
+4. Alerts: Hobby cron jobs run at most daily, so something else must call `GET /api/cron/alerts` every 5 minutes with the header `Authorization: Bearer <CRON_SECRET>`. The live site uses a free [cron-job.org](https://cron-job.org) job. `.github/workflows/alerts.yml` does the same from GitHub Actions (repository secret `CRON_SECRET`, same value as on Vercel, and repository variable `ALERTS_SITE_URL`), but GitHub may start new schedules late or not at all. `vercel.json` adds a daily Vercel cron as a backup (it also runs the database cleanup) and turns off preview builds for Dependabot branches, so they never run with the project's secrets.
 
 ### Custom domain and search
 
