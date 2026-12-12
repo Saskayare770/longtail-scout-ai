@@ -36,16 +36,28 @@ function identitiesOf(tokens: PaletteToken[], source: DataSourceId): Identities 
   return new Map(tokens.map((token) => [token.id, { mint: token.mint, coingeckoId: token.mint ? null : token.id, source }]));
 }
 
+/** One identity map per loaded list, so every reader gets the same object until the list is replaced. */
+const identityMaps = new WeakMap<PaletteToken[], Identities>();
+
+function identitiesFor(tokens: PaletteToken[], source: DataSourceId): Identities {
+  let map = identityMaps.get(tokens);
+  if (!map) {
+    map = identitiesOf(tokens, source);
+    identityMaps.set(tokens, map);
+  }
+  return map;
+}
+
 /**
  * Mint addresses by token id, for screens whose payload leaves them out (the
- * Watchlist gets summary fields only). Loaded after the page renders, from the
- * same cached list the command palette uses; null until it arrives or if it fails.
+ * Watchlist and the AI research picker get summary fields only). Read from the
+ * same cached list the command palette uses, loaded after render when this tab
+ * has none yet (or an old one); null until it arrives, or if it fails. Pass
+ * null to load nothing.
  */
 export function useTokenIdentities(source: DataSourceId | null): Identities | null {
-  const [state, setState] = useState<{ source: DataSourceId; identities: Identities } | null>(() => {
-    const cached = source ? loadedLists.get(source) : undefined;
-    return source && cached ? { source, identities: identitiesOf(cached.tokens, source) } : null;
-  });
+  // Bumped when a load finishes, so the list it put in the cache is read.
+  const [, setLoads] = useState(0);
 
   useEffect(() => {
     if (!source) return;
@@ -53,8 +65,8 @@ export function useTokenIdentities(source: DataSourceId | null): Identities | nu
     if (cached && Date.now() - cached.at < PALETTE_TTL_MS) return;
     let active = true;
     loadPaletteTokens(source).then(
-      (tokens) => {
-        if (active) setState({ source, identities: identitiesOf(tokens, source) });
+      () => {
+        if (active) setLoads((count) => count + 1);
       },
       () => undefined,
     );
@@ -63,5 +75,7 @@ export function useTokenIdentities(source: DataSourceId | null): Identities | nu
     };
   }, [source]);
 
-  return state && state.source === source ? state.identities : null;
+  if (!source) return null;
+  const cached = loadedLists.get(source);
+  return cached ? identitiesFor(cached.tokens, source) : null;
 }

@@ -31,6 +31,23 @@ export const EMPTY_PREFILL: ResearchPrefill = { template: null, tokenIds: [], un
 
 export const TEMPLATE_ORDER: readonly AiTemplate[] = ["risk_review", "compare", "move_24h"];
 
+/** Solana mint addresses: base58, 32–44 characters (the server checks the same before any lookup). */
+const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const BASE58 = /^[1-9A-HJ-NP-Za-km-z]+$/;
+/** A mint prefix shorter than this would match many random addresses (every pump.fun mint ends in "pump"). */
+export const MINT_PREFIX_MIN = 6;
+
+/** A complete Solana mint address. */
+export function isMintAddress(text: string): boolean {
+  return SOLANA_ADDRESS.test(text.trim());
+}
+
+/** Could be a mint address or its start: worth loading the listed tokens' mints for. */
+export function mayBeMint(text: string): boolean {
+  const term = text.trim();
+  return term.length >= MINT_PREFIX_MIN && BASE58.test(term);
+}
+
 /** Same shape the API accepts for a token id. */
 const TOKEN_ID = /^[A-Za-z0-9._-]{1,80}$/;
 /** The most tokens any template takes; extra query-string ids are ignored. */
@@ -52,23 +69,32 @@ export function pickerList(tokens: ReadonlyArray<Pick<Token, "id" | "symbol" | "
   return out;
 }
 
-/** Ranks matches: exact symbol or id, then prefixes, then substrings; ties keep list order. */
+/**
+ * Ranks matches: exact symbol, id or mint address, then prefixes, then substrings;
+ * ties keep list order. `mints` (token id → mint) adds the listed coins' mint
+ * addresses: a whole address, or its first 6+ characters (case-sensitive,
+ * as base58 is). Tokens listed by their mint already match through their id.
+ */
 export function searchPickerTokens(
   list: readonly ResearchPickerToken[],
   query: string,
   limit = 8,
+  mints?: ReadonlyMap<string, string>,
 ): ResearchPickerToken[] {
-  const term = query.trim().toLowerCase().replace(/^\$/, "");
+  const raw = query.trim().replace(/^\$/, "");
+  const term = raw.toLowerCase();
   if (!term) return [];
+  const mintPrefix = mayBeMint(raw);
   const ranked: Array<{ token: ResearchPickerToken; rank: number; index: number }> = [];
   list.forEach((token, index) => {
     const symbol = token.symbol.toLowerCase();
     const name = token.name.toLowerCase();
     const id = token.id.toLowerCase();
+    const mint = mints?.get(token.id) ?? null;
     let rank: number;
-    if (symbol === term || id === term) rank = 0;
+    if (symbol === term || id === term || mint === raw) rank = 0;
     else if (symbol.startsWith(term)) rank = 1;
-    else if (name.startsWith(term) || id.startsWith(term)) rank = 2;
+    else if (name.startsWith(term) || id.startsWith(term) || (mintPrefix && mint !== null && mint.startsWith(raw))) rank = 2;
     else if (symbol.includes(term) || name.includes(term) || id.includes(term)) rank = 3;
     else return;
     ranked.push({ token, rank, index });
@@ -104,6 +130,16 @@ export function selectionProblem(template: AiTemplate, count: number): string | 
     return `${label} takes ${maxTokens === 1 ? "1 token" : `up to ${maxTokens} tokens`}: remove ${extra}.`;
   }
   return null;
+}
+
+/**
+ * The research URL that looks up a mint the picker list does not have, keeping
+ * the current template and picks (the page resolves one unlisted token per view).
+ */
+export function lookupHref(template: AiTemplate, selected: readonly string[], address: string): string {
+  const max = AI_TEMPLATES[template].maxTokens;
+  const ids = max === 1 ? [address] : [...selected.filter((id) => id !== address), address].slice(-max);
+  return `/research?${new URLSearchParams({ template, tokens: ids.join(",") }).toString()}`;
 }
 
 /** "1 token" / "2–5 tokens" */

@@ -11,6 +11,7 @@ import {
   LANGUAGE_OPTIONS,
   TEMPLATE_ORDER,
   addSelection,
+  lookupHref,
   selectionProblem,
   tokenRule,
   type ResearchPickerToken,
@@ -135,6 +136,9 @@ export function ResearchComposer({
               onRemove={(id) => setSelected((current) => current.filter((item) => item !== id))}
               disabled={running !== null}
               describedBy={ruleId}
+              // AI research runs on live data only.
+              source="coingecko"
+              lookupHref={(address) => lookupHref(template, selected, address)}
             />
             <p id={ruleId} className={cn("mt-1.5 text-[10.5px] leading-relaxed", tooMany ? "text-amber" : "text-dim")}>
               {problem ?? `${selected.length} of ${rules.maxTokens === 1 ? "1" : `up to ${rules.maxTokens}`} selected · ready to run.`}

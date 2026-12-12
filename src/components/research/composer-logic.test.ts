@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   addSelection,
   findPickerToken,
+  isMintAddress,
+  lookupHref,
+  mayBeMint,
   pickerList,
   requestedTokenIds,
   resolvePrefill,
@@ -19,6 +22,42 @@ describe("searchPickerTokens", () => {
     expect(searchPickerTokens(PICKER_TOKENS, "omega-coin").map((token) => token.symbol)).toEqual(["OMG"]);
     expect(searchPickerTokens(PICKER_TOKENS, "   ")).toEqual([]);
     expect(searchPickerTokens(PICKER_TOKENS, "nothing-like-this")).toEqual([]);
+  });
+
+  it("finds listed coins by their mint address, whole or by its start", () => {
+    const ZETA_MINT = "ZetaMint9kQ3vXwR7pLmN2bYcT5hJ8aF4dS6gH1eW";
+    const PUMP_MINT = "Abc9kQ3vXwR7pLmN2bYcT5hJ8aF4dS6gH1eWpump";
+    const mints = new Map([
+      ["zeta-test", ZETA_MINT],
+      ["omega-coin", PUMP_MINT],
+    ]);
+    expect(searchPickerTokens(PICKER_TOKENS, ZETA_MINT, 8, mints).map((token) => token.id)).toEqual(["zeta-test"]);
+    expect(searchPickerTokens(PICKER_TOKENS, `  ${ZETA_MINT} `, 8, mints)[0].id).toBe("zeta-test");
+    expect(searchPickerTokens(PICKER_TOKENS, "ZetaMint9k", 8, mints)[0].id).toBe("zeta-test");
+    // Base58 is case-sensitive, and short or trailing fragments ("pump") match no mint.
+    expect(searchPickerTokens(PICKER_TOKENS, "zetamint9k", 8, mints)).toEqual([]);
+    expect(searchPickerTokens(PICKER_TOKENS, "pump", 8, mints)).toEqual([]);
+    expect(searchPickerTokens(PICKER_TOKENS, "Abc9k", 8, mints)).toEqual([]);
+    // Without the mints the address finds nothing; tokens listed by mint match through their id.
+    expect(searchPickerTokens(PICKER_TOKENS, ZETA_MINT)).toEqual([]);
+    expect(searchPickerTokens(PICKER_TOKENS, "DupMint1111", 8)[0].symbol).toBe("DUP");
+  });
+
+  it("tells whole addresses from fragments worth loading mints for", () => {
+    expect(isMintAddress("So11111111111111111111111111111111111111112")).toBe(true);
+    expect(isMintAddress(" So11111111111111111111111111111111111111112 ")).toBe(true);
+    expect(isMintAddress("So111")).toBe(false);
+    expect(isMintAddress("0x1234567890abcdef1234567890abcdef12345678")).toBe(false);
+    expect(mayBeMint("So1111")).toBe(true);
+    expect(mayBeMint("bonk")).toBe(false);
+    expect(mayBeMint("omega-coin")).toBe(false);
+  });
+
+  it("builds the lookup link with the template and the current picks", () => {
+    const mint = "So11111111111111111111111111111111111111112";
+    expect(lookupHref("risk_review", ["zeta-test"], mint)).toBe(`/research?template=risk_review&tokens=${mint}`);
+    expect(lookupHref("compare", ["zeta-test", "omega-coin"], mint)).toBe(`/research?template=compare&tokens=zeta-test%2Comega-coin%2C${mint}`);
+    expect(new URLSearchParams(lookupHref("compare", [mint], mint).split("?")[1]).get("tokens")).toBe(mint);
   });
 
   it("respects the result limit", () => {
