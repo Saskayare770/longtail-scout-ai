@@ -124,6 +124,31 @@ export function largestCoins<T extends Pick<Token, "metrics">>(tokens: readonly 
     .slice(0, count);
 }
 
+/** Trading a token needs before its 24h move counts as a mover: a few dollars of volume can move a price 300%. */
+export const MOVER_MIN_VOLUME = 50_000;
+export const MOVER_MIN_LIQUIDITY = 25_000;
+
+/**
+ * The biggest 24h moves up ("up") or down ("down") among tokens with real trading: at least
+ * MOVER_MIN_VOLUME of 24h volume and MOVER_MIN_LIQUIDITY of liquidity. Unknown volume, liquidity
+ * or change leaves a token out, because the floor cannot be checked.
+ */
+export function topMovers<T extends Pick<Token, "metrics">>(tokens: readonly T[], direction: "up" | "down", count: number): T[] {
+  return tokens
+    .filter(({ metrics }) => {
+      const { change24h, volume24h, liquidity } = metrics;
+      return (
+        change24h !== null &&
+        volume24h !== null &&
+        volume24h >= MOVER_MIN_VOLUME &&
+        liquidity !== null &&
+        liquidity >= MOVER_MIN_LIQUIDITY
+      );
+    })
+    .sort((a, b) => compareNullable(a.metrics.change24h, b.metrics.change24h, direction === "up" ? "desc" : "asc"))
+    .slice(0, count);
+}
+
 /** Threshold checks a token could not be verified against (its value is missing). */
 export function unverifiedChecks(
   token: Pick<Token, "metrics">,

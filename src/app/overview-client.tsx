@@ -24,8 +24,8 @@ import { usePreferences } from "@/components/providers/preferences-provider";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { useScoredTokens } from "@/components/providers/use-scored-tokens";
 import { averageScore, scoreSortValue } from "@/lib/score";
-import { largestCoins, scannerPicks, sectorsIn, unverifiedChecks } from "@/lib/selectors";
-import { cn, compareNullable } from "@/lib/utils";
+import { largestCoins, scannerPicks, sectorsIn, topMovers, unverifiedChecks } from "@/lib/selectors";
+import { cn } from "@/lib/utils";
 import type { ChartGranularity, MarketSnapshot, NewListing, ResearchRun, Signal, SolanaNetworkStatus } from "@/lib/types";
 import { unpackOverview, type PackedOverview } from "@/lib/data/wire";
 
@@ -84,14 +84,9 @@ export function OverviewClient({
     ? market.capSeriesLabel
     : `${metric === "cap" ? "SOL price" : "SOL 24h volume"} (${preferences.currency})`;
 
-  const movers = useMemo(
-    () => tokens.filter((token) => token.metrics.change24h !== null).sort((a, b) => compareNullable(a.metrics.change24h, b.metrics.change24h)).slice(0, 4),
-    [tokens],
-  );
-  const laggards = useMemo(
-    () => tokens.filter((token) => token.metrics.change24h !== null).sort((a, b) => compareNullable(a.metrics.change24h, b.metrics.change24h, "asc")).slice(0, 3),
-    [tokens],
-  );
+  // Thinly traded tokens are left out: a few dollars of volume can move a price by hundreds of percent.
+  const movers = useMemo(() => topMovers(tokens, "up", 4), [tokens]);
+  const laggards = useMemo(() => topMovers(tokens, "down", 3), [tokens]);
 
   // Ranked like the Scanner (best score first) before cutting, or the biggest coins that pass would fill the card.
   const scannerHighlights = useMemo(() => scannerPicks(tokens, preferences.scanner, 6), [tokens, preferences.scanner]);
@@ -386,7 +381,7 @@ export function OverviewClient({
         <div className="flex min-w-0 flex-col gap-2.5">
           <Card>
             <div className="p-3.5">
-              <CardHeader title="Top movers" hint="24h price change" />
+              <CardHeader title="Top movers" hint="24h price change · thinly traded tokens left out" />
               <ul className="mt-2 divide-y divide-line/60">
                 {movers.map((token) => (
                   <li key={token.id}>
@@ -422,7 +417,7 @@ export function OverviewClient({
           </Card>
           <Card>
             <div className="p-3.5">
-              <CardHeader title="Under pressure" hint="Weakest 24h performance" />
+              <CardHeader title="Under pressure" hint="Weakest 24h performance · thinly traded tokens left out" />
               <ul className="mt-2 divide-y divide-line/60">
                 {laggards.map((token) => (
                   <li key={token.id}>

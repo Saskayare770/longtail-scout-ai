@@ -9,6 +9,7 @@ import {
   resolvePrefill,
   toPickerToken,
   type ResearchPickerToken,
+  type UnmatchedReason,
 } from "@/components/research/composer-logic";
 import { researchAvailability } from "@/lib/ai/service";
 import { getDataSource } from "@/lib/data/resolve";
@@ -48,11 +49,23 @@ export default async function ResearchPage({ searchParams }: { searchParams: Pro
   const missing = requested.filter((id) => findPickerToken(id, tokens) === null).slice(0, 1);
   // Requested id → the id the token is listed under (a mint may resolve to a CoinGecko coin id).
   const aliases = new Map<string, string>();
+  // How a lookup ended when it found nothing, so the page can say why the token was not selected.
+  const lookups = new Map<string, Exclude<UnmatchedReason, "not_looked_up">>();
   if (missing.length > 0) {
-    const found = await Promise.all(missing.map((id) => provider.getToken(id).catch(() => null)));
+    const found = await Promise.all(
+      missing.map((id) =>
+        provider.getToken(id).then(
+          (token) => token ?? ("not_found" as const),
+          () => "unavailable" as const,
+        ),
+      ),
+    );
     const extra: ResearchPickerToken[] = [];
     found.forEach((token, index) => {
-      if (!token) return;
+      if (typeof token === "string") {
+        lookups.set(missing[index], token);
+        return;
+      }
       aliases.set(missing[index], token.id);
       extra.push(toPickerToken(token));
     });
@@ -63,6 +76,7 @@ export default async function ResearchPage({ searchParams }: { searchParams: Pro
     params.template,
     requested.map((id) => aliases.get(id) ?? id),
     tokens,
+    lookups,
   );
   return <ResearchClient mode="live" availability={availability} tokens={tokens} prefill={prefill} />;
 }

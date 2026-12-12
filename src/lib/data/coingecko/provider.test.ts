@@ -42,6 +42,10 @@ interface FakeOptions {
   newPoolsAt?: () => number;
   /** Sector pages ("category:page") that fail. */
   failingSectorPages?: Set<string>;
+  /** When the /coins/bonk answer was produced, by request options (a cached copy can be old). */
+  detailAt?: (options?: RequestOptions) => number;
+  /** The /coins/bonk request without the cache fails. */
+  uncachedDetailFails?: boolean;
 }
 
 function fakeCoinGecko(options: FakeOptions = {}) {
@@ -73,6 +77,28 @@ function fakeCoinGecko(options: FakeOptions = {}) {
         throw new CoinGeckoError("upstream", `CoinGecko server error 502 (${key})`);
       }
       return { data: query?.category === "solana-meme-coins" && query.page === 1 ? [{ id: "bonk" }] : [], fetchedAt: at() };
+    }
+    if (path === "/coins/bonk") {
+      if (options.uncachedDetailFails && requestOptions?.revalidateSeconds === 0) {
+        const { CoinGeckoError } = await import("@/lib/data/coingecko/client");
+        throw new CoinGeckoError("timeout", "CoinGecko did not answer in time");
+      }
+      const producedAt = options.detailAt?.(requestOptions) ?? Date.now();
+      return {
+        data: {
+          id: "bonk",
+          symbol: "bonk",
+          name: "Bonk",
+          platforms: { solana: MINT_BONK },
+          market_data: {
+            current_price: { usd: producedAt === Date.now() ? 0.00003 : 0.00002 },
+            market_cap: { usd: 1_500_000_000 },
+            total_volume: { usd: 120_000_000 },
+            last_updated: iso(producedAt),
+          },
+        },
+        fetchedAt: iso(producedAt),
+      };
     }
     if (path === "/coins/list") return { data: [{ id: "bonk", platforms: { solana: MINT_BONK } }], fetchedAt: at() };
     if (path === "/simple/price") return { data: { solana: { usd: 180, usd_24h_change: 1.5 } }, fetchedAt: at(options.solPriceAt) };
@@ -300,6 +326,38 @@ describe("token pages", () => {
     expect(trades?.options).toMatchObject({ revalidateSeconds: 600, maxRetries: 1 });
     expect(trades?.options?.deadline).toBeGreaterThan(NOW);
     expect(trades?.options?.deadline).toBeLessThanOrEqual(NOW + 25_000);
+  });
+});
+
+describe("old cached coin answers", () => {
+  const HOUR = 3_600_000;
+  const detailCalls = (cg: ReturnType<typeof fakeCoinGecko>) => cg.calls.filter((call) => call.path === "/coins/bonk");
+
+  it("asks again without the cache when the cached copy is over twice its lifetime old", async () => {
+    // The cached copy is 5 hours old; an uncached request answers with a current one.
+    const cg = fakeCoinGecko({ detailAt: (options) => (options?.revalidateSeconds === 0 ? Date.now() : Date.now() - 5 * HOUR) });
+    const provider = await loadProvider(cg);
+    const token = await provider.getToken("bonk");
+    expect(detailCalls(cg).map((call) => call.options?.revalidateSeconds)).toEqual([600, 0]);
+    expect(token?.metrics.price).toBe(0.00003);
+    expect(token?.score.scoredAt).toBe(iso(NOW));
+  });
+
+  it("keeps a copy within twice its lifetime without another call", async () => {
+    const cg = fakeCoinGecko({ detailAt: () => Date.now() - 15 * 60_000 });
+    const provider = await loadProvider(cg);
+    const token = await provider.getToken("bonk");
+    expect(detailCalls(cg)).toHaveLength(1);
+    expect(token?.metrics.price).toBe(0.00002);
+  });
+
+  it("keeps the old copy, with its own time, when the uncached request fails", async () => {
+    const cg = fakeCoinGecko({ detailAt: () => Date.now() - 5 * HOUR, uncachedDetailFails: true });
+    const provider = await loadProvider(cg);
+    const token = await provider.getToken("bonk");
+    expect(detailCalls(cg)).toHaveLength(2);
+    expect(token?.metrics.price).toBe(0.00002);
+    expect(token?.score.scoredAt).toBe(iso(NOW - 5 * HOUR));
   });
 });
 

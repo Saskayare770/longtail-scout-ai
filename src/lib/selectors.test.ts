@@ -3,6 +3,8 @@ import {
   filterLongtail,
   isPegged,
   largestCoins,
+  MOVER_MIN_LIQUIDITY,
+  MOVER_MIN_VOLUME,
   priceSeries,
   resample,
   rotationOf,
@@ -10,6 +12,7 @@ import {
   sectorChange,
   sectorsIn,
   sumKnown,
+  topMovers,
   unverifiedChecks,
 } from "@/lib/selectors";
 import { MOCK_MARKET, marketWindow } from "@/lib/mock/market";
@@ -134,6 +137,21 @@ describe("Overview picks", () => {
     ];
     expect(largestCoins(tokens, 5).map((token) => token.id)).toEqual([d.id, a.id]);
     expect(largestCoins(tokens, 1)).toHaveLength(1);
+  });
+
+  it("ranks movers only among tokens with real trading, unknown figures left out", () => {
+    const [a, b, c, d, e, f] = TOKENS;
+    const traded = { volume24h: MOVER_MIN_VOLUME, liquidity: MOVER_MIN_LIQUIDITY };
+    const tokens = [
+      withMetrics(a, { ...traded, change24h: 40 }),
+      withMetrics(b, { ...traded, change24h: -30 }),
+      withMetrics(c, { volume24h: 13, liquidity: 0, change24h: 250 }), // a few dollars moved the price
+      withMetrics(d, { volume24h: 5e6, liquidity: null, change24h: 900 }), // liquidity unknown
+      withMetrics(e, { ...traded, change24h: null }),
+      withMetrics(f, { volume24h: 2e6, liquidity: 4e5, change24h: 12 }),
+    ];
+    expect(topMovers(tokens, "up", 4).map((token) => token.id)).toEqual([a.id, f.id, b.id]);
+    expect(topMovers(tokens, "down", 1).map((token) => token.id)).toEqual([b.id]);
   });
 });
 

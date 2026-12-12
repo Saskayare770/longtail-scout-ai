@@ -8,6 +8,7 @@ import {
   pickerList,
   requestedTokenIds,
   resolvePrefill,
+  unmatchedNotes,
   searchPickerTokens,
   selectionProblem,
   tokenRule,
@@ -117,8 +118,12 @@ describe("prefill from the URL", () => {
     expect(resolvePrefill("compare", "zeta-test,omg,missing-coin", PICKER_TOKENS)).toEqual({
       template: "compare",
       tokenIds: ["zeta-test", "omega-coin"],
-      unmatched: ["missing-coin"],
+      unmatched: [{ id: "missing-coin", reason: "not_looked_up" }],
     });
+    // The server's lookup outcome decides the reason.
+    expect(resolvePrefill("compare", "zeta-test,missing-coin", PICKER_TOKENS, new Map([["missing-coin", "not_found"]])).unmatched).toEqual([
+      { id: "missing-coin", reason: "not_found" },
+    ]);
     // Unknown template: inferred from the number of tokens.
     expect(resolvePrefill("price_target", "zeta-test,omg", PICKER_TOKENS).template).toBe("compare");
     expect(resolvePrefill(undefined, "omg", PICKER_TOKENS).template).toBe("risk_review");
@@ -127,6 +132,25 @@ describe("prefill from the URL", () => {
     expect(resolvePrefill("move_24h", "zeta-test,omg", PICKER_TOKENS).tokenIds).toEqual(["zeta-test"]);
     // The same token twice (id and symbol) is selected once.
     expect(resolvePrefill("compare", "zeta-test,ZETA", PICKER_TOKENS).tokenIds).toEqual(["zeta-test"]);
+  });
+
+  it("says why each requested token was not selected", () => {
+    const address = "9puiEx7Rc4nqUtMnAchDYexhWh2vNadSMSGKimoypump";
+    const notes = unmatchedNotes(
+      [
+        { id: address, reason: "not_found" },
+        { id: "slow-coin", reason: "unavailable" },
+        { id: "second-coin", reason: "not_looked_up" },
+        { id: "third-coin", reason: "not_looked_up" },
+      ],
+      (id) => (id === address ? "9pui…pump" : id),
+    );
+    expect(notes).toEqual([
+      "No token found for 9pui…pump: neither the tracked list nor the market data knows it, so it was not selected.",
+      "slow-coin could not be looked up right now, so it was not selected. Try again in a minute.",
+      "Not selected: second-coin, third-coin. Only one token outside the tracked list is looked up at a time.",
+    ]);
+    expect(unmatchedNotes([])).toEqual([]);
   });
 
   it("builds a light, de-duplicated picker list", () => {

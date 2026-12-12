@@ -19,12 +19,18 @@ export interface ResearchPickerToken {
   sector: Sector;
 }
 
+/**
+ * Why a requested token was not selected: the lookup found no token, the lookup failed (outage, limit),
+ * or it was not looked up at all (one token outside the tracked list per page view).
+ */
+export type UnmatchedReason = "not_found" | "unavailable" | "not_looked_up";
+
 /** What the research page was opened with (?template=…&tokens=…), already checked against the picker list. */
 export interface ResearchPrefill {
   template: AiTemplate | null;
   tokenIds: string[];
-  /** Requested tokens that are not in the picker list (shown so the user knows they were dropped). */
-  unmatched: string[];
+  /** Requested tokens that are not in the picker list, with the reason (shown so the user knows they were dropped). */
+  unmatched: Array<{ id: string; reason: UnmatchedReason }>;
 }
 
 export const EMPTY_PREFILL: ResearchPrefill = { template: null, tokenIds: [], unmatched: [] };
@@ -143,6 +149,23 @@ export function listedIdFor(list: readonly ResearchPickerToken[], address: strin
   return list.find((token) => mints.get(token.id) === address)?.id ?? null;
 }
 
+/** Plain words for the requested tokens that were not selected, one sentence per reason. */
+export function unmatchedNotes(unmatched: ResearchPrefill["unmatched"], label: (id: string) => string = (id) => id): string[] {
+  const of = (reason: UnmatchedReason) =>
+    unmatched
+      .filter((item) => item.reason === reason)
+      .map((item) => label(item.id))
+      .join(", ");
+  const notes: string[] = [];
+  const notFound = of("not_found");
+  if (notFound) notes.push(`No token found for ${notFound}: neither the tracked list nor the market data knows it, so it was not selected.`);
+  const unavailable = of("unavailable");
+  if (unavailable) notes.push(`${unavailable} could not be looked up right now, so it was not selected. Try again in a minute.`);
+  const skipped = of("not_looked_up");
+  if (skipped) notes.push(`Not selected: ${skipped}. Only one token outside the tracked list is looked up at a time.`);
+  return notes;
+}
+
 /** "1 token" / "2–5 tokens" */
 export function tokenRule(template: AiTemplate): string {
   const { minTokens, maxTokens } = AI_TEMPLATES[template];
@@ -175,18 +198,22 @@ export function findPickerToken(raw: string, list: readonly ResearchPickerToken[
   return bySymbol.length === 1 ? bySymbol[0] : null;
 }
 
-/** Validates ?template= and ?tokens= against the templates and the picker list. */
+/**
+ * Validates ?template= and ?tokens= against the templates and the picker list. `lookups` holds the
+ * outcome of the server's lookups for requested ids outside the list; any other miss was not looked up.
+ */
 export function resolvePrefill(
   rawTemplate: string | string[] | undefined,
   rawTokens: string | string[] | undefined,
   list: readonly ResearchPickerToken[],
+  lookups: ReadonlyMap<string, Exclude<UnmatchedReason, "not_looked_up">> = new Map(),
 ): ResearchPrefill {
   const requested = requestedTokenIds(rawTokens);
   const tokenIds: string[] = [];
-  const unmatched: string[] = [];
+  const unmatched: ResearchPrefill["unmatched"] = [];
   for (const raw of requested) {
     const token = findPickerToken(raw, list);
-    if (!token) unmatched.push(raw);
+    if (!token) unmatched.push({ id: raw, reason: lookups.get(raw) ?? "not_looked_up" });
     else if (!tokenIds.includes(token.id)) tokenIds.push(token.id);
   }
   const templateParam = Array.isArray(rawTemplate) ? rawTemplate[0] : rawTemplate;

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { PageIntro } from "@/components/ui/page-intro";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -11,7 +11,7 @@ import { TokenMark, ScorePill, changeTone, trendColor } from "@/components/marke
 import { Sparkline } from "@/components/ui/sparkline";
 import { IssuerChip, MintLine, SharedSymbolBadge } from "@/components/market/token-identity";
 import { useTokenIdentities } from "@/components/layout/palette-tokens";
-import { symbolCounts, symbolKey, tokenizedAsset } from "@/lib/identity";
+import { symbolKey, tokenizedAsset } from "@/lib/identity";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { useSessionUser } from "@/components/providers/session-provider";
@@ -33,8 +33,64 @@ import {
   shortAddress,
 } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { Currency, TokenSummary, WatchItem } from "@/lib/types";
-import { unpackOverview, type PackedOverview } from "@/lib/data/wire";
+import type { Currency, DataSourceId, OverviewToken, TokenSummary, WatchItem } from "@/lib/types";
+import { unpackOverview } from "@/lib/data/wire";
+import type { WatchedTokens } from "@/lib/data/watched";
+
+/** Figures for the saved ids that were asked for (`asked`), as the server returned them. */
+interface LoadedTokens {
+  asked: ReadonlySet<string>;
+  tokens: OverviewToken[];
+  symbols: ReadonlyMap<string, number>;
+}
+
+const NO_TOKENS: OverviewToken[] = [];
+const NO_SYMBOLS: ReadonlyMap<string, number> = new Map();
+
+/**
+ * The saved tokens' figures, loaded once the stored watchlist is read: only those tokens travel, not
+ * the whole list. Asks again when a saved id appears that was not asked for (another device synced
+ * one in); removing a token needs no new request.
+ */
+function useWatchedTokens(source: DataSourceId, ids: readonly string[], ready: boolean) {
+  const [loaded, setLoaded] = useState<LoadedTokens | null>(null);
+  const [failedFor, setFailedFor] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const key = ids.join(",");
+  const covered = loaded !== null && ids.every((id) => loaded.asked.has(id));
+
+  useEffect(() => {
+    if (!ready || ids.length === 0 || covered) return;
+    const controller = new AbortController();
+    fetch("/api/watchlist/tokens", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ source, ids }),
+      signal: controller.signal,
+    })
+      .then((response) => (response.ok ? (response.json() as Promise<WatchedTokens>) : Promise.reject(new Error(String(response.status)))))
+      .then((body) => {
+        setLoaded({ asked: new Set(ids), tokens: unpackOverview(body.packed), symbols: new Map(Object.entries(body.symbols)) });
+        setFailedFor(null);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailedFor(key);
+      });
+    return () => controller.abort();
+  }, [ready, ids, key, covered, source, attempt]);
+
+  const status: "loading" | "ready" | "error" =
+    ids.length === 0 || covered ? "ready" : failedFor === key ? "error" : "loading";
+  return {
+    tokens: loaded?.tokens ?? NO_TOKENS,
+    symbols: loaded?.symbols ?? NO_SYMBOLS,
+    status,
+    retry: () => {
+      setFailedFor(null);
+      setAttempt((count) => count + 1);
+    },
+  };
+}
 
 /**
  * A stored USD threshold, shown in the display currency as plain decimals
@@ -126,14 +182,19 @@ function ThresholdField({
   );
 }
 
-export function WatchlistClient({ packed }: { packed: PackedOverview }) {
-  const baseTokens = useMemo(() => unpackOverview(packed), [packed]);
-  const tokens = useScoredTokens(baseTokens);
-  // Counted over every listed token, so a watched token is flagged when another one shares its symbol.
-  const sharedSymbols = useMemo(() => symbolCounts(tokens), [tokens]);
-  // The summary payload has no mints; they load after render from the cached command-palette list.
-  const identities = useTokenIdentities(baseTokens[0]?.source ?? null);
+export function WatchlistClient({ source }: { source: DataSourceId }) {
   const { items, remove, updateItem, ready } = useWatchlist();
+  // Sorted and joined first, so typing a note (a new items array) does not start another request.
+  const idKey = useMemo(() => [...new Set(items.map((item) => item.tokenId))].sort().join(","), [items]);
+  const ids = useMemo(() => (idKey ? idKey.split(",") : []), [idKey]);
+  const watched = useWatchedTokens(source, ids, ready);
+  const tokens = useScoredTokens(watched.tokens);
+  // Counted by the server over every listed token, so a watched token is flagged when another one shares its symbol.
+  const sharedSymbols = watched.symbols;
+  // The summary payload has no mints; they load after render from the cached command-palette list.
+  const identities = useTokenIdentities(source);
+  const loading = watched.status === "loading";
+  const failed = watched.status === "error";
   const signedIn = useSessionUser() !== null;
   const { preferences } = usePreferences();
   const { push } = useToast();
@@ -171,6 +232,8 @@ export function WatchlistClient({ packed }: { packed: PackedOverview }) {
   const emptyMessage =
     items.length === 0
       ? "Nothing saved yet."
+      : failed
+        ? "Figures for your saved tokens could not be loaded right now."
       : filtering
         ? unresolved.length > 0
           ? "No saved tokens in the current list match that filter."
@@ -179,6 +242,8 @@ export function WatchlistClient({ packed }: { packed: PackedOverview }) {
   const emptyHint =
     items.length === 0
       ? "Use the star on any token row to add it here."
+      : failed
+        ? "Your saved tokens, notes and levels are safe. Try again in a moment."
       : filtering
         ? "Clear the filter to see everything you saved."
         : "They are listed under “Not in the current list” below.";
@@ -196,7 +261,7 @@ export function WatchlistClient({ packed }: { packed: PackedOverview }) {
         actions={
           <>
             <Badge tone="outline" size="sm" mono>
-              {items.length === resolvedCount
+              {items.length === resolvedCount || watched.status !== "ready"
                 ? `${items.length} saved`
                 : `${items.length} saved · ${resolvedCount} in the current list`}
             </Badge>
@@ -249,7 +314,7 @@ export function WatchlistClient({ packed }: { packed: PackedOverview }) {
           </div>
         </div>
 
-        {!ready ? (
+        {!ready || (loading && rows.length === 0) ? (
           <div className="space-y-2 p-3.5">
             {Array.from({ length: 4 }).map((_, index) => (
               <div key={index} className="h-14 animate-pulse rounded-lg bg-glass/[0.03]" />
@@ -259,7 +324,11 @@ export function WatchlistClient({ packed }: { packed: PackedOverview }) {
           <div className="flex flex-col items-center gap-2 py-16 text-center">
             <p className="text-[12.5px] text-muted">{emptyMessage}</p>
             <p className="text-[10.5px] text-dim">{emptyHint}</p>
-            {filtering ? (
+            {failed ? (
+              <Button size="sm" variant="secondary" className="mt-1" onClick={watched.retry}>
+                Try again
+              </Button>
+            ) : filtering ? (
               <Button size="sm" variant="secondary" className="mt-1" onClick={() => setQuery("")}>
                 Clear filter
               </Button>
@@ -391,7 +460,7 @@ export function WatchlistClient({ packed }: { packed: PackedOverview }) {
         )}
       </Card>
 
-      {ready && unresolved.length > 0 ? (
+      {ready && watched.status === "ready" && unresolved.length > 0 ? (
         <Card>
           <div className="border-b border-line p-3.5">
             <CardHeader

@@ -11,11 +11,14 @@ import {
   LANGUAGE_OPTIONS,
   TEMPLATE_ORDER,
   addSelection,
+  isMintAddress,
   selectionProblem,
   tokenRule,
+  unmatchedNotes,
   type ResearchPickerToken,
   type ResearchPrefill,
 } from "@/components/research/composer-logic";
+import { shortAddress } from "@/lib/format";
 import { retryHint } from "@/components/research/run-guard";
 import { AI_QUESTION_MAX, AI_TEMPLATES, type AiLanguage, type AiResearchRequest, type AiTemplate } from "@/lib/ai/types";
 import { cn } from "@/lib/utils";
@@ -141,11 +144,11 @@ export function ResearchComposer({
             <p id={ruleId} className={cn("mt-1.5 text-[10.5px] leading-relaxed", tooMany ? "text-amber" : "text-dim")}>
               {problem ?? `${selected.length} of ${rules.maxTokens === 1 ? "1" : `up to ${rules.maxTokens}`} selected · ready to run.`}
             </p>
-            {prefill.unmatched.length > 0 ? (
-              <p className="mt-1 text-[10.5px] leading-relaxed text-amber">
-                Not in the tracked token list, so not selected: {prefill.unmatched.join(", ")}
+            {unmatchedNotes(prefill.unmatched, (id) => (isMintAddress(id) ? shortAddress(id) : id)).map((note) => (
+              <p key={note} className="mt-1 text-[10.5px] leading-relaxed text-amber">
+                {note}
               </p>
-            ) : null}
+            ))}
           </Field>
 
           <Field label="Question (optional)" htmlFor={questionId}>

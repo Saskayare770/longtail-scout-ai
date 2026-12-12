@@ -36,8 +36,10 @@ const SECTIONS: LegalSection[] = [
       <>
         <p>
           <strong>Without an account:</strong> your preferences, watchlist and AI research history are kept in your
-          browser&apos;s local storage, not on our servers. Our servers keep nothing else about you except the short-lived
-          sign-in and abuse-protection records described below.
+          browser&apos;s local storage, not on our servers. To show figures for your saved tokens, the Watchlist page sends
+          their token ids (not your notes or price levels) to our server, which looks them up in the public token list and
+          does not keep them. Our servers keep nothing else about you except the short-lived sign-in and abuse-protection
+          records described below.
         </p>
         <p>
           <strong>While you sign in</strong> (with or without an account, even if you never finish): when we send you a
@@ -227,7 +229,7 @@ export default function PrivacyPage() {
     <LegalPage
       eyebrow="Legal"
       title="Privacy Policy"
-      updated="9 December 2026"
+      updated="13 December 2026"
       intro={
         <p>
           This policy explains what Longtail Scout AI (&quot;the service&quot;, &quot;we&quot;) stores when you use this site,
@@ -239,6 +241,8 @@ export default function PrivacyPage() {
       somaliSummary={
         <p>
           Account la&apos;aan, settings-kaaga, watchlist-kaaga iyo research-kaagu waxay ku jiraan browser-kaaga oo keliya.
+          Bogga Watchlist-ku wuxuu server-ka u diraa id-yada token-yada aad kaydsatay (ma aha qoraalladaada ama heerarka
+          qiimaha) si tirooyinkooda loo soo saaro; server-ku ma kaydiyo.
           Marka aad codsato code gelitaan (sign-in), waxaan kaydinaa email-ka aad qortay (ma aha hash) iyo hash code-ka ah,
           ilaa la isticmaalo ama 10 daqiiqo; wallet-ka: cinwaanka wallet-ka iyo fariinta la saxiixayo, 5 daqiiqo. Tani waxay
           dhacdaa xitaa haddii aadan dhammaystirin gelitaanka; kadib si toos ah ayaa loo tirtiraa, inta badan daqiiqado gudahood,

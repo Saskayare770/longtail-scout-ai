@@ -3,7 +3,14 @@ import "server-only";
 import { unstable_cache } from "next/cache";
 import { after } from "next/server";
 import { cache } from "react";
-import { CoinGeckoError, withBudget, type BudgetedClient, type CoinGeckoClient } from "@/lib/data/coingecko/client";
+import {
+  CoinGeckoError,
+  withBudget,
+  type BudgetedClient,
+  type CoinGeckoClient,
+  type CoinGeckoResult,
+  type QueryValue,
+} from "@/lib/data/coingecko/client";
 import { coinGeckoPausedFor, guardClient } from "@/lib/data/coingecko/guard";
 import {
   coinChartWindows,
@@ -169,6 +176,27 @@ async function optional<T>(request: Promise<T>): Promise<T | null> {
     if (error instanceof CoinGeckoError) return null;
     throw error;
   }
+}
+
+/** A cached answer older than this many cache lifetimes is asked for again (see recentAnswer). */
+const STALE_AFTER_TTLS = 2;
+
+/**
+ * Next's fetch cache answers an expired entry with the old copy and refreshes it in the background, so the
+ * first visit to a coin nobody opened for hours showed hours-old prices (and AI research cited them). When
+ * the copy is older than twice its cache lifetime (by `fetchedAt`, when CoinGecko produced it), ask once
+ * more without the cache; if that fails (budget, pause, outage), keep the old copy, whose time is shown.
+ */
+async function recentAnswer<T>(
+  client: CoinGeckoClient,
+  path: string,
+  query: Record<string, QueryValue> | undefined,
+  revalidateSeconds: number,
+): Promise<CoinGeckoResult<T>> {
+  const cached = await client.get<T>(path, query, { revalidateSeconds });
+  const age = Date.now() - Date.parse(cached.fetchedAt);
+  if (!(age > revalidateSeconds * 1_000 * STALE_AFTER_TTLS)) return cached;
+  return (await optional(client.get<T>(path, query, { revalidateSeconds: 0 }))) ?? cached;
 }
 
 /** Keeps background work alive after the response (hosts like Vercel may otherwise suspend it). */
@@ -876,10 +904,11 @@ function chainMint(chain: SolanaChain | null, mint: string, page: BudgetedClient
 const loadTokenSnapshot = cache(async (client: CoinGeckoClient, address: string): Promise<LiveTokenSnapshot | null> => {
   if (!isSolanaAddress(address)) return null;
   try {
-    const response = await client.get<JsonData>(
+    const response = await recentAnswer<JsonData>(
+      client,
       `/onchain/networks/${NETWORK}/tokens/${address}`,
       { include: "top_pools" },
-      { revalidateSeconds: TTL.pools },
+      TTL.pools,
     );
     return snapshotFromTokenData(response.data, response.fetchedAt);
   } catch (error) {
@@ -902,10 +931,11 @@ async function loadOnChainFacts(client: CoinGeckoClient, address: string): Promi
 async function loadCoinDetail(client: CoinGeckoClient, page: BudgetedClient, id: string, chain: SolanaChain | null): Promise<Token | null> {
   let detailResponse;
   try {
-    detailResponse = await page.get<unknown>(
+    detailResponse = await recentAnswer<unknown>(
+      page,
       `/coins/${id}`,
       { localization: false, tickers: false, market_data: true, community_data: false, developer_data: false, sparkline: false },
-      { revalidateSeconds: TTL.coinDetail },
+      TTL.coinDetail,
     );
   } catch (error) {
     if (error instanceof CoinGeckoError && (error.kind === "not_found" || error.kind === "bad_request")) return null;
@@ -917,7 +947,7 @@ async function loadCoinDetail(client: CoinGeckoClient, page: BudgetedClient, id:
   const chartPath = `/coins/${id}/market_chart`;
   // No separate 1-day request: coinChartWindows takes the 24H window from the 7-day hourly series.
   const [day7, day90, onChain, sectorMap, mintAccount, facts] = await Promise.all([
-    optional(page.get<unknown>(chartPath, { vs_currency: "usd", days: 7 }, { revalidateSeconds: TTL.coinChartShort })),
+    optional(recentAnswer<unknown>(page, chartPath, { vs_currency: "usd", days: 7 }, TTL.coinChartShort)),
     optional(page.get<unknown>(chartPath, { vs_currency: "usd", days: 90, interval: "daily" }, { revalidateSeconds: TTL.coinChartLong })),
     detail.mint ? loadOnChainFacts(page, detail.mint) : Promise.resolve(null),
     dailySectorMap(client, Math.min(1_500, timeLeft(page))),

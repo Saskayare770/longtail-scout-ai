@@ -49,10 +49,10 @@ function pick(query: string) {
 
 describe("ResearchComposer", () => {
   it("starts from the URL prefill and runs with the chosen inputs", () => {
-    const { onRun } = setup({ prefill: { template: "risk_review", tokenIds: ["zeta-test"], unmatched: ["gone-coin"] } });
+    const { onRun } = setup({ prefill: { template: "risk_review", tokenIds: ["zeta-test"], unmatched: [{ id: "gone-coin", reason: "not_found" }] } });
     expect(screen.getByRole("radio", { name: "Risk review" }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByRole("button", { name: "Remove ZETA" })).toBeTruthy();
-    expect(screen.getByText(/not selected: gone-coin/)).toBeTruthy();
+    expect(screen.getByText(/No token found for gone-coin/)).toBeTruthy();
 
     fireEvent.change(screen.getByRole("textbox", { name: "Question (optional)" }), { target: { value: "  Is depth enough?  " } });
     fireEvent.click(screen.getByRole("radio", { name: "Soomaali" }));
