@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { filterLongtail, priceSeries, resample, rotationOf, sectorChange, sectorsIn, sumKnown, unverifiedChecks } from "@/lib/selectors";
+import {
+  filterLongtail,
+  isPegged,
+  largestCoins,
+  priceSeries,
+  resample,
+  rotationOf,
+  scannerPicks,
+  sectorChange,
+  sectorsIn,
+  sumKnown,
+  unverifiedChecks,
+} from "@/lib/selectors";
 import { MOCK_MARKET, marketWindow } from "@/lib/mock/market";
 import { TOKENS } from "@/lib/mock/tokens";
 import { computeScore } from "@/lib/score";
@@ -81,6 +93,47 @@ describe("filterLongtail", () => {
     const snapshot = TOKENS.map((token: Token) => token.id);
     filterLongtail(TOKENS, permissive);
     expect(TOKENS.map((token) => token.id)).toEqual(snapshot);
+  });
+});
+
+describe("Overview picks", () => {
+  const withMetrics = (token: Token, metrics: Partial<Token["metrics"]>, total: number | null = token.score.total): Token => ({
+    ...token,
+    metrics: { ...token.metrics, ...metrics },
+    score: { ...token.score, total },
+  });
+
+  it("ranks scanner highlights by score before cutting, like the Scanner, unscored last", () => {
+    // Market-cap order would put the biggest coin first; the picks follow the score instead.
+    const [a, b, c, d] = TOKENS;
+    const tokens = [withMetrics(a, { marketCap: 9e9 }, 40), withMetrics(b, { marketCap: 5e9 }, null), withMetrics(c, { marketCap: 1e6 }, 90), withMetrics(d, { marketCap: 2e6 }, 70)];
+    expect(scannerPicks(tokens, permissive, 3).map((token) => token.score.total)).toEqual([90, 70, 40]);
+    expect(scannerPicks(tokens, permissive, 10).at(-1)?.score.total).toBeNull();
+  });
+
+  it("recognises stablecoins and pegged tokens by price, not by sector", () => {
+    const token = TOKENS[0];
+    expect(isPegged(withMetrics(token, { price: 0.9998, change7d: 0.02 }))).toBe(true);
+    expect(isPegged(withMetrics(token, { price: 1.001, change7d: null, change24h: 0.1 }))).toBe(true);
+    expect(isPegged(withMetrics(token, { price: 1.01, change7d: 14 }))).toBe(false); // a $1 token that moves
+    expect(isPegged(withMetrics(token, { price: 1.17, change7d: 0.1 }))).toBe(false); // EUR stablecoin in USD
+    expect(isPegged(withMetrics(token, { price: null }))).toBe(false);
+    expect(isPegged(withMetrics(token, { price: 1, change7d: null, change24h: null }))).toBe(false);
+    // A yield-bearing dollar token above $1 that barely moves, vs a big coin that moved.
+    expect(isPegged(withMetrics(token, { price: 1.15, change24h: 0.04, change7d: 0.2 }))).toBe(true);
+    expect(isPegged(withMetrics(token, { price: 3704, change24h: 1.3, change7d: 0.4 }))).toBe(false);
+  });
+
+  it("lists the largest coins by market cap without stablecoins or unknown caps", () => {
+    const [a, b, c, d] = TOKENS;
+    const tokens = [
+      withMetrics(a, { marketCap: 2e9, price: 50, change7d: 3 }),
+      withMetrics(b, { marketCap: 9e9, price: 1, change7d: 0 }),
+      withMetrics(c, { marketCap: null, price: 3, change7d: 1 }),
+      withMetrics(d, { marketCap: 4e9, price: 0.2, change7d: -5 }),
+    ];
+    expect(largestCoins(tokens, 5).map((token) => token.id)).toEqual([d.id, a.id]);
+    expect(largestCoins(tokens, 1)).toHaveLength(1);
   });
 });
 

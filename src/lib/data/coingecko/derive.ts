@@ -254,14 +254,18 @@ export function signalsFrom(tokens: ReadonlyArray<Token>): Signal[] {
         asOf: token.dataAsOf,
       });
     }
-    if (m.liquidity !== null && m.marketCap !== null && m.marketCap > 0 && m.liquidity / m.marketCap >= 0.1) {
+    // Pools above the whole market cap mean the two figures describe different supplies (wrapped SOL's pools hold
+    // SOL from everywhere; a stale circulating supply shrinks the cap): not a real depth reading, so no signal.
+    const depth = m.liquidity !== null && m.marketCap !== null && m.marketCap > 0 ? m.liquidity / m.marketCap : null;
+    if (depth !== null && depth >= 0.1 && depth <= 1) {
       signals.push({
         id: `${token.id}:depth`,
         tokenId: token.id,
         kind: "liquidity",
         title: `${token.symbol} has deep liquidity for its size`,
-        detail: `Pool liquidity is ${((m.liquidity / m.marketCap) * 100).toFixed(1)}% of market cap.`,
-        strength: Math.min(100, Math.round(40 + (m.liquidity / m.marketCap) * 200)),
+        detail: `Pool liquidity is ${(depth * 100).toFixed(1)}% of market cap.`,
+        // 10% → 46, 50% → 70, 100% → 100: deeper pools rank higher instead of every pool over 30% tying at 100.
+        strength: Math.round(40 + depth * 60),
         agoMinutes: 0,
         asOf: token.dataAsOf,
       });

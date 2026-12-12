@@ -86,6 +86,44 @@ export function filterLongtail<T extends Pick<Token, "metrics" | "score" | "sect
   });
 }
 
+/**
+ * The Overview's scanner highlights: the same filter as the Scanner, ranked the
+ * way the Scanner opens (best score first, unscored last), so both show the same
+ * tokens at the top.
+ */
+export function scannerPicks<T extends Pick<Token, "metrics" | "score" | "sector" | "risk">>(
+  tokens: readonly T[],
+  filters: Parameters<typeof filterLongtail>[1],
+  count: number,
+): T[] {
+  return filterLongtail(tokens, filters)
+    .sort((a, b) => compareNullable(a.score.total, b.score.total))
+    .slice(0, count);
+}
+
+/**
+ * A stablecoin or other pegged token, judged by price, not sector (the Payments
+ * sector also holds payment tokens that float): $1 ± 3% with no real move (7d
+ * within ±2%, or 24h within ±1% when 7d is unknown), or any price that barely
+ * moves (24h within ±0.3% and 7d within ±0.5%: yield-bearing dollar tokens that
+ * drift above $1, tokenized treasuries).
+ */
+export function isPegged(token: Pick<Token, "metrics">): boolean {
+  const { price, change7d, change24h } = token.metrics;
+  if (change24h !== null && change7d !== null && Math.abs(change24h) <= 0.3 && Math.abs(change7d) <= 0.5) return true;
+  if (price === null || price < 0.97 || price > 1.03) return false;
+  if (change7d !== null) return Math.abs(change7d) <= 2;
+  return change24h !== null && Math.abs(change24h) <= 1;
+}
+
+/** The biggest coins by market cap, stablecoins and pegged tokens left out (they would fill the list and tell nothing). */
+export function largestCoins<T extends Pick<Token, "metrics">>(tokens: readonly T[], count: number): T[] {
+  return tokens
+    .filter((token) => token.metrics.marketCap !== null && !isPegged(token))
+    .sort((a, b) => compareNullable(a.metrics.marketCap, b.metrics.marketCap))
+    .slice(0, count);
+}
+
 /** Threshold checks a token could not be verified against (its value is missing). */
 export function unverifiedChecks(
   token: Pick<Token, "metrics">,

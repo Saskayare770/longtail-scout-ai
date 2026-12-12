@@ -1,6 +1,6 @@
 "use client";
 
-import { trendColor } from "@/components/market/token-mark";
+import { TokenMark, trendColor } from "@/components/market/token-mark";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { PageIntro } from "@/components/ui/page-intro";
@@ -24,7 +24,7 @@ import { usePreferences } from "@/components/providers/preferences-provider";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { useScoredTokens } from "@/components/providers/use-scored-tokens";
 import { averageScore, scoreSortValue } from "@/lib/score";
-import { filterLongtail, sectorsIn, unverifiedChecks } from "@/lib/selectors";
+import { largestCoins, scannerPicks, sectorsIn, unverifiedChecks } from "@/lib/selectors";
 import { cn, compareNullable } from "@/lib/utils";
 import type { ChartGranularity, MarketSnapshot, NewListing, OverviewToken, ResearchRun, Signal, SolanaNetworkStatus } from "@/lib/types";
 
@@ -91,11 +91,10 @@ export function OverviewClient({
     [tokens],
   );
 
-  const scannerHighlights = useMemo(
-    () =>
-      filterLongtail(tokens, preferences.scanner).slice(0, 6),
-    [tokens, preferences.scanner],
-  );
+  // Ranked like the Scanner (best score first) before cutting, or the biggest coins that pass would fill the card.
+  const scannerHighlights = useMemo(() => scannerPicks(tokens, preferences.scanner, 6), [tokens, preferences.scanner]);
+  // Six (three rows on wide screens) roughly fills the column beside the two sector cards.
+  const largest = useMemo(() => largestCoins(tokens, 6), [tokens]);
   // Highlights that passed only because a threshold value was missing (see "Require verified data").
   const highlightsUnverified = useMemo(
     () => scannerHighlights.filter((token) => unverifiedChecks(token, preferences.scanner).length > 0).length,
@@ -205,63 +204,105 @@ export function OverviewClient({
         />
       </div>
 
-      {/* items-start: the chart card keeps its own height instead of stretching to the two sector cards beside it. */}
-      <div className="grid gap-2.5 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] xl:items-start">
-        <Card className="min-w-0">
-          <div className="flex flex-wrap items-start justify-between gap-2 p-3.5 pb-0">
-            <CardHeader
-              title={metric === "cap" ? (isMock ? "Market capitalisation" : "SOL price") : "Traded volume"}
-              hint={`${chartSeries} · ${granularity} window · ${isMock ? "simulated" : "live"}`}
-            />
-            <div className="flex items-center gap-1.5">
-              <SegmentedControl
-                options={[
-                  // Live data has no ecosystem-cap history: this series is the SOL price, so the option says so.
-                  { value: "cap", label: isMock ? "Cap" : "Price" },
-                  { value: "volume", label: "Volume" },
-                ]}
-                value={metric}
-                onChange={setMetric}
-                size="xs"
-                ariaLabel="Chart metric"
+      {/* The chart keeps its own height; "Largest coins" below it fills the column next to the two sector cards. */}
+      <div className="grid gap-2.5 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+        <div className="flex min-w-0 flex-col gap-2.5">
+          <Card className="min-w-0">
+            <div className="flex flex-wrap items-start justify-between gap-2 p-3.5 pb-0">
+              <CardHeader
+                title={metric === "cap" ? (isMock ? "Market capitalisation" : "SOL price") : "Traded volume"}
+                hint={`${chartSeries} · ${granularity} window · ${isMock ? "simulated" : "live"}`}
               />
-              <SegmentedControl
-                options={[
-                  { value: "24H", label: "24H" },
-                  { value: "7D", label: "7D" },
-                  { value: "30D", label: "30D" },
-                  { value: "90D", label: "90D" },
-                ]}
-                value={granularity}
-                onChange={setGranularity}
-                size="xs"
-                ariaLabel="Chart window"
+              <div className="flex items-center gap-1.5">
+                <SegmentedControl
+                  options={[
+                    // Live data has no ecosystem-cap history: this series is the SOL price, so the option says so.
+                    { value: "cap", label: isMock ? "Cap" : "Price" },
+                    { value: "volume", label: "Volume" },
+                  ]}
+                  value={metric}
+                  onChange={setMetric}
+                  size="xs"
+                  ariaLabel="Chart metric"
+                />
+                <SegmentedControl
+                  options={[
+                    { value: "24H", label: "24H" },
+                    { value: "7D", label: "7D" },
+                    { value: "30D", label: "30D" },
+                    { value: "90D", label: "90D" },
+                  ]}
+                  value={granularity}
+                  onChange={setGranularity}
+                  size="xs"
+                  ariaLabel="Chart window"
+                />
+              </div>
+            </div>
+            <div className="px-2 pb-2 pt-1">
+              <CapChart
+                data={chartData}
+                currency={preferences.currency}
+                valueKind={metric === "cap" && !isMock ? "price" : "money"}
+                metric={metric}
+                color={metric === "cap" ? "var(--color-brand)" : "var(--color-cyan)"}
+                colorTo={metric === "cap" ? "var(--color-cyan)" : "var(--color-brand)"}
+                // Live data charts SOL itself (there is no ecosystem-cap history), so the tooltip says so.
+                seriesLabel={metric === "cap" ? (isMock ? "Market cap" : "SOL price") : isMock ? "24h volume" : "SOL 24h volume"}
+                height={214}
               />
             </div>
-          </div>
-          <div className="px-2 pb-2 pt-1">
-            <CapChart
-              data={chartData}
-              currency={preferences.currency}
-              valueKind={metric === "cap" && !isMock ? "price" : "money"}
-              metric={metric}
-              color={metric === "cap" ? "var(--color-brand)" : "var(--color-cyan)"}
-              colorTo={metric === "cap" ? "var(--color-cyan)" : "var(--color-brand)"}
-              // Live data charts SOL itself (there is no ecosystem-cap history), so the tooltip says so.
-              seriesLabel={metric === "cap" ? (isMock ? "Market cap" : "SOL price") : isMock ? "24h volume" : "SOL 24h volume"}
-              height={214}
-            />
-          </div>
-          <div className="flex items-center justify-between border-t border-line px-3.5 py-2">
-            <span className="num font-mono text-[10px] text-dim">
-              SOL {orDash(market.solPrice, (price) => formatPrice(price, preferences.currency))}{" "}
-              <span className={changeTone(market.solChange24h)}>{orDash(market.solChange24h, (change) => formatPct(change))}</span>
-            </span>
-            <span className="num font-mono text-[10px] text-dim">
-              {market.solDominance === null ? `as of ${formatScanTime(market.asOf)}` : `dominance ${market.solDominance}%`}
-            </span>
-          </div>
-        </Card>
+            <div className="flex items-center justify-between border-t border-line px-3.5 py-2">
+              <span className="num font-mono text-[10px] text-dim">
+                SOL {orDash(market.solPrice, (price) => formatPrice(price, preferences.currency))}{" "}
+                <span className={changeTone(market.solChange24h)}>{orDash(market.solChange24h, (change) => formatPct(change))}</span>
+              </span>
+              <span className="num font-mono text-[10px] text-dim">
+                {market.solDominance === null ? `as of ${formatScanTime(market.asOf)}` : `dominance ${market.solDominance}%`}
+              </span>
+            </div>
+          </Card>
+
+          {largest.length > 0 ? (
+            <Card className="min-w-0 flex-1">
+              <div className="p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <CardHeader title="Largest coins" hint="By market cap · stablecoins and pegged tokens left out" />
+                  <Link
+                    href="/explorer"
+                    className="shrink-0 text-[10.5px] text-muted hover:text-accent pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
+                  >
+                    All tokens →
+                  </Link>
+                </div>
+                <ul className="mt-1.5 grid gap-x-6 sm:grid-cols-2">
+                  {largest.map((token) => (
+                    <li key={token.id} className="border-t border-line/60 first:border-t-0 sm:[&:nth-child(2)]:border-t-0">
+                      <Link href={`/token/${token.slug}`} className="flex items-center gap-2.5 py-2 transition-opacity hover:opacity-85">
+                        <TokenMark symbol={token.symbol} accent={token.accent} image={token.image} size={24} name={token.name} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[11.5px] font-medium text-ink">{token.symbol}</span>
+                          <span className="block truncate text-[9.5px] text-dim">{token.name}</span>
+                        </span>
+                        <span className="text-right">
+                          <span className="num block font-mono text-[11px] text-ink">
+                            {orDash(token.metrics.price, (price) => formatPrice(price, preferences.currency))}
+                          </span>
+                          <span className="num block font-mono text-[9.5px] text-dim">
+                            {orDash(token.metrics.marketCap, (cap) => formatMoneyCompact(cap, preferences.currency))}
+                          </span>
+                        </span>
+                        <span className={cn("num w-14 text-right font-mono text-[11px]", changeTone(token.metrics.change24h))}>
+                          {orDash(token.metrics.change24h, (change) => formatPct(change))}
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </Card>
+          ) : null}
+        </div>
 
         <div className="flex min-w-0 flex-col gap-2.5">
           <Card>
@@ -425,7 +466,7 @@ export function OverviewClient({
               Tune →
             </Link>
           </div>
-          <TokenTable tokens={scannerHighlights} pageSize={5} dense initialSort="score" />
+          <TokenTable tokens={scannerHighlights} symbolCountsFrom={tokens} pageSize={5} dense initialSort="score" />
         </Card>
       </div>
 

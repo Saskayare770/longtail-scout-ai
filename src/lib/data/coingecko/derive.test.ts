@@ -197,6 +197,17 @@ describe("signalsFrom", () => {
     expect(turnover?.detail).toBe("24h volume is 150% of market cap.");
   });
 
+  it("ranks deeper pools higher and ignores pools worth more than the whole market cap", () => {
+    const depth = (liquidity: number) => signalsFrom([toToken(snapshot({ liquidity, volume24h: 0, change1h: 0, ageDays: 30 }))]).find((s) => s.id.endsWith(":depth"));
+    // The snapshot's market cap is $10M.
+    expect(depth(1_000_000)?.strength).toBe(46);
+    expect(depth(5_000_000)?.strength).toBe(70);
+    expect(depth(10_000_000)?.detail).toBe("Pool liquidity is 100.0% of market cap.");
+    // Wrapped SOL style: pools far above the cap mean the figures describe different supplies.
+    expect(depth(190_000_000)).toBeUndefined();
+    expect(depth(500_000)).toBeUndefined();
+  });
+
   it("stays silent when the inputs are missing", () => {
     const quiet = toToken(snapshot({ volume24h: null, change1h: null, liquidity: null, ageDays: null, marketCap: null }));
     expect(signalsFrom([quiet])).toEqual([]);
