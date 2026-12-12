@@ -1,14 +1,19 @@
 "use client";
 
-import Link from "next/link";
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { TokenMark } from "@/components/market/token-mark";
-import { useTokenIdentities } from "@/components/layout/palette-tokens";
+import { loadPaletteTokens, useTokenIdentities } from "@/components/layout/palette-tokens";
 import { useFieldLabel, type FieldControlKind } from "@/components/ui/controls";
-import { isMintAddress, mayBeMint, searchPickerTokens, type ResearchPickerToken } from "@/components/research/composer-logic";
+import {
+  isMintAddress,
+  listedIdFor,
+  mayBeMint,
+  searchPickerTokens,
+  type ResearchPickerToken,
+} from "@/components/research/composer-logic";
 import { shortAddress } from "@/lib/format";
 import { SECTOR_ACCENT } from "@/lib/score";
-import type { DataSourceId } from "@/lib/types";
+import type { DataSourceId, PaletteToken } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 interface TokenPickerProps {
@@ -24,21 +29,27 @@ interface TokenPickerProps {
   describedBy?: string;
   /** Data source of the list: typing an address loads the listed tokens' mints for it (from the cached palette list). */
   source?: DataSourceId;
-  /** Where to look up a full mint address that no listed token has (omit to offer no lookup). */
-  lookupHref?: (address: string) => string;
+}
+
+function mintsOf(list: readonly PaletteToken[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const token of list) if (token.mint) out.set(token.id, token.mint);
+  return out;
 }
 
 /**
  * Searchable token picker (symbol, name, id or mint address) with removable chips.
- * Mint addresses load only once the search looks like one; a full address no
- * listed token has offers a lookup instead.
+ * Mint addresses load only once the search looks like one. A full address is
+ * picked by itself when it is pasted, when the box is left with it, or on
+ * Enter: as the listed token it belongs to, else as the address, which the
+ * server looks up when the run starts (one token outside the list per run).
  *
  * Combobox pattern like the command palette: focus stays in the input, the
  * highlighted option is exposed through aria-activedescendant, ↑/↓ move, Enter
  * adds, Escape clears the search, Backspace on an empty search removes the last
  * chip. The list is in the page flow (not a popover), so a card never clips it.
  */
-export function TokenPicker({ tokens, selected, max, onAdd, onRemove, disabled, describedBy, source, lookupHref }: TokenPickerProps) {
+export function TokenPicker({ tokens, selected, max, onAdd, onRemove, disabled, describedBy, source }: TokenPickerProps) {
   const field = useFieldLabel();
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -54,9 +65,14 @@ export function TokenPicker({ tokens, selected, max, onAdd, onRemove, disabled, 
     for (const [id, identity] of identities) if (identity.mint) out.set(id, identity.mint);
     return out;
   }, [identities]);
-  const lookupLink = useRef<HTMLAnchorElement>(null);
+  // A pasted address waiting for the mint list, and one refused (a second address outside the list).
+  const [checking, setChecking] = useState<string | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
+  // The search text as of the last change, for answers that arrive after a load.
+  const latestQuery = useRef("");
 
   const byId = useMemo(() => new Map(tokens.map((token) => [token.id, token])), [tokens]);
+  const unlisted = selected.filter((id) => !byId.has(id));
   const results = useMemo(() => searchPickerTokens(tokens, query, 8, mints), [tokens, query, mints]);
   const addressQuery = mayBeMint(query);
   const address = isMintAddress(query) ? query.trim() : null;
@@ -66,11 +82,49 @@ export function TokenPicker({ tokens, selected, max, onAdd, onRemove, disabled, 
   const activeIndex = results.length === 0 ? -1 : Math.min(active, results.length - 1);
   const optionId = (index: number) => `${listboxId}-option-${index}`;
 
+  const setSearch = (value: string) => {
+    latestQuery.current = value;
+    setQuery(value);
+  };
+
   const choose = (token: ResearchPickerToken) => {
     if (disabled || selected.includes(token.id) || full) return;
     onAdd(token.id);
-    setQuery("");
+    setSearch("");
     setActive(0);
+  };
+
+  /** Picks a full address: the listed token with that mint, else the address itself (looked up by the server on run). */
+  const pickAddress = (address: string, mintMap: ReadonlyMap<string, string> | undefined) => {
+    setChecking((current) => (current === address ? null : current));
+    // The search changed while the mints loaded: the visitor moved on.
+    if (latestQuery.current.trim() !== address || disabled || full) return;
+    const id = listedIdFor(tokens, address, mintMap) ?? address;
+    if (!selected.includes(id)) {
+      // The server researches at most one token outside the tracked list per run.
+      if (id === address && max > 1 && unlisted.length > 0) {
+        setRefused(address);
+        return;
+      }
+      onAdd(id);
+    }
+    setRefused(null);
+    setSearch("");
+    setActive(0);
+  };
+
+  const resolveAddress = (address: string) => {
+    if (mints || !source) {
+      pickAddress(address, mints);
+      return;
+    }
+    setMintsWanted(true);
+    setChecking(address);
+    loadPaletteTokens(source).then(
+      (list) => pickAddress(address, mintsOf(list)),
+      // Without the list the address is still researchable: the server resolves it.
+      () => pickAddress(address, undefined),
+    );
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -85,12 +139,11 @@ export function TokenPicker({ tokens, selected, max, onAdd, onRemove, disabled, 
       event.preventDefault();
       const token = expanded && activeIndex >= 0 ? results[activeIndex] : undefined;
       if (token) choose(token);
-      // A pasted address no listed token has: Enter looks it up, like the link below the box.
-      else lookupLink.current?.click();
+      else if (address) resolveAddress(address);
     } else if (event.key === "Escape") {
       if (query) {
         event.preventDefault();
-        setQuery("");
+        setSearch("");
         setActive(0);
       }
     } else if (event.key === "Backspace" && query === "" && selected.length > 0) {
@@ -109,10 +162,12 @@ export function TokenPicker({ tokens, selected, max, onAdd, onRemove, disabled, 
       >
         {selected.map((id) => {
           const token = byId.get(id);
-          const symbol = token?.symbol ?? id;
+          // An address outside the list shows short; the server names it when the run starts.
+          const symbol = token?.symbol ?? (isMintAddress(id) ? shortAddress(id) : id);
           return (
             <span
               key={id}
+              title={token ? undefined : id}
               className="inline-flex items-center gap-1 rounded-md bg-glass/[0.06] py-0.5 pl-1 pr-0.5 text-[11px] text-ink ring-1 ring-inset ring-line-strong"
             >
               {token ? (
@@ -159,13 +214,28 @@ export function TokenPicker({ tokens, selected, max, onAdd, onRemove, disabled, 
             full ? `Maximum ${max} tokens` : selected.length > 0 && max > 1 ? "Add another token…" : "Search symbol, name or mint address…"
           }
           onChange={(event) => {
-            setQuery(event.target.value);
+            setSearch(event.target.value);
             if (source && mayBeMint(event.target.value)) setMintsWanted(true);
+            setRefused(null);
             setActive(0);
             setOpen(true);
           }}
+          onPaste={(event) => {
+            // A whole address pasted into an empty search is picked at once: no need to choose it from the list.
+            const text = event.clipboardData.getData("text").trim();
+            if (query.trim() !== "" || !isMintAddress(text)) return;
+            event.preventDefault();
+            setSearch(text);
+            setRefused(null);
+            setOpen(true);
+            resolveAddress(text);
+          }}
           onFocus={() => setOpen(true)}
-          onBlur={() => setOpen(false)}
+          onBlur={() => {
+            setOpen(false);
+            // Leaving the box with a whole address in it picks it, so it is never left typed but unpicked.
+            if (address && checking !== address) resolveAddress(address);
+          }}
           onKeyDown={onKeyDown}
           className="h-7 min-w-[9rem] flex-1 bg-transparent px-1 text-[12px] text-ink outline-none placeholder:text-dim disabled:cursor-not-allowed pointer-coarse:h-9"
         />
@@ -223,25 +293,23 @@ export function TokenPicker({ tokens, selected, max, onAdd, onRemove, disabled, 
         </ul>
       ) : null}
 
-      {searching && results.length === 0 ? (
-        address && lookupHref && !full && !disabled ? (
-          <p className="mt-1 flex flex-wrap items-center gap-x-2 px-1 text-[10.5px] text-dim">
-            <span>{mints ? "No listed token has this address." : "Not found in the list yet."}</span>
-            <Link
-              ref={lookupLink}
-              href={lookupHref(address)}
-              // Keep focus in the search box, or the hint disappears before the click lands.
-              onMouseDown={(event) => event.preventDefault()}
-              className="font-medium text-accent hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
-            >
-              Look up this address →
-            </Link>
-          </p>
-        ) : (
-          <p className="mt-1 px-1 text-[10.5px] text-dim">
-            No tracked token matches “{query.trim()}”{addressQuery && mintsWanted && !mints ? " yet: still loading mint addresses…" : "."}
-          </p>
-        )
+      {address && checking === address ? (
+        <p className="mt-1 px-1 text-[10.5px] text-dim">Checking this address…</p>
+      ) : address && refused === address ? (
+        <p className="mt-1 px-1 text-[10.5px] text-rose">
+          Only one token outside the tracked list can be researched per run: remove {shortAddress(unlisted[0] ?? "")} first.
+        </p>
+      ) : searching && results.length === 0 ? (
+        <p className="mt-1 px-1 text-[10.5px] text-dim">
+          {address
+            ? "No listed token has this address. Press Enter to add it: it is looked up when the run starts."
+            : `No tracked token matches “${query.trim()}”${addressQuery && mintsWanted && !mints ? " yet: still loading mint addresses…" : "."}`}
+        </p>
+      ) : null}
+      {unlisted.length > 0 ? (
+        <p className="mt-1 px-1 text-[10.5px] text-dim">
+          {unlisted.map(shortAddress).join(", ")} {unlisted.length === 1 ? "is" : "are"} not in the tracked list: looked up when the run starts.
+        </p>
       ) : null}
       <p className="sr-only" aria-live="polite">
         {searching ? `${results.length} matching token${results.length === 1 ? "" : "s"}` : ""}

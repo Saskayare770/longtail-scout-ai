@@ -3,7 +3,7 @@ import {
   addSelection,
   findPickerToken,
   isMintAddress,
-  lookupHref,
+  listedIdFor,
   mayBeMint,
   pickerList,
   requestedTokenIds,
@@ -53,11 +53,15 @@ describe("searchPickerTokens", () => {
     expect(mayBeMint("omega-coin")).toBe(false);
   });
 
-  it("builds the lookup link with the template and the current picks", () => {
-    const mint = "So11111111111111111111111111111111111111112";
-    expect(lookupHref("risk_review", ["zeta-test"], mint)).toBe(`/research?template=risk_review&tokens=${mint}`);
-    expect(lookupHref("compare", ["zeta-test", "omega-coin"], mint)).toBe(`/research?template=compare&tokens=zeta-test%2Comega-coin%2C${mint}`);
-    expect(new URLSearchParams(lookupHref("compare", [mint], mint).split("?")[1]).get("tokens")).toBe(mint);
+  it("finds the listed token a full address belongs to", () => {
+    const mint = "ZetaMint9kQ3vXwR7pLmN2bYcT5hJ8aF4dS6gH1eW";
+    const mints = new Map([["zeta-test", mint]]);
+    expect(listedIdFor(PICKER_TOKENS, mint, mints)).toBe("zeta-test");
+    // Without the mints only tokens listed by their mint are recognised.
+    expect(listedIdFor(PICKER_TOKENS, mint)).toBeNull();
+    const listedByMint = PICKER_TOKENS.find((token) => isMintAddress(token.id))!.id;
+    expect(listedIdFor(PICKER_TOKENS, listedByMint)).toBe(listedByMint);
+    expect(listedIdFor(PICKER_TOKENS, "So11111111111111111111111111111111111111112", mints)).toBeNull();
   });
 
   it("respects the result limit", () => {

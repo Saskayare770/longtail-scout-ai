@@ -133,13 +133,14 @@ export function selectionProblem(template: AiTemplate, count: number): string | 
 }
 
 /**
- * The research URL that looks up a mint the picker list does not have, keeping
- * the current template and picks (the page resolves one unlisted token per view).
+ * The listed token a full address belongs to: one listed by that id (on-chain
+ * tokens use their mint as id) or a coin with that mint (`mints`: id → mint).
+ * Null when none is, or the mints are not loaded.
  */
-export function lookupHref(template: AiTemplate, selected: readonly string[], address: string): string {
-  const max = AI_TEMPLATES[template].maxTokens;
-  const ids = max === 1 ? [address] : [...selected.filter((id) => id !== address), address].slice(-max);
-  return `/research?${new URLSearchParams({ template, tokens: ids.join(",") }).toString()}`;
+export function listedIdFor(list: readonly ResearchPickerToken[], address: string, mints?: ReadonlyMap<string, string>): string | null {
+  if (list.some((token) => token.id === address)) return address;
+  if (!mints) return null;
+  return list.find((token) => mints.get(token.id) === address)?.id ?? null;
 }
 
 /** "1 token" / "2–5 tokens" */
