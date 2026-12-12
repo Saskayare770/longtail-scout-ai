@@ -64,7 +64,7 @@ describe("runCleanup", () => {
     });
     await client.execute({ sql: "INSERT INTO telemetry_views (day, route, views, mobile) VALUES (?, '/', 1, 0), (?, '/', 1, 0)", args: [dayKey(NOW - 181 * DAY), dayKey(NOW)] });
 
-    expect(await runCleanup(client, NOW)).toEqual({ codes: 1, sessions: 1, devices: 2, nonces: 1, authEvents: 1, errors: 1, views: 1 });
+    expect(await runCleanup(client, NOW)).toEqual({ codes: 1, sessions: 1, devices: 2, nonces: 1, authEvents: 1, errors: 1, views: 1, tokenFacts: 0 });
     expect((await client.execute("SELECT email FROM email_codes")).rows.map((row) => row.email)).toEqual(["new@example.com"]);
     expect((await client.execute("SELECT id FROM push_subscriptions")).rows.map((row) => row.id)).toEqual(["active"]);
     expect((await client.execute("SELECT id FROM sessions")).rows.map((row) => row.id)).toEqual([sha256Hex(active.token)]);

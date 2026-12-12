@@ -70,6 +70,8 @@ These keep the app consistent and deterministic. Pull requests that break them w
 - Preferences and watchlist use `useSyncExternalStore` against a module-level store plus `localStorage` (`src/components/providers/`). Don't convert them to `useEffect` + `setState`.
 - Keep the upstream cost controls when changing data code: the token-page limit in `src/proxy.ts` (only real router prefetches are exempt), the untracked-mint lookup budget, and the shared CoinGecko pause in `src/lib/data/coingecko/guard.ts`. Never show stale or partial live data as plain "Live".
 - The app runs on serverless hosts, where memory is per instance. Limits that must really hold (sign-in emails, wrong codes, new accounts) are kept in the database (`src/lib/auth/counters.ts`); in-memory windows are only a cheap first line. Deleting expired or old rows belongs in the scheduled cleanup (`src/lib/db/cleanup.ts`), not on the request path. Bump `SCHEMA_VERSION` in `src/lib/db/schema.ts` when a migration changes.
+- Holders and age in the lists come from stored token facts (`src/lib/data/facts/`), filled a few coins per scheduled run; never fetch them per list view. A coin's age is the days since its first market price; never copy a pool's age into a coin's `ageDays` (only DEX-only tokens use their pool's age).
+- On live data "Longtail heat" is price breadth (`longtailHeat` in `src/lib/heat.ts`), never a social figure; label it as such.
 
 **UI**
 

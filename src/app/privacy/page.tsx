@@ -97,7 +97,8 @@ const SECTIONS: LegalSection[] = [
             <strong>Hosting</strong> (Vercel) receives every request, including your IP address, to deliver the site.
           </li>
           <li>
-            <strong>Database</strong> (Turso) stores the account data and the sign-in records listed above.
+            <strong>Database</strong> (Turso) stores the account data and the sign-in records listed above (plus public facts
+            about tokens, such as holder counts, which say nothing about you).
           </li>
           <li>
             <strong>Email</strong> (Google Gmail) delivers sign-in codes, so it receives your email address and the code.

@@ -229,6 +229,7 @@ describe("/api/me/alerts", () => {
 
 describe("GET /api/cron/alerts", () => {
   const IDLE = { users: 0, tokens: 0, fired: 0, pushed: 0, unconfirmed: 0, capped: 0, failedBatches: 0, deferred: 0 };
+  const FACTS_IDLE = { synced: 0, listed: 0, holders: 0, failed: 0 };
 
   it("is hidden without CRON_SECRET, needs the bearer secret, and answers 503 when the check could not run", async () => {
     vi.stubEnv("CRON_SECRET", "");
@@ -245,20 +246,22 @@ describe("GET /api/cron/alerts", () => {
     // No live data: the check cannot run, which the scheduler must see as a failure.
     const notLive = await cronAlerts(request("GET", "/api/cron/alerts", undefined, { authorization: `Bearer ${secret}` }));
     expect(notLive.status).toBe(503);
-    expect(await notLive.json()).toEqual({ ...IDLE, skipped: "not_live" });
+    expect(await notLive.json()).toEqual({ ...IDLE, skipped: "not_live", facts: { ...FACTS_IDLE, skipped: "not_live" } });
   });
 
   it("accepts Vercel Cron's request (Bearer CRON_SECRET, vercel-cron user agent); busy is a normal 200", async () => {
     const secret = "v".repeat(40);
     vi.stubEnv("CRON_SECRET", secret);
     vi.stubEnv("COINGECKO_API_KEY", "test-key-not-real");
-    // Another run holds the lease, so nothing reaches CoinGecko.
-    await client().execute({ sql: "INSERT INTO app_secrets (name, value) VALUES ('alerts_run_lease', ?)", args: [String(Date.now() + 60_000)] });
+    // Other runs hold both leases (alerts, token facts), so nothing reaches CoinGecko.
+    for (const lease of ["alerts_run_lease", "token_facts_lease"]) {
+      await client().execute({ sql: "INSERT INTO app_secrets (name, value) VALUES (?, ?)", args: [lease, String(Date.now() + 60_000)] });
+    }
     const vercel = await cronAlerts(
       request("GET", "/api/cron/alerts", undefined, { authorization: `Bearer ${secret}`, "user-agent": "vercel-cron/1.0" }),
     );
     expect(vercel.status).toBe(200);
-    expect(await vercel.json()).toEqual({ ...IDLE, skipped: "busy" });
+    expect(await vercel.json()).toEqual({ ...IDLE, skipped: "busy", facts: { ...FACTS_IDLE, skipped: "busy" } });
     // Scheme case and surrounding spaces do not matter.
     expect((await cronAlerts(request("GET", "/api/cron/alerts", undefined, { authorization: ` bearer  ${secret} ` }))).status).toBe(200);
   });

@@ -326,7 +326,7 @@ export function SettingsClient({ sectors }: { sectors: Sector[] }) {
                   checked={preferences.scanner.requireVerified}
                   onChange={(value) => updateSection("scanner", { requireVerified: value })}
                   label="Require verified data"
-                  description="Hide tokens whose liquidity, pool age or holder count is missing instead of listing them as unverified."
+                  description="Hide tokens whose liquidity, age or holder count is missing instead of listing them as unverified."
                 />
               </div>
             ) : null}

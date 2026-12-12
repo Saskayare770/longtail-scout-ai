@@ -1,5 +1,6 @@
 import type { Client } from "@libsql/client";
 import { AUTH_EVENT_KINDS, AUTH_EVENT_RETENTION_MS } from "@/lib/auth/counters";
+import { staleFactsCleanup } from "@/lib/data/facts/store";
 import { db } from "@/lib/db/client";
 import { dayKey, ERROR_RETENTION_MS, VIEW_RETENTION_DAYS } from "@/lib/telemetry/store";
 
@@ -12,7 +13,8 @@ import { dayKey, ERROR_RETENTION_MS, VIEW_RETENTION_DAYS } from "@/lib/telemetry
  * - sessions past their (sliding) 30-day expiry, with the alert devices
  *   registered through them, and devices never bound to a session;
  * - sign-in limit events older than a day (src/lib/auth/counters.ts);
- * - telemetry: errors not seen for 30 days, view counts older than 180 days.
+ * - telemetry: errors not seen for 30 days, view counts older than 180 days;
+ * - token facts of coins that left the tracked list 30 days ago.
  *
  * Every delete is bounded (CLEANUP_LIMIT rows per table per run, picked
  * through an index) and all of them go in one write batch: one round trip,
@@ -31,11 +33,12 @@ export interface CleanupCounts {
   authEvents: number;
   errors: number;
   views: number;
+  tokenFacts: number;
 }
 
 export async function runCleanup(client: Client, now = Date.now(), limit = CLEANUP_LIMIT): Promise<CleanupCounts> {
   const kinds = AUTH_EVENT_KINDS.map(() => "?").join(", ");
-  const [codes, sessionDevices, sessions, unboundDevices, nonces, authEvents, errors, views] = await client.batch(
+  const [codes, sessionDevices, sessions, unboundDevices, nonces, authEvents, errors, views, tokenFacts] = await client.batch(
     [
       {
         sql: "DELETE FROM email_codes WHERE email IN (SELECT email FROM email_codes WHERE expires_at <= ? ORDER BY expires_at LIMIT ?)",
@@ -77,6 +80,7 @@ export async function runCleanup(client: Client, now = Date.now(), limit = CLEAN
         sql: "DELETE FROM telemetry_views WHERE rowid IN (SELECT rowid FROM telemetry_views WHERE day < ? ORDER BY day LIMIT ?)",
         args: [dayKey(now - VIEW_RETENTION_DAYS * DAY_MS), limit],
       },
+      staleFactsCleanup(now, limit),
     ],
     "write",
   );
@@ -88,6 +92,7 @@ export async function runCleanup(client: Client, now = Date.now(), limit = CLEAN
     authEvents: authEvents.rowsAffected,
     errors: errors.rowsAffected,
     views: views.rowsAffected,
+    tokenFacts: tokenFacts.rowsAffected,
   };
 }
 

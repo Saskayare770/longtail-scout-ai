@@ -46,6 +46,9 @@ import {
 import type { DataProvider, DataStatus, TokenIdCheck } from "@/lib/data/provider";
 import type { SolanaChain } from "@/lib/data/solana/chain";
 import { withChainRisk, withChainSnapshot } from "@/lib/data/solana/apply";
+import { daysSince } from "@/lib/data/facts/parse";
+import type { TokenFactsMap } from "@/lib/data/facts/reader";
+import { longtailHeat } from "@/lib/heat";
 import { averageScore, computeScore, riskFor } from "@/lib/score";
 import { rotationOf, sumKnown } from "@/lib/selectors";
 import type { MarketSnapshot, NewListing, OnchainMint, Sector, Token, TokenLink, TokenProfile, Trade } from "@/lib/types";
@@ -119,7 +122,27 @@ const DEADLINE = {
   enrich: 12_000,
   /** Longest a page render waits for the daily maps when they are not cached yet. */
   dailyMaps: 3_000,
+  /** Longest a list build or coin page waits for the stored token facts (one database read per 10 minutes). */
+  facts: 1_500,
 } as const;
+
+/**
+ * Stored token facts (listing dates, holder counts; src/lib/data/facts) per
+ * provider, keyed by its guarded client. Absent in tests and without a database.
+ */
+type FactsLoader = () => Promise<TokenFactsMap | null>;
+const factsByClient = new WeakMap<CoinGeckoClient, FactsLoader>();
+
+function storedFacts(client: CoinGeckoClient): Promise<TokenFactsMap | null> {
+  const load = factsByClient.get(client);
+  return load ? within(load(), DEADLINE.facts) : Promise.resolve(null);
+}
+
+/** Context fields for a coin from the stored facts: its holder count and its age since the first market price. */
+function factsContext(facts: TokenFactsMap | null, id: string, asOf: string): { holders: number | null; ageDays: number | null } {
+  const stored = facts?.get(id);
+  return { holders: stored?.holders ?? null, ageDays: daysSince(stored?.listedAt ?? null, asOf) };
+}
 
 // ---------------------------------------------------------------- helpers
 
@@ -588,14 +611,17 @@ function liquidityOf(resource: unknown): number | null {
 /**
  * Copies on-chain facts (liquidity, holders, security checks, main pool) from
  * a snapshot onto a coin-index token. Pool age is NOT copied into ageDays: the
- * main pool can be much younger than the token itself.
+ * main pool can be much younger than the token itself (a coin's age comes from
+ * its first market price, stored by the token-facts refresh). Holders fall back
+ * to the stored daily count.
  */
 function mergeOnChain(token: Token, snapshot: LiveTokenSnapshot): Token {
   const summary = riskSummary(snapshot.risk);
   const metrics = {
     ...token.metrics,
     liquidity: snapshot.metrics.liquidity ?? token.metrics.liquidity,
-    holders: snapshot.metrics.holders,
+    // The live count when the pool data has one, else the stored daily count.
+    holders: snapshot.metrics.holders ?? token.metrics.holders,
     safetyFlags: summary.flags,
   };
   return {
@@ -652,11 +678,12 @@ async function buildUniverse(client: CoinGeckoClient): Promise<UniverseBuild> {
     ).map((page) => within(page, marketsBy - Date.now())),
   );
   // Each page has its own deadline, so one slow page no longer discards the others.
-  const [pages, trendingOrNull, mintMap, sectorMap] = await Promise.all([
+  const [pages, trendingOrNull, mintMap, sectorMap, facts] = await Promise.all([
     marketPages,
     within(loadTrendingSnapshots(client), DEADLINE.markets),
     dailyMintMap(client, DEADLINE.dailyMaps),
     dailySectorMap(client, DEADLINE.dailyMaps),
+    storedFacts(client),
   ]);
   const trending = trendingOrNull ?? [];
 
@@ -690,6 +717,7 @@ async function buildUniverse(client: CoinGeckoClient): Promise<UniverseBuild> {
       mint,
       sector: (sectorMap?.[id] as Sector | undefined) ?? null,
       liquidity: mint ? liquidityOf(resources.get(mint)) : null,
+      ...factsContext(facts, id, fetchedAt),
     });
     if (!token || indexById.has(token.id)) continue;
     indexById.set(token.id, tokens.length);
@@ -887,12 +915,13 @@ async function loadCoinDetail(client: CoinGeckoClient, page: BudgetedClient, id:
 
   const chartPath = `/coins/${id}/market_chart`;
   // No separate 1-day request: coinChartWindows takes the 24H window from the 7-day hourly series.
-  const [day7, day90, onChain, sectorMap, mintAccount] = await Promise.all([
+  const [day7, day90, onChain, sectorMap, mintAccount, facts] = await Promise.all([
     optional(page.get<unknown>(chartPath, { vs_currency: "usd", days: 7 }, { revalidateSeconds: TTL.coinChartShort })),
     optional(page.get<unknown>(chartPath, { vs_currency: "usd", days: 90, interval: "daily" }, { revalidateSeconds: TTL.coinChartLong })),
     detail.mint ? loadOnChainFacts(page, detail.mint) : Promise.resolve(null),
     dailySectorMap(client, Math.min(1_500, timeLeft(page))),
     chainMint(chain, detail.mint ?? "", page),
+    storedFacts(client),
   ]);
 
   // Sector before building the token, so its accent matches.
@@ -902,6 +931,7 @@ async function loadCoinDetail(client: CoinGeckoClient, page: BudgetedClient, id:
     mint: detail.mint,
     sector,
     liquidity: onChain?.metrics.liquidity ?? null,
+    ...factsContext(facts, id, detailResponse.fetchedAt),
   });
   if (!token) return null;
   if (onChain) {
@@ -1330,6 +1360,7 @@ async function loadMarket(client: CoinGeckoClient): Promise<MarketSnapshot> {
   const price = solPrice?.data.solana?.usd;
   const change = solPrice?.data.solana?.usd_24h_change;
   const avg = averageScore(tokens);
+  const heat = longtailHeat(tokens.map((token) => token.metrics));
   return {
     source: "coingecko",
     totalMarketCap: sumKnown(tokens.map((token) => token.metrics.marketCap)),
@@ -1339,7 +1370,8 @@ async function loadMarket(client: CoinGeckoClient): Promise<MarketSnapshot> {
     solPrice: typeof price === "number" && Number.isFinite(price) ? price : null,
     solChange24h: typeof change === "number" && Number.isFinite(change) ? change : null,
     solDominance: null,
-    longtailHeat: null,
+    longtailHeat: heat?.value ?? null,
+    heat,
     tokensTracked: tokens.length,
     avgScore: avg === null ? null : Number(avg.toFixed(1)),
     newPools24h: null,
@@ -1351,9 +1383,18 @@ async function loadMarket(client: CoinGeckoClient): Promise<MarketSnapshot> {
   };
 }
 
-/** `chain` reads mint accounts from the Solana blockchain for token pages; null (tests, or RPC off) skips it. */
-export function createCoinGeckoProvider(rawClient: CoinGeckoClient, dex: DexScreenerClient, chain: SolanaChain | null = null): DataProvider {
+/**
+ * `chain` reads mint accounts from the Solana blockchain for token pages; null (tests, or RPC off) skips it.
+ * `facts` loads the stored token facts (listing dates, holder counts); null (tests) leaves them out.
+ */
+export function createCoinGeckoProvider(
+  rawClient: CoinGeckoClient,
+  dex: DexScreenerClient,
+  chain: SolanaChain | null = null,
+  facts: FactsLoader | null = null,
+): DataProvider {
   const client = guardClient(rawClient, (error) => logUpstream("coingecko", error));
+  if (facts) factsByClient.set(client, facts);
   return {
     id: "coingecko",
     label: "Live market data",

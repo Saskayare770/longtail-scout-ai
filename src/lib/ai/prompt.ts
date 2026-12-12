@@ -3,7 +3,7 @@ import { cleanText } from "@/lib/ai/facts";
 import type { AiLanguage, AiTemplate } from "@/lib/ai/types";
 
 /** Bump when the rules or schema change, so cached runs from older prompts are not reused. */
-export const PROMPT_VERSION = "2026-12-09.1";
+export const PROMPT_VERSION = "2026-12-12.1";
 
 const LANGUAGE_NAME: Record<AiLanguage, string> = { en: "English", so: "Somali (af-Soomaali)" };
 

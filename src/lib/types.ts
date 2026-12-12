@@ -4,6 +4,8 @@
  * CoinGecko provider must both satisfy them.
  */
 
+import type { HeatReading } from "@/lib/heat";
+
 export type Chain = "solana";
 
 export type Sector =
@@ -45,7 +47,12 @@ export interface TokenMetrics {
   /** On-chain pool depth in USD. */
   liquidity: number | null;
   holders: number | null;
-  /** Days since first pool creation. */
+  /**
+   * Token age in days: since the first market price for coins on CoinGecko's
+   * index (stored by the token-facts refresh), since the main pool opened for
+   * tokens only traded on a DEX. Never a coin's pool age (pools can be much
+   * younger than the coin).
+   */
   ageDays: number | null;
   /** 0–100 social activity index (simulated dataset only; no live source). */
   socialVelocity: number | null;
@@ -345,6 +352,8 @@ export interface MarketSnapshot {
   solChange24h: number | null;
   solDominance: number | null;
   longtailHeat: number | null;
+  /** How the live heat was computed (price breadth, see src/lib/heat.ts); absent on the simulated dataset. */
+  heat?: HeatReading | null;
   tokensTracked: number;
   /** Mean Longtail Score of the scored tokens, or null if none could be scored. */
   avgScore: number | null;

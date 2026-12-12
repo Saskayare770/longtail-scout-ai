@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoinGeckoClient, RequestOptions } from "@/lib/data/coingecko/client";
 import type { DexScreenerClient } from "@/lib/data/dexscreener/client";
+import type { TokenFactsMap } from "@/lib/data/facts/reader";
 import type { SolanaChain } from "@/lib/data/solana/chain";
 import type { OnchainMint } from "@/lib/types";
 
@@ -128,10 +129,15 @@ function fakeDex(options: { failing?: Set<string> } = {}) {
   return { client: { get: get as unknown as DexScreenerClient["get"] }, calls };
 }
 
-async function loadProvider(cg: ReturnType<typeof fakeCoinGecko>, dex = fakeDex(), chain: SolanaChain | null = null) {
+async function loadProvider(
+  cg: ReturnType<typeof fakeCoinGecko>,
+  dex = fakeDex(),
+  chain: SolanaChain | null = null,
+  facts: (() => Promise<TokenFactsMap | null>) | null = null,
+) {
   vi.resetModules();
   const { createCoinGeckoProvider } = await import("@/lib/data/coingecko/provider");
-  return createCoinGeckoProvider(cg.client, dex.client, chain);
+  return createCoinGeckoProvider(cg.client, dex.client, chain, facts);
 }
 
 function fakeChain(mint: OnchainMint | null) {
@@ -333,6 +339,26 @@ describe("on-chain checks from the Solana RPC", () => {
     expect(token?.onchain).toBeUndefined();
     expect(token?.riskNotes).toContain("Mint authority unknown");
     expect(token?.metrics.safetyFlags).toBe(0);
+  });
+});
+
+describe("stored token facts", () => {
+  const DAY = 86_400_000;
+
+  it("adds the stored holder count and the age since the first market price to listed coins", async () => {
+    const facts: TokenFactsMap = new Map([["bonk", { listedAt: NOW - 400 * DAY - 3_600_000, holders: 900_000 }]]);
+    const provider = await loadProvider(fakeCoinGecko(), fakeDex(), null, async () => facts);
+    const bonk = (await provider.getTokens()).find((token) => token.slug === "bonk");
+    expect(bonk?.metrics.holders).toBe(900_000);
+    expect(bonk?.metrics.ageDays).toBe(400);
+  });
+
+  it("lists coins without them when the store fails", async () => {
+    const failing = await loadProvider(fakeCoinGecko(), fakeDex(), null, () => Promise.reject(new Error("offline")));
+    const bonk = (await failing.getTokens()).find((token) => token.slug === "bonk");
+    expect(bonk).toBeDefined();
+    expect(bonk?.metrics.holders).toBeNull();
+    expect(bonk?.metrics.ageDays).toBeNull();
   });
 });
 

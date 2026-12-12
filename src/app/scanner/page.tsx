@@ -7,7 +7,7 @@ import { forList } from "@/lib/data/slim";
 export const metadata: Metadata = pageMetadata({
   title: "Longtail Scanner",
   description:
-    "Scan Solana's long tail: filter by pool liquidity, holders, pool age, score and risk to find setups with real exit liquidity.",
+    "Scan Solana's long tail: filter by pool liquidity, holders, token age, score and risk to find setups with real exit liquidity.",
   path: "/scanner",
 });
 

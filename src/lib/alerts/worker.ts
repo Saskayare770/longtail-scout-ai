@@ -26,6 +26,7 @@ import {
   saveEvaluation,
 } from "@/lib/alerts/store";
 import { CoinGeckoError, createCoinGeckoClient, type CoinGeckoClient } from "@/lib/data/coingecko/client";
+import { runScheduledFactsRefresh } from "@/lib/data/facts/scheduled";
 import { coinGeckoPausedFor, guardClient } from "@/lib/data/coingecko/guard";
 import { knownLiveIds, warmKnownLiveIds } from "@/lib/data/coingecko/provider";
 import { runScheduledCleanup } from "@/lib/db/cleanup";
@@ -480,7 +481,7 @@ export function runAlertCheck(now: number = Date.now(), deps: AlertRunDeps = {})
 }
 
 /**
- * Starts the periodic alert check (followed by the database cleanup) in a
+ * Starts the periodic alert check (with the token-facts refresh, then the database cleanup) in a
  * long-running Node server (see src/instrumentation.ts). Once per process;
  * off when ALERTS_WORKER=off or on a serverless host (VERCEL,
  * AWS_LAMBDA_FUNCTION_NAME or NETLIFY set: use the cron route there). First run ~30 s after start, then every
@@ -500,7 +501,8 @@ export function startAlertWorker(): void {
   };
   async function tick(): Promise<void> {
     try {
-      const summary = await runAlertCheck(Date.now(), { budgetMs: IN_PROCESS_BUDGET_MS });
+      // Token facts (listing dates, holder counts for a few coins) refresh alongside; never throws.
+      const [summary] = await Promise.all([runAlertCheck(Date.now(), { budgetMs: IN_PROCESS_BUDGET_MS }), runScheduledFactsRefresh()]);
       if (summary.fired > 0) console.info(`[alerts] ${summary.fired} alert(s) for ${summary.users} account(s); ${summary.pushed} push message(s) delivered`);
       // Expired codes, sessions, nonces and old counters (src/lib/db/cleanup.ts); never throws.
       await runScheduledCleanup();

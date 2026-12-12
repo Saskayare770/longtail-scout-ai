@@ -24,7 +24,7 @@ describe("formatFactValue", () => {
   it("formats counts, days, scores and text", () => {
     expect(formatFactValue({ id: "t1.holders", value: 12_345, unit: "count" })).toBe("12.3K");
     expect(formatFactValue({ id: "t1.safetyFlags", value: 0, unit: "count" })).toBe("0");
-    expect(formatFactValue({ id: "t1.poolAgeDays", value: 12, unit: "days" })).toBe("12d");
+    expect(formatFactValue({ id: "t1.ageDays", value: 12, unit: "days" })).toBe("12d");
     expect(formatFactValue({ id: "t1.score", value: 67, unit: "score" })).toBe("67/100");
     expect(formatFactValue({ id: "t1.risk", value: "medium", unit: "text" })).toBe("medium");
   });

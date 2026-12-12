@@ -177,7 +177,13 @@ export function OverviewClient({
           label="Longtail heat"
           value={orDash(market.longtailHeat, (heat) => `${heat}`)}
           change={isMock ? 2.1 : undefined}
-          changeLabel={isMock ? "greed · rising" : "needs a social source"}
+          changeLabel={
+            isMock
+              ? "greed · rising"
+              : market.heat
+                ? `${market.heat.band} · ${market.heat.up24h} of ${market.heat.movers24h} up 24h`
+                : "too few price moves"
+          }
           accent="var(--color-amber)"
           accentTo="var(--color-orange)"
           index={3}
@@ -190,7 +196,9 @@ export function OverviewClient({
                     style={{ width: `${market.longtailHeat}%` }}
                   />
                 </div>
-                <span className="text-[9px] text-dim">{market.longtailHeat}/100</span>
+                <span className="text-[9px] text-dim" title={isMock ? undefined : "Share of tracked tokens that moved up: 60% last 24h, 40% last 7 days. Moves under 0.5% are left out."}>
+                  {market.longtailHeat}/100{isMock ? "" : " · price breadth"}
+                </span>
               </div>
             )
           }

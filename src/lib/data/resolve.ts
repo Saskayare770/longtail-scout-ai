@@ -4,6 +4,8 @@ import { cookies } from "next/headers";
 import { coinGeckoFromEnv, type CoinGeckoClient } from "@/lib/data/coingecko/client";
 import { createCoinGeckoProvider } from "@/lib/data/coingecko/provider";
 import { createDexScreenerClient, type DexScreenerClient } from "@/lib/data/dexscreener/client";
+import { storedTokenFacts } from "@/lib/data/facts/reader";
+import type { TrackedCoin } from "@/lib/data/facts/store";
 import { mockProvider } from "@/lib/data/mock-provider";
 import { solanaChainFromEnv } from "@/lib/data/solana/chain";
 import type { DataProvider } from "@/lib/data/provider";
@@ -40,7 +42,7 @@ function getDexClient(): DexScreenerClient {
 let liveProvider: DataProvider | undefined;
 
 function getLiveProvider(client: CoinGeckoClient): DataProvider {
-  liveProvider ??= createCoinGeckoProvider(client, getDexClient(), solanaChainFromEnv());
+  liveProvider ??= createCoinGeckoProvider(client, getDexClient(), solanaChainFromEnv(), storedTokenFacts);
   return liveProvider;
 }
 
@@ -51,4 +53,20 @@ export async function getDataSource(): Promise<{ provider: DataProvider; info: S
     return { provider: getLiveProvider(client), info: { active: "coingecko", liveAvailable: true, error: null } };
   }
   return { provider: mockProvider, info: { active: "mock", liveAvailable: client !== null, error: null } };
+}
+
+/**
+ * The coins on the live list (CoinGecko id + Solana mint), for scheduled jobs
+ * that run outside a page request (the token-facts refresh). Null without a
+ * live key or when the list cannot be built.
+ */
+export async function liveTrackedCoins(): Promise<TrackedCoin[] | null> {
+  const client = getLiveClient();
+  if (!client) return null;
+  try {
+    const tokens = await getLiveProvider(client).getTokens();
+    return tokens.flatMap((token) => (token.coingeckoId ? [{ id: token.coingeckoId, mint: token.mint || null }] : []));
+  } catch {
+    return null;
+  }
 }

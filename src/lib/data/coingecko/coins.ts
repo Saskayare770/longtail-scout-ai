@@ -112,6 +112,10 @@ export interface MarketCoinContext {
   sector: Sector | null;
   /** Pool liquidity from the on-chain endpoints, when available. */
   liquidity: number | null;
+  /** Holder count stored by the token-facts refresh (src/lib/data/facts), when known. */
+  holders?: number | null;
+  /** Days since the coin's first market price (token-facts refresh), when known. */
+  ageDays?: number | null;
 }
 
 const LIST_RISK_NOTE = "Security checks not loaded in the list — open the token page to run them";
@@ -145,8 +149,8 @@ export function tokenFromMarketCoin(row: unknown, context: MarketCoinContext): T
     fdv,
     volume24h,
     liquidity: context.liquidity,
-    holders: null,
-    ageDays: null,
+    holders: context.holders ?? null,
+    ageDays: context.ageDays ?? null,
     socialVelocity: null,
     safetyFlags: 0,
     turnover: volume24h !== null && marketCap !== null ? volume24h / marketCap : null,

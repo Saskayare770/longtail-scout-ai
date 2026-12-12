@@ -11,7 +11,7 @@ const KIND_META: Record<SignalKind, { label: string; tone: "mint" | "amber" | "c
   accumulation: { label: "Accumulation", tone: "cyan" },
   liquidity: { label: "Liquidity", tone: "mint" },
   warning: { label: "Warning", tone: "rose" },
-  young_pool: { label: "Young pool", tone: "amber" },
+  young_pool: { label: "New token", tone: "amber" },
 };
 
 export function SignalFeed({

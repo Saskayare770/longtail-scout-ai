@@ -16,7 +16,7 @@ type SortKey = "score" | "price" | "change24h" | "volume24h" | "liquidity" | "ho
 type SortDir = "asc" | "desc";
 
 // Below `sm` only Token, 24h, Score and the star remain, so the table fits a 375px phone without sideways scrolling.
-const COLUMNS: Array<{ key: SortKey | "token" | "spark" | "watch"; label: string; align?: "right"; hide?: "sm" | "md" | "lg" }> = [
+const COLUMNS: Array<{ key: SortKey | "token" | "spark" | "watch"; label: string; title?: string; align?: "right"; hide?: "sm" | "md" | "lg" }> = [
   { key: "token", label: "Token" },
   { key: "price", label: "Price", align: "right", hide: "sm" },
   { key: "change24h", label: "24h", align: "right" },
@@ -25,9 +25,9 @@ const COLUMNS: Array<{ key: SortKey | "token" | "spark" | "watch"; label: string
   { key: "marketCap", label: "Mkt cap", align: "right", hide: "md" },
   { key: "volume24h", label: "Volume", align: "right", hide: "md" },
   { key: "liquidity", label: "Liquidity", align: "right", hide: "lg" },
-  { key: "holders", label: "Holders", align: "right", hide: "lg" },
-  // metrics.ageDays is the main pool's age, not the token's.
-  { key: "ageDays", label: "Pool age", align: "right", hide: "md" },
+  { key: "holders", label: "Holders", title: "Holder count, refreshed about once a day", align: "right", hide: "lg" },
+  // metrics.ageDays: days since the first market price (coins), or since the main pool opened (DEX-only tokens).
+  { key: "ageDays", label: "Age", title: "Token age: days since the first market price; for tokens only traded on a DEX, since their main pool opened", align: "right", hide: "md" },
   { key: "score", label: "Score", align: "right" },
   { key: "watch", label: "" },
 ];
@@ -62,7 +62,7 @@ const SORT_LABEL: Record<SortKey, string> = {
   liquidity: "liquidity",
   holders: "holders",
   marketCap: "market cap",
-  ageDays: "pool age",
+  ageDays: "age",
 };
 
 const DEFAULT_EMPTY_HINT = "Try widening liquidity or lowering the score floor.";
@@ -160,6 +160,7 @@ export function TokenTable({
                     {sortable ? (
                       <button
                         type="button"
+                        title={column.title}
                         onClick={() => onSort(column.key as SortKey)}
                         className={cn(
                           "inline-flex items-center gap-1 transition-colors hover:text-muted",

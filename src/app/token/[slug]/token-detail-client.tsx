@@ -57,8 +57,8 @@ const METRIC_GRID = (token: Token, currency: Currency) => [
   { label: "Pool liquidity", value: orDash(token.metrics.liquidity, (liquidity) => formatMoneyCompact(liquidity, currency)) },
   { label: "Holders", value: orDash(token.metrics.holders, formatCompactInt) },
   { label: "Turnover", value: orDash(token.metrics.turnover, (turnover) => `${(turnover * 100).toFixed(1)}%`) },
-  // ageDays is the main pool's age (pool creation time), not the token's.
-  { label: "Main pool age", value: orDash(token.metrics.ageDays, formatAge) },
+  // ageDays: since the first market price for indexed coins, since the main pool opened for DEX-only tokens.
+  { label: token.coingeckoId ? "Age (first price)" : "Age (pool opened)", value: orDash(token.metrics.ageDays, formatAge) },
   { label: "Price", value: orDash(token.metrics.price, (price) => formatPrice(price, currency)) },
   { label: "FDV", value: orDash(token.metrics.fdv, (fdv) => formatMoneyCompact(fdv, currency)) },
 ];

@@ -1,5 +1,6 @@
 import type { Client, InStatement } from "@libsql/client";
 import { ALERT_INSPECTED_TABLES, alertSchemaStatements } from "@/lib/alerts/schema";
+import { TOKEN_FACT_STATEMENTS } from "@/lib/data/facts/schema";
 import { tableColumns } from "@/lib/db/columns";
 import { TELEMETRY_STATEMENTS } from "@/lib/telemetry/schema";
 
@@ -13,13 +14,14 @@ import { TELEMETRY_STATEMENTS } from "@/lib/telemetry/schema";
  * Opening a database that is current costs one read; otherwise the columns
  * of the tables that gained columns are read (one round trip) and every
  * statement runs in one write batch. Bump SCHEMA_VERSION whenever a statement
- * here or in a feature module's schema (alerts, telemetry) changes.
+ * here or in a feature module's schema (alerts, telemetry, token facts) changes.
+ * Version 2 (2026-12-12): token_facts.
  *
  * Cleanups (expired codes, sessions, nonces, old counters, telemetry
  * retention) never run here: see src/lib/db/cleanup.ts, called by the
  * scheduled alert run.
  */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 const CORE_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS users (
@@ -99,6 +101,7 @@ export function schemaStatements(columns: ReadonlyMap<string, ReadonlySet<string
     ...CORE_STATEMENTS,
     ...alertSchemaStatements(columns),
     ...TELEMETRY_STATEMENTS,
+    ...TOKEN_FACT_STATEMENTS,
     {
       sql: "INSERT INTO schema_meta (name, value) VALUES ('version', ?) ON CONFLICT(name) DO UPDATE SET value = MAX(value, excluded.value)",
       args: [SCHEMA_VERSION],

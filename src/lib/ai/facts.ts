@@ -105,7 +105,7 @@ export function buildFactSheet(tokens: readonly Token[]): FactSheet {
     add("liquidity", "pool liquidity", m.liquidity, "usd");
     add("turnover", "24h volume as % of market cap", m.turnover === null ? null : m.turnover * 100, "pct", "Longtail Scout");
     add("holders", "holders", m.holders, "count");
-    add("poolAgeDays", "main pool age", m.ageDays, "days");
+    add("ageDays", token.coingeckoId ? "days since its first market price" : "days since its main pool opened", m.ageDays, "days");
     add("score", "Longtail Score (app indicator, default weights, 0–100)", token.score.total, "score", "Longtail Scout", token.score.scoredAt);
     add("scoreCoverage", "share of the score model backed by data", token.score.coverage, "pct", "Longtail Scout", token.score.scoredAt);
     add("sector", "sector (app classification)", token.sector, "text", "Longtail Scout");
