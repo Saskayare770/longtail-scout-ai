@@ -76,7 +76,8 @@ export function solanaMintMap(body: unknown): Record<string, string> {
  * read in full. The first category that lists a coin wins.
  */
 export const SECTOR_CATEGORIES: ReadonlyArray<readonly [category: string, sector: Sector, pages: number]> = [
-  ["solana-meme-coins", "Meme", 6],
+  // Most of the smaller listed coins are memes: deep enough to cover the ~3,000-coin list.
+  ["solana-meme-coins", "Meme", 12],
   ["meme-token", "Meme", 2],
   ["artificial-intelligence", "AI", 4],
   ["real-world-assets-rwa", "RWA", 2],
@@ -221,7 +222,25 @@ export interface CoinDetail {
   /** A /coins/markets-shaped row built from the detail's market data, for tokenFromMarketCoin. */
   marketRow: Json;
   mint: string | null;
+  /** When there is no Solana mint: the first contract CoinGecko lists on another chain. */
+  otherContract: { chain: string; address: string } | null;
   profile: TokenProfile;
+}
+
+const PLATFORM_KEY = /^[a-z0-9-]{1,40}$/;
+const CONTRACT_TEXT = /^[A-Za-z0-9._:-]{4,128}$/;
+
+/** "binance-smart-chain" → "Binance Smart Chain". */
+function chainName(key: string): string {
+  return key.split("-").map((word) => (word ? word[0].toUpperCase() + word.slice(1) : word)).join(" ");
+}
+
+function otherContractOf(platforms: Json | null): { chain: string; address: string } | null {
+  for (const [key, value] of Object.entries(platforms ?? {})) {
+    const address = asString(value);
+    if (key !== "solana" && PLATFORM_KEY.test(key) && address && CONTRACT_TEXT.test(address)) return { chain: chainName(key), address };
+  }
+  return null;
 }
 
 /** /coins/{id} → market row, Solana mint and the About profile. */
@@ -289,7 +308,7 @@ export function coinDetailFrom(body: unknown): CoinDetail | null {
     price_change_percentage_7d_in_currency: usd(md.price_change_percentage_7d_in_currency),
     last_updated: md.last_updated ?? coin.last_updated,
   };
-  return { marketRow, mint, profile };
+  return { marketRow, mint, otherContract: mint ? null : otherContractOf(asRecord(coin.platforms)), profile };
 }
 
 // ---------------------------------------------------------------- charts

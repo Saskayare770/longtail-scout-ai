@@ -6,11 +6,16 @@ import { Sparkline, describeTrend } from "@/components/ui/sparkline";
 import { ScorePill } from "@/components/market/token-mark";
 import { TokenMark } from "@/components/market/token-mark";
 import { WatchStar } from "@/components/market/watch-star";
+import { IssuerChip, MintLine, SharedSymbolBadge } from "@/components/market/token-identity";
 import { Badge } from "@/components/ui/badge";
 import { formatAge, formatCompactInt, formatMoneyCompact, formatPct, formatPrice, orDash } from "@/lib/format";
 import { usePreferences } from "@/components/providers/preferences-provider";
+import { symbolCounts, symbolKey, tokenizedAsset, tokenMarketCapNote } from "@/lib/identity";
 import { cn, compareNullable } from "@/lib/utils";
-import type { TokenSummary } from "@/lib/types";
+import type { Token, TokenSummary } from "@/lib/types";
+
+/** A table row: the summary fields, plus the mint and CoinGecko id where the payload carries them (list pages, not the Overview). */
+type TableToken = TokenSummary & Partial<Pick<Token, "mint" | "coingeckoId">>;
 
 type SortKey = "score" | "price" | "change24h" | "volume24h" | "liquidity" | "holders" | "marketCap" | "ageDays";
 type SortDir = "asc" | "desc";
@@ -80,8 +85,11 @@ export function TokenTable({
   dense,
   emptyMessage = "No tokens match the current filters.",
   emptyHint = DEFAULT_EMPTY_HINT,
+  symbolCountsFrom,
 }: {
-  tokens: TokenSummary[];
+  tokens: TableToken[];
+  /** The full list to count shared symbols in (defaults to `tokens`, which may be filtered). */
+  symbolCountsFrom?: ReadonlyArray<{ symbol: string }>;
   initialSort?: SortKey;
   pageSize?: number;
   dense?: boolean;
@@ -93,6 +101,7 @@ export function TokenTable({
   const [sortKey, setSortKey] = useState<SortKey>(initialSort);
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [page, setPage] = useState(0);
+  const sharedSymbols = useMemo(() => symbolCounts(symbolCountsFrom ?? tokens), [symbolCountsFrom, tokens]);
 
   const sorted = useMemo(() => {
     const copy = [...tokens];
@@ -182,7 +191,9 @@ export function TokenTable({
             </tr>
           </thead>
           <tbody>
-            {visible.map((token) => (
+            {visible.map((token) => {
+              const asset = tokenizedAsset(token.name);
+              return (
               <tr
                 key={token.id}
                 className="group border-b border-line/60 transition-colors last:border-0 hover:bg-glass/[0.028]"
@@ -193,6 +204,7 @@ export function TokenTable({
                     <span className="min-w-0">
                       <span className="flex items-center gap-1.5">
                         <span className="max-w-[5.5rem] truncate text-[12.5px] font-medium text-ink sm:max-w-[9rem]">{token.symbol}</span>
+                        <SharedSymbolBadge symbol={token.symbol} count={sharedSymbols.get(symbolKey(token.symbol))} />
                         {!token.verified ? (
                           <svg
                             viewBox="0 0 16 16"
@@ -207,9 +219,20 @@ export function TokenTable({
                           </svg>
                         ) : null}
                       </span>
-                      <span className="block max-w-[5.5rem] truncate text-[10px] text-dim sm:max-w-[9rem]">{token.name}</span>
+                      {asset ? (
+                        <span className="flex max-w-[5.5rem] items-center gap-1 sm:max-w-[9rem]">
+                          <span className="truncate text-[10px] text-dim">{asset.underlying}</span>
+                          <IssuerChip asset={asset} />
+                        </span>
+                      ) : (
+                        <span className="block max-w-[5.5rem] truncate text-[10px] text-dim sm:max-w-[9rem]">{token.name}</span>
+                      )}
                     </span>
                   </Link>
+                  {token.mint !== undefined ? (
+                    // Outside the link: the copy icon is its own button. Indented under the name (mark 26px + gap).
+                    <MintLine token={{ mint: token.mint, coingeckoId: token.coingeckoId, source: token.source }} symbol={token.symbol} className="ml-[34px] max-w-[7.5rem] sm:ml-[36px] sm:max-w-[11rem]" />
+                  ) : null}
                 </td>
                 <td className={cn("num px-2.5 py-2 text-right font-mono text-[11.5px] text-ink", HIDE_CLASS.sm)}>
                   {orDash(token.metrics.price, (price) => formatPrice(price, preferences.currency))}
@@ -239,8 +262,12 @@ export function TokenTable({
                     <span className="text-[10px] text-dim">off</span>
                   )}
                 </td>
-                <td className={cn("num px-2.5 py-2 text-right font-mono text-[11px] text-muted", HIDE_CLASS.md)}>
+                <td
+                  className={cn("num px-2.5 py-2 text-right font-mono text-[11px] text-muted", HIDE_CLASS.md)}
+                  title={asset ? `Token market cap. ${tokenMarketCapNote(asset)}` : undefined}
+                >
                   {orDash(token.metrics.marketCap, (cap) => formatMoneyCompact(cap, preferences.currency))}
+                  {asset && token.metrics.marketCap !== null ? <span className="ml-0.5 text-dim" aria-label="token market cap">*</span> : null}
                 </td>
                 <td className={cn("num px-2.5 py-2 text-right font-mono text-[11px] text-muted", HIDE_CLASS.md)}>
                   {orDash(token.metrics.volume24h, (volume) => formatMoneyCompact(volume, preferences.currency))}
@@ -261,10 +288,17 @@ export function TokenTable({
                   <WatchStar tokenId={token.id} symbol={token.symbol} name={token.name} />
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>
+
+      {visible.some((token) => tokenizedAsset(token.name)) ? (
+        <p className="hidden border-t border-line/60 px-3.5 py-1.5 text-[10px] text-dim md:block">
+          * Tokenized stocks and funds: the market cap of the tokens one issuer has minted, not the company&apos;s own market value.
+        </p>
+      ) : null}
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-3.5 py-2">
         <div className="flex items-center gap-2 text-[10px] text-dim">

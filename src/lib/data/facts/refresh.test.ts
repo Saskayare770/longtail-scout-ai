@@ -1,7 +1,7 @@
 import { createClient, type Client } from "@libsql/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CoinGeckoError, type CoinGeckoClient, type QueryValue, type RequestOptions } from "@/lib/data/coingecko/client";
-import { HOLDERS_PER_RUN, LISTINGS_PER_RUN, runTokenFactsRefresh, SYNC_EVERY_MS } from "@/lib/data/facts/refresh";
+import { CONCURRENCY, HOLDERS_PER_RUN, LISTINGS_PER_RUN, runTokenFactsRefresh, SYNC_EVERY_MS } from "@/lib/data/facts/refresh";
 import { readTokenFacts, syncTokenFacts } from "@/lib/data/facts/store";
 import { migrate } from "@/lib/db/schema";
 
@@ -75,7 +75,8 @@ describe("runTokenFactsRefresh", () => {
   });
 
   it("asks only for what is due, a few coins per run", async () => {
-    const coins = Array.from({ length: 30 }, (_, index) => ({ id: `coin-${index}`, mint: index < 20 ? MINT_A : null }));
+    // Enough coins that two runs never run out: 3 × listings, holders for 3 × the per-run count.
+    const coins = Array.from({ length: 3 * LISTINGS_PER_RUN }, (_, index) => ({ id: `coin-${index}`, mint: index < 3 * HOLDERS_PER_RUN ? MINT_A : null }));
     await syncTokenFacts(db, coins, NOW);
     await db.execute({ sql: "INSERT INTO app_secrets (name, value) VALUES ('token_facts_synced_at', ?)", args: [String(NOW)] });
     const { client, calls } = fakeCoinGecko((path) => (path.endsWith("/market_chart") ? chart : info(5)));
@@ -124,8 +125,8 @@ describe("runTokenFactsRefresh", () => {
     const limited = fakeCoinGecko(() => new CoinGeckoError("rate_limited", "slow down"));
     await syncTokenFacts(db, Array.from({ length: 9 }, (_, index) => ({ id: `more-${index}`, mint: null })), NOW);
     const second = await runTokenFactsRefresh(NOW + 5 * 60_000, { client: db, coingecko: limited.client });
-    // Three lanes each start one call, then every lane stops.
-    expect(limited.calls.length).toBeLessThanOrEqual(3);
+    // Each lane starts one call, then every lane stops.
+    expect(limited.calls.length).toBeLessThanOrEqual(CONCURRENCY);
     expect(second.failed).toBe(limited.calls.length);
   });
 

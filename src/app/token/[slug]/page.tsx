@@ -5,6 +5,7 @@ import { TokenDetailClient } from "@/app/token/[slug]/token-detail-client";
 import { researchAvailability } from "@/lib/ai/service";
 import { getDataSource } from "@/lib/data/resolve";
 import { forList } from "@/lib/data/slim";
+import { symbolKey } from "@/lib/identity";
 import { solanaChainFromEnv } from "@/lib/data/solana/chain";
 import { compareNullable } from "@/lib/utils";
 import type { Token } from "@/lib/types";
@@ -86,6 +87,13 @@ export default async function TokenPage({ params }: TokenPageProps) {
     .sort((a, b) => compareNullable(a.metrics.marketCap, b.metrics.marketCap));
   const rank = sameSector.findIndex(isSelf) + 1;
   const peers = sameSector.filter((item) => !isSelf(item)).slice(0, 8);
+  // Other listed tokens with this symbol: symbols are not unique, mints are.
+  const symbol = symbolKey(token.symbol);
+  const sameSymbol = list
+    .filter((item) => !isSelf(item) && symbolKey(item.symbol) === symbol)
+    .sort((a, b) => compareNullable(a.metrics.marketCap, b.metrics.marketCap))
+    .slice(0, 5)
+    .map((item) => ({ slug: item.slug, name: item.name, mint: item.mint }));
   const research = runs.find((run) => run.status === "complete" && run.tokens.includes(token.id)) ?? null;
 
   return (
@@ -98,6 +106,7 @@ export default async function TokenPage({ params }: TokenPageProps) {
       research={research}
       trades={trades}
       holders={holders}
+      sameSymbol={sameSymbol}
       ai={ai ? { available: ai.available, reason: ai.reason } : null}
     />
   );

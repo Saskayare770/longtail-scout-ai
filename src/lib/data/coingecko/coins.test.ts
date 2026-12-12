@@ -209,6 +209,15 @@ describe("coinDetailFrom", () => {
     expect(withReddit("https://notreddit.com/r/x")).not.toContain("Reddit");
   });
 
+  it("keeps another chain's contract only when there is no Solana mint", () => {
+    expect(coinDetailFrom(detail)?.otherContract).toBeNull();
+    const eth = coinDetailFrom({ ...detail, platforms: { "": "x", ethereum: "0x1a2B3c4D5e6F7a8B9c0D1e2F3a4B5c6D7e8F9a0b" } });
+    expect(eth?.mint).toBeNull();
+    expect(eth?.otherContract).toEqual({ chain: "Ethereum", address: "0x1a2B3c4D5e6F7a8B9c0D1e2F3a4B5c6D7e8F9a0b" });
+    expect(coinDetailFrom({ ...detail, platforms: { "binance-smart-chain": "<script>" } })?.otherContract).toBeNull();
+    expect(coinDetailFrom({ ...detail, platforms: { "binance-smart-chain": "0xabcdef12" } })?.otherContract?.chain).toBe("Binance Smart Chain");
+  });
+
   it("returns null for unusable bodies", () => {
     expect(coinDetailFrom({ id: "Bad Id" })).toBeNull();
     expect(coinDetailFrom(null)).toBeNull();

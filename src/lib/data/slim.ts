@@ -3,7 +3,7 @@ import type { ListToken, NewListing, OverviewToken, Token } from "@/lib/types";
 /**
  * Trims tokens for list pages before they are sent to the browser.
  *
- * With 1,500+ tokens the score is a large part of the payload, so only its
+ * With 3,000+ tokens the score is a large part of the payload, so only its
  * scan time is sent: `useScoredTokens` rebuilds the full score (with the
  * user's weights) from the same metrics, `scoredAt` and `dataAsOf`, so the
  * result matches the server's exactly. Page-only detail (profile, chart
@@ -11,8 +11,8 @@ import type { ListToken, NewListing, OverviewToken, Token } from "@/lib/types";
  */
 export function forList(tokens: readonly Token[]): ListToken[] {
   return tokens.map((token) => {
-    const { profile, chart, score, riskNotes, pool, listedAt, marketCapRank, chain, onchain, ...kept } = token;
-    void [profile, chart, riskNotes, pool, listedAt, marketCapRank, chain, onchain];
+    const { profile, chart, score, riskNotes, pool, listedAt, marketCapRank, chain, onchain, otherContract, ...kept } = token;
+    void [profile, chart, riskNotes, pool, listedAt, marketCapRank, chain, onchain, otherContract];
     return { ...kept, scoredAt: score.scoredAt };
   });
 }

@@ -11,6 +11,8 @@ import { PriceChart } from "@/components/charts/price-chart";
 import { ScoreRadar } from "@/components/charts/score-radar";
 import { TokenMark, ScorePill, factorColor, gradeHint, changeTone } from "@/components/market/token-mark";
 import { WatchStar } from "@/components/market/watch-star";
+import { MintLine } from "@/components/market/token-identity";
+import { tokenizedAsset, tokenMarketCapNote, TOKENIZED_KIND_LABEL } from "@/lib/identity";
 import { OnchainCard } from "@/components/market/onchain-card";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
@@ -52,7 +54,11 @@ const WINDOW_TEXT: Record<ChartGranularity, string> = {
 };
 
 const METRIC_GRID = (token: Token, currency: Currency) => [
-  { label: "Market cap", value: orDash(token.metrics.marketCap, (cap) => formatMoneyCompact(cap, currency)) },
+  {
+    // A tokenized stock's market cap is the value of one issuer's tokens, never the company's.
+    label: tokenizedAsset(token.name) ? "Token market cap" : "Market cap",
+    value: orDash(token.metrics.marketCap, (cap) => formatMoneyCompact(cap, currency)),
+  },
   { label: "24h volume", value: orDash(token.metrics.volume24h, (volume) => formatMoneyCompact(volume, currency)) },
   { label: "Pool liquidity", value: orDash(token.metrics.liquidity, (liquidity) => formatMoneyCompact(liquidity, currency)) },
   { label: "Holders", value: orDash(token.metrics.holders, formatCompactInt) },
@@ -73,8 +79,11 @@ export function TokenDetailClient({
   trades,
   holders = null,
   ai = null,
+  sameSymbol = [],
 }: {
   token: Token;
+  /** Other listed tokens with the same symbol (a few), so the page can warn and link them. */
+  sameSymbol?: Array<{ slug: string; name: string; mint: string }>;
   /** A few sector peers (not the whole sector). */
   peers: ListToken[];
   /** Rank by market cap within the sector (0 = not in the tracked list). */
@@ -131,6 +140,7 @@ export function TokenDetailClient({
 
   const watched = has(token.id);
   const metrics = METRIC_GRID(token, preferences.currency);
+  const asset = tokenizedAsset(token.name);
 
   const riskTone = token.risk === "low" ? "mint" : token.risk === "medium" ? "amber" : "rose";
 
@@ -166,6 +176,11 @@ export function TokenDetailClient({
               <Badge tone={riskTone} size="xs" mono>
                 {token.risk} risk
               </Badge>
+              {asset ? (
+                <Badge tone="outline" size="xs" title={`${TOKENIZED_KIND_LABEL[asset.kind]} of ${asset.underlying}, issued by ${asset.issuer}`}>
+                  {TOKENIZED_KIND_LABEL[asset.kind]} · {asset.issuer}
+                </Badge>
+              ) : null}
             </div>
             <div className="mt-1 flex flex-wrap items-baseline gap-2">
               <span className="num font-mono text-[24px] font-semibold tracking-[-0.02em] text-ink">
@@ -185,7 +200,6 @@ export function TokenDetailClient({
               </span>
             </div>
             <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[9.5px] text-dim">
-              {token.mint ? <span title={token.mint}>mint {shortAddress(token.mint)}</span> : null}
               <span>{token.pool}</span>
               {token.listedAt ? (
                 <span>
@@ -205,6 +219,29 @@ export function TokenDetailClient({
                   : `${token.dataProvider === "dexscreener" ? "DEX pair data" : "live data"} as of ${formatScanTime(token.dataAsOf)}`}
               </span>
             </p>
+            <MintLine
+              variant="full"
+              token={{ mint: token.mint, coingeckoId: token.coingeckoId, source: token.source, otherContract: token.otherContract }}
+              symbol={token.symbol}
+              onchainProgram={token.onchain?.program ?? null}
+              className="mt-2 max-w-xl"
+            />
+            {sameSymbol.length > 0 ? (
+              <p className="mt-1.5 max-w-xl text-[10.5px] leading-snug text-amber" role="note">
+                <span aria-hidden>⚠ </span>
+                {sameSymbol.length === 1 ? "Another listed token uses" : `${sameSymbol.length} other listed tokens use`} the symbol {token.symbol}:{" "}
+                {sameSymbol.map((other, index) => (
+                  <span key={other.slug}>
+                    {index > 0 ? ", " : null}
+                    <Link href={`/token/${other.slug}`} className="underline decoration-amber/40 underline-offset-2 hover:decoration-amber">
+                      {other.name}
+                    </Link>
+                    {other.mint ? <span className="font-mono text-dim"> ({shortAddress(other.mint)})</span> : null}
+                  </span>
+                ))}
+                . Compare the mint address, not the symbol.
+              </p>
+            ) : null}
           </div>
         </div>
 
@@ -266,6 +303,7 @@ export function TokenDetailClient({
                 </div>
               ))}
             </div>
+            {asset ? <p className="border-t border-line/60 px-3.5 py-2 text-[10.5px] leading-snug text-dim">{tokenMarketCapNote(asset)}</p> : null}
           </Card>
 
           <Card>

@@ -10,9 +10,10 @@ import { Button } from "@/components/ui/button";
 import { Select, Switch, TextInput } from "@/components/ui/controls";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { ScorePill, TokenMark, changeTone } from "@/components/market/token-mark";
+import { MintLine } from "@/components/market/token-identity";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useScoredListings } from "@/components/providers/use-scored-tokens";
-import { formatMoneyCompact, formatPct, formatPrice, formatScanTime, orDash, shortAddress } from "@/lib/format";
+import { formatMoneyCompact, formatPct, formatPrice, formatScanTime, orDash } from "@/lib/format";
 import type { Currency, ListingSource, NewListing } from "@/lib/types";
 import { cn, compareNullable } from "@/lib/utils";
 
@@ -110,15 +111,17 @@ function ListingCard({ listing, currency }: { listing: NewListing; currency: Cur
   return (
     <li className="px-3.5 py-2.5">
       <div className="flex items-start gap-2.5">
-        <Link href={`/token/${listing.address}`} className="flex min-w-0 flex-1 items-center gap-2.5 pointer-coarse:min-h-9">
-          <TokenMark symbol={listing.symbol} accent="var(--color-violet)" image={listing.image} size={26} name={listing.name} />
-          <span className="min-w-0">
-            <span className="block truncate text-[12px] font-medium text-ink">{listing.symbol}</span>
-            <span className="block truncate text-[10px] text-dim" title={listing.address}>
-              {listing.name} · {shortAddress(listing.address)}
+        <div className="min-w-0 flex-1">
+          <Link href={`/token/${listing.address}`} className="flex min-w-0 items-center gap-2.5 pointer-coarse:min-h-9">
+            <TokenMark symbol={listing.symbol} accent="var(--color-violet)" image={listing.image} size={26} name={listing.name} />
+            <span className="min-w-0">
+              <span className="block truncate text-[12px] font-medium text-ink">{listing.symbol}</span>
+              <span className="block truncate text-[10px] text-dim">{listing.name}</span>
             </span>
-          </span>
-        </Link>
+          </Link>
+          {/* Outside the link: the copy icon is its own button (indent = mark 26px + gap). */}
+          <MintLine token={{ mint: listing.address }} symbol={listing.symbol} className="ml-[36px] max-w-[11rem]" />
+        </div>
         <div className="shrink-0 text-right">
           <p className="num font-mono text-[11.5px] text-ink">{orDash(listing.price, (price) => formatPrice(price, currency))}</p>
           <p className={cn("num font-mono text-[10.5px]", changeTone(listing.change1h))}>
@@ -331,11 +334,10 @@ export function NewListingsClient({
                           <TokenMark symbol={listing.symbol} accent="var(--color-violet)" image={listing.image} size={26} name={listing.name} />
                           <span className="min-w-0">
                             <span className="block max-w-[10rem] truncate text-[12px] font-medium text-ink">{listing.symbol}</span>
-                            <span className="block max-w-[10rem] truncate text-[10px] text-dim" title={listing.address}>
-                              {listing.name} · {shortAddress(listing.address)}
-                            </span>
+                            <span className="block max-w-[10rem] truncate text-[10px] text-dim">{listing.name}</span>
                           </span>
                         </Link>
+                        <MintLine token={{ mint: listing.address }} symbol={listing.symbol} className="ml-[36px] max-w-[11rem]" />
                         <div className="mt-1 flex flex-wrap gap-1">
                           <ListingBadges listing={listing} />
                         </div>

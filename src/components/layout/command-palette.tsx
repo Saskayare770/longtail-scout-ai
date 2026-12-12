@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { NAV_ALL } from "@/components/layout/nav-config";
 import { NavIcon } from "@/components/layout/nav-icon";
+import { loadedLists, loadPaletteTokens, PALETTE_TTL_MS } from "@/components/layout/palette-tokens";
 import { cn } from "@/lib/utils";
 import type { DataSourceId, PaletteToken } from "@/lib/types";
 
@@ -23,31 +24,6 @@ type CommandPaletteProps = { onClose: () => void } & (
 type TokenState = { status: "ready"; tokens: PaletteToken[] } | { status: "loading" } | { status: "error" };
 
 const NO_TOKENS: PaletteToken[] = [];
-
-/** A loaded list is reused for this long before it is refreshed in the background (the server caches it for a minute). */
-const PALETTE_TTL_MS = 5 * 60_000;
-
-/** Lists loaded in this tab, by source, so reopening the palette is instant. */
-const loadedLists = new Map<DataSourceId, { tokens: PaletteToken[]; at: number }>();
-const inflight = new Map<DataSourceId, Promise<PaletteToken[]>>();
-
-/** Fetches the palette's token list once per source at a time (only public token fields; see the route). */
-function loadPaletteTokens(source: DataSourceId): Promise<PaletteToken[]> {
-  const pending = inflight.get(source);
-  if (pending) return pending;
-  const request = fetch(`/api/palette?source=${source}`, { headers: { accept: "application/json" } })
-    .then(async (response) => {
-      if (!response.ok) throw new Error(`Palette tokens unavailable (${response.status})`);
-      const body = (await response.json()) as { tokens?: unknown };
-      if (!Array.isArray(body.tokens)) throw new Error("Palette tokens: unexpected response");
-      const tokens = body.tokens as PaletteToken[];
-      loadedLists.set(source, { tokens, at: Date.now() });
-      return tokens;
-    })
-    .finally(() => inflight.delete(source));
-  inflight.set(source, request);
-  return request;
-}
 
 interface Item {
   id: string;

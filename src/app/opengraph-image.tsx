@@ -39,7 +39,7 @@ export default async function OpenGraphImage() {
               Find Solana tokens early, with the risks in plain sight.
             </div>
             <div style={{ display: "flex", fontSize: 27, color: "#b4a0ff" }}>
-              1,500+ coins and fresh launches · transparent Longtail Score · AI research
+              3,000+ coins and fresh launches · transparent Longtail Score · AI research
             </div>
           </div>
           <div style={{ display: "flex", fontSize: 22, color: "#a3a8cf" }}>Research tool, not financial advice</div>

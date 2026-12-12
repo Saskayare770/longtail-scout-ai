@@ -1,5 +1,6 @@
 import type { AiFact, AiFactUnit } from "@/lib/ai/types";
 import type { Token } from "@/lib/types";
+import { tokenizedAsset } from "@/lib/identity";
 
 /**
  * Builds the allow-listed fact sheet sent to the model: only public market
@@ -99,7 +100,14 @@ export function buildFactSheet(tokens: readonly Token[]): FactSheet {
     add("change1h", "1h change", m.change1h, "pct");
     add("change24h", "24h change", m.change24h, "pct");
     add("change7d", "7d change", m.change7d, "pct");
-    add("marketCap", "market cap", m.marketCap, "usd");
+    // A tokenized stock's market cap is one issuer's tokens, not the company: say so, or the model may read it as the company value.
+    const asset = tokenizedAsset(token.name);
+    add(
+      "marketCap",
+      asset ? `market cap of the tokens ${cleanText(asset.issuer, 30)} issued (not ${cleanText(asset.underlying, 40)}'s company value)` : "market cap",
+      m.marketCap,
+      "usd",
+    );
     add("fdv", "fully diluted valuation", m.fdv, "usd");
     add("volume24h", "24h volume", m.volume24h, "usd");
     add("liquidity", "pool liquidity", m.liquidity, "usd");

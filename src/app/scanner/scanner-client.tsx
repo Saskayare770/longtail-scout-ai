@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Switch, RangeInput, Select } from "@/components/ui/controls";
 import { TokenMark, ScorePill, factorColor, gradeHint, changeTone, trendColor } from "@/components/market/token-mark";
 import { WatchStar } from "@/components/market/watch-star";
+import { IssuerChip, MintLine, SharedSymbolBadge } from "@/components/market/token-identity";
+import { symbolCounts, symbolKey, tokenizedAsset } from "@/lib/identity";
 import { Sparkline } from "@/components/ui/sparkline";
 import { Meter } from "@/components/ui/meter";
 import { usePreferences } from "@/components/providers/preferences-provider";
@@ -51,12 +53,13 @@ function pluralTokens(count: number): string {
 
 export function ScannerClient({ tokens: baseTokens }: { tokens: ListToken[] }) {
   const tokens = useScoredTokens(baseTokens);
+  const sharedSymbols = useMemo(() => symbolCounts(tokens), [tokens]);
   const sectors = useMemo(() => sectorsIn(tokens), [tokens]);
   const { preferences, updateSection } = usePreferences();
   const { push } = useToast();
   const [sort, setSort] = useState<SortMode>("score");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  // Long result lists render in steps to stay fast with 1,500+ tokens.
+  // Long result lists render in steps to stay fast with 3,000+ tokens.
   const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
 
   const filters = preferences.scanner;
@@ -342,6 +345,7 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: ListToken[] }) {
               <ul className="divide-y divide-line/60">
                 {results.slice(0, visibleCount).map((token) => {
                   const active = selected?.id === token.id;
+                  const asset = tokenizedAsset(token.name);
                   return (
                     <li
                       key={token.id}
@@ -359,8 +363,18 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: ListToken[] }) {
                       >
                         <TokenMark symbol={token.symbol} accent={token.accent} image={token.image} size={24} />
                         <span className="min-w-0 w-[7rem] shrink-0">
-                          <span className="block truncate text-[12px] font-medium text-ink">{token.symbol}</span>
-                          <span className="block truncate text-[9.5px] text-dim">{token.sector}</span>
+                          <span className="flex min-w-0 items-center gap-1">
+                            <span className="truncate text-[12px] font-medium text-ink">{token.symbol}</span>
+                            <SharedSymbolBadge symbol={token.symbol} count={sharedSymbols.get(symbolKey(token.symbol))} />
+                          </span>
+                          {asset ? (
+                            <span className="flex min-w-0 items-center gap-1">
+                              <span className="truncate text-[9.5px] text-dim">{asset.underlying}</span>
+                              <IssuerChip asset={asset} />
+                            </span>
+                          ) : (
+                            <span className="block truncate text-[9.5px] text-dim">{token.sector}</span>
+                          )}
                         </span>
                         <span className="num hidden w-16 shrink-0 font-mono text-[11px] text-muted sm:block">
                           {orDash(token.metrics.price, (price) => formatPrice(price, preferences.currency))}
@@ -398,6 +412,13 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: ListToken[] }) {
                           <ScorePill score={token.score.total} grade={token.score.grade} />
                         </span>
                       </button>
+                      {/* Its own button beside the row (a button cannot sit inside the row button); phones show the icon only. */}
+                      <MintLine
+                        token={{ mint: token.mint, coingeckoId: token.coingeckoId, source: token.source }}
+                        symbol={token.symbol}
+                        textOnPhone={false}
+                        className="max-w-[8.5rem] shrink-0 pr-1"
+                      />
                       <span className="shrink-0 pr-2.5">
                         <WatchStar tokenId={token.id} symbol={token.symbol} name={token.name} />
                       </span>
@@ -433,6 +454,12 @@ export function ScannerClient({ tokens: baseTokens }: { tokens: ListToken[] }) {
                         </Badge>
                       </div>
                       <p className="mt-0.5 max-w-md text-[10.5px] leading-relaxed text-muted">{selected.description}</p>
+                      <MintLine
+                        variant="full"
+                        token={{ mint: selected.mint, coingeckoId: selected.coingeckoId, source: selected.source }}
+                        symbol={selected.symbol}
+                        className="mt-1.5 max-w-md"
+                      />
                     </div>
                   </div>
                   <Link

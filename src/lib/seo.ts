@@ -4,7 +4,7 @@ export const SITE_NAME = "Longtail Scout AI";
 /** The home page's title in search results and link previews. */
 export const SITE_TITLE = "Longtail Scout AI — Solana token discovery and market intelligence";
 export const SITE_DESCRIPTION =
-  "Find Solana tokens early: 1,500+ coins and fresh launches, a transparent Longtail Score and honest risk flags.";
+  "Find Solana tokens early: 3,000+ coins and fresh launches, a transparent Longtail Score and honest risk flags.";
 
 /** The X account named in link previews (owner decision, 2026-12-09). */
 export const X_HANDLE = "@AliPer770";

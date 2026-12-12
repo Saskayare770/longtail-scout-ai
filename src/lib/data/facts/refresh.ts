@@ -26,10 +26,10 @@ import { db } from "@/lib/db/client";
  * - twice a day, records which coins are tracked (the live list);
  * - LISTINGS_PER_RUN coins get their listing date: the first day of
  *   /coins/{id}/market_chart?days=max. Asked once per coin (a missing date
- *   again after a week), so about 1,500 calls in total, then new coins only;
+ *   again after a week), so about 3,000 calls in total, then new coins only;
  * - HOLDERS_PER_RUN coins with a Solana mint get their holder count from
  *   /onchain/networks/solana/tokens/{mint}/info, each about once a day:
- *   288 runs × 6 covers ~1,700 coins a day.
+ *   288 runs × 11 covers ~3,100 coins a day.
  *
  * Every call has no retry and stays inside the run's time budget; a refused
  * key or rate limit ends the run (and pauses every CoinGecko caller through
@@ -38,10 +38,10 @@ import { db } from "@/lib/db/client";
  */
 
 export const FACTS_BUDGET_MS = 20_000;
-export const LISTINGS_PER_RUN = 10;
-export const HOLDERS_PER_RUN = 6;
+export const LISTINGS_PER_RUN = 15;
+export const HOLDERS_PER_RUN = 11;
 export const SYNC_EVERY_MS = 12 * 3_600_000;
-const CONCURRENCY = 3;
+export const CONCURRENCY = 4;
 const CALL_TIMEOUT_MS = 8_000;
 const LEASE_MARGIN_MS = 45_000;
 /** Runs start at most this often, whoever calls (the cron, a second caller, the daily backup). */

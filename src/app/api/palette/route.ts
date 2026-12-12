@@ -13,7 +13,7 @@ const SOURCES: readonly DataSourceId[] = ["coingecko", "mock"];
  * GET /api/palette?source=coingecko|mock → { tokens: PaletteToken[] }
  *
  * The command palette's token list, loaded the first time the palette opens
- * instead of riding along with every page (1,500+ entries). Only the few public
+ * instead of riding along with every page (3,000+ entries). Only the few public
  * fields the palette shows; no secrets, nothing about the visitor.
  *
  * The data source still comes from `getDataSource()` (key + `ltsai.source`

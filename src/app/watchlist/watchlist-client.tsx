@@ -9,6 +9,9 @@ import { Button } from "@/components/ui/button";
 import { TextInput } from "@/components/ui/controls";
 import { TokenMark, ScorePill, changeTone, trendColor } from "@/components/market/token-mark";
 import { Sparkline } from "@/components/ui/sparkline";
+import { IssuerChip, MintLine, SharedSymbolBadge } from "@/components/market/token-identity";
+import { useTokenIdentities } from "@/components/layout/palette-tokens";
+import { symbolCounts, symbolKey, tokenizedAsset } from "@/lib/identity";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { useSessionUser } from "@/components/providers/session-provider";
@@ -124,6 +127,10 @@ function ThresholdField({
 
 export function WatchlistClient({ tokens: baseTokens }: { tokens: OverviewToken[] }) {
   const tokens = useScoredTokens(baseTokens);
+  // Counted over every listed token, so a watched token is flagged when another one shares its symbol.
+  const sharedSymbols = useMemo(() => symbolCounts(tokens), [tokens]);
+  // The summary payload has no mints; they load after render from the cached command-palette list.
+  const identities = useTokenIdentities(baseTokens[0]?.source ?? null);
   const { items, remove, updateItem, ready } = useWatchlist();
   const signedIn = useSessionUser() !== null;
   const { preferences } = usePreferences();
@@ -270,16 +277,33 @@ export function WatchlistClient({ tokens: baseTokens }: { tokens: OverviewToken[
               const price = token.metrics.price;
               const aboveHit = item.alertAbove !== null && price !== null && price >= item.alertAbove;
               const belowHit = item.alertBelow !== null && price !== null && price <= item.alertBelow;
+              const asset = tokenizedAsset(token.name);
               return (
                 <li key={item.tokenId} className="p-3.5">
                   <div className="flex flex-wrap items-center gap-2.5">
-                    <Link href={`/token/${token.slug}`} className="flex min-w-0 items-center gap-2.5">
-                      <TokenMark symbol={token.symbol} accent={token.accent} image={token.image} size={30} />
-                      <span className="min-w-0">
-                        <span className="block truncate text-[12.5px] font-medium text-ink">{token.symbol}</span>
-                        <span className="block truncate text-[10px] text-dim">{token.name}</span>
-                      </span>
-                    </Link>
+                    <div className="min-w-0">
+                      <Link href={`/token/${token.slug}`} className="flex min-w-0 items-center gap-2.5">
+                        <TokenMark symbol={token.symbol} accent={token.accent} image={token.image} size={30} />
+                        <span className="min-w-0">
+                          <span className="flex min-w-0 items-center gap-1">
+                            <span className="truncate text-[12.5px] font-medium text-ink">{token.symbol}</span>
+                            <SharedSymbolBadge symbol={token.symbol} count={sharedSymbols.get(symbolKey(token.symbol))} />
+                          </span>
+                          {asset ? (
+                            <span className="flex min-w-0 items-center gap-1">
+                              <span className="truncate text-[10px] text-dim">{asset.underlying}</span>
+                              <IssuerChip asset={asset} />
+                            </span>
+                          ) : (
+                            <span className="block truncate text-[10px] text-dim">{token.name}</span>
+                          )}
+                        </span>
+                      </Link>
+                      {/* Outside the link: the copy icon is its own button (indent = mark 30px + gap). */}
+                      {identities?.get(token.id) ? (
+                        <MintLine token={identities.get(token.id)!} symbol={token.symbol} className="ml-[40px] max-w-[11rem]" />
+                      ) : null}
+                    </div>
 
                     <span className="num shrink-0 font-mono text-[12px] text-ink">
                       {orDash(token.metrics.price, (value) => formatPrice(value, currency))}

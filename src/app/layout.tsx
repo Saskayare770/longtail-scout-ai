@@ -46,7 +46,7 @@ export const metadata: Metadata = {
     template: "%s · Longtail Scout AI",
   },
   description:
-    "Solana token discovery and market intelligence: 1,500+ coins and fresh launches, a transparent Longtail Score and honest risk flags.",
+    "Solana token discovery and market intelligence: 3,000+ coins and fresh launches, a transparent Longtail Score and honest risk flags.",
   applicationName: "Longtail Scout AI",
   keywords: ["Solana", "Solana tokens", "crypto", "token scanner", "new Solana tokens", "market intelligence", "AI research"],
   icons: {
@@ -92,7 +92,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // The shell (top bar, command palette) must render even if the live source is down;
   // the page itself then shows the error. Nothing is substituted with simulated data.
   // The command palette loads its token list from /api/palette the first time it opens,
-  // so the 1,500+ entries no longer ride along with every page.
+  // so the 3,000+ entries no longer ride along with every page.
   let ticker: ShellTicker = { solPrice: null, solChange24h: null };
   let source: SourceInfo = info;
   try {

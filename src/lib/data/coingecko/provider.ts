@@ -57,9 +57,9 @@ import { hashString } from "@/lib/utils";
 /**
  * Live data provider backed by the CoinGecko Pro API. Server-only.
  *
- * Universe (~1,500 coins + trending on-chain tokens), built at most once per
+ * Universe (~3,000 coins + trending on-chain tokens), built at most once per
  * minute per server process and shared by every request:
- * - 6 pages × 250 of CoinGecko's "Solana Ecosystem" coin list (10-min fetch
+ * - 12 pages × 250 of CoinGecko's "Solana Ecosystem" coin list (10-min fetch
  *   cache; a cold build waits at most 20s, slow pages keep filling the cache)
  * - on-chain liquidity for coins with a Solana mint (tokens/multi in stable,
  *   hash-bucketed batches so the 15-min cache survives rank reshuffles)
@@ -82,7 +82,8 @@ import { hashString } from "@/lib/utils";
 
 const NETWORK = "solana";
 const CATEGORY = "solana-ecosystem";
-const MARKET_PAGES = 6;
+/** 12 × 250 = the top ~3,000 Solana-ecosystem coins by market cap (owner decision, 2026-12-12; the category holds more, down to a few $K). */
+const MARKET_PAGES = 12;
 const MULTI_BATCH = 50;
 const MINT_BUCKETS = 40;
 
@@ -116,7 +117,7 @@ const PAGE_BUDGET_MS = 25_000;
 const PAGE_RETRIES = 1;
 
 const DEADLINE = {
-  /** Longest a page render waits for the 6 market pages. */
+  /** Longest a page render waits for the market pages. */
   markets: 20_000,
   /** Longest a page render waits for liquidity and trending security facts. */
   enrich: 12_000,
@@ -570,7 +571,7 @@ async function loadTrendingSnapshots(client: CoinGeckoClient): Promise<LiveToken
 /** Token-level on-chain data for many mints; each batch gets the time left until `deadline`, and late ones keep warming the cache. */
 async function loadTokenResources(client: CoinGeckoClient, batches: string[][], deadline: number): Promise<Map<string, unknown>> {
   const resources = new Map<string, unknown>();
-  await mapLimit(batches, 6, async (addresses) => {
+  await mapLimit(batches, 8, async (addresses) => {
     const response = await within(
       optional(
         client.get<JsonData>(`/onchain/networks/${NETWORK}/tokens/multi/${addresses.join(",")}`, undefined, {
@@ -959,6 +960,7 @@ async function loadCoinDetail(client: CoinGeckoClient, page: BudgetedClient, id:
   return {
     ...token,
     onchain: mintAccount ?? undefined,
+    otherContract: detail.otherContract,
     tags: detail.profile.categories.slice(0, 4),
     description: detail.profile.description ?? "",
     profile: detail.profile,

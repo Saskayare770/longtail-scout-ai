@@ -12,7 +12,7 @@ export const metadata: Metadata = pageMetadata({
   title: "Market Overview",
   absoluteTitle: SITE_TITLE,
   description:
-    "Live Solana market overview: 1,500+ tokens, sector rotation, top movers, scanner signals and the newest launches, with a transparent Longtail Score.",
+    "Live Solana market overview: 3,000+ tokens, sector rotation, top movers, scanner signals and the newest launches, with a transparent Longtail Score.",
   path: "/",
 });
 

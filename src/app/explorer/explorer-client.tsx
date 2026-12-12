@@ -205,6 +205,7 @@ export function ExplorerClient({ tokens: baseTokens }: { tokens: ListToken[] }) 
 
         <TokenTable
           tokens={filtered}
+          symbolCountsFrom={tokens}
           pageSize={12}
           initialSort="marketCap"
           dense

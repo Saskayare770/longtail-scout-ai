@@ -152,6 +152,8 @@ export interface Token {
   listedAt: string;
   /** Live token pages only: facts read from the mint account on the Solana blockchain. */
   onchain?: OnchainMint;
+  /** Token page only: the coin's contract on another chain when it has no Solana mint (copy target, never a link). */
+  otherContract?: { chain: string; address: string } | null;
 }
 
 /**
@@ -232,8 +234,8 @@ export interface SolanaNetworkStatus {
  * deterministic, so server render and hydration agree.
  */
 export type ListToken = Omit<Token, ListOnlyOmitted> & { scoredAt: string };
-/** Token fields only the token page shows; list payloads leave them out (1,500 tokens add up). */
-type ListOnlyOmitted = "profile" | "chart" | "score" | "riskNotes" | "pool" | "listedAt" | "marketCapRank" | "chain" | "onchain";
+/** Token fields only the token page shows; list payloads leave them out (3,000 tokens add up). */
+type ListOnlyOmitted = "profile" | "chart" | "score" | "riskNotes" | "pool" | "listedAt" | "marketCapRank" | "chain" | "onchain" | "otherContract";
 
 /** What the token table, the signal feed and the Overview cards read from a token. */
 export type TokenSummary = Pick<

@@ -33,7 +33,7 @@ export default async function ResearchPage({ searchParams }: { searchParams: Pro
 
   const availability = await researchAvailability();
   if (!availability.available) {
-    // No composer, so don't wait for the ~1,500-token universe only to discard it.
+    // No composer, so don't wait for the ~3,000-token universe only to discard it.
     return <ResearchClient mode="live" availability={availability} tokens={[]} prefill={EMPTY_PREFILL} />;
   }
 
