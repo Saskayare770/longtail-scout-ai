@@ -26,12 +26,13 @@ import { useScoredTokens } from "@/components/providers/use-scored-tokens";
 import { averageScore, scoreSortValue } from "@/lib/score";
 import { largestCoins, scannerPicks, sectorsIn, unverifiedChecks } from "@/lib/selectors";
 import { cn, compareNullable } from "@/lib/utils";
-import type { ChartGranularity, MarketSnapshot, NewListing, OverviewToken, ResearchRun, Signal, SolanaNetworkStatus } from "@/lib/types";
+import type { ChartGranularity, MarketSnapshot, NewListing, ResearchRun, Signal, SolanaNetworkStatus } from "@/lib/types";
+import { unpackOverview, type PackedOverview } from "@/lib/data/wire";
 
 interface OverviewProps {
   market: MarketSnapshot;
-  /** Every tracked token, summary fields only (`forOverview`); scored here with the user's weights. */
-  tokens: OverviewToken[];
+  /** Every tracked token, summary fields only (`forOverview`, packed); scored here with the user's weights. */
+  packed: PackedOverview;
   signals: Signal[];
   research: ResearchRun[];
   /** Newest launches (live only); null when the feed could not be loaded. */
@@ -47,7 +48,7 @@ interface OverviewProps {
 
 export function OverviewClient({
   market,
-  tokens: baseTokens,
+  packed,
   signals,
   research,
   launches,
@@ -56,6 +57,7 @@ export function OverviewClient({
   freshness,
   network,
 }: OverviewProps) {
+  const baseTokens = useMemo(() => unpackOverview(packed), [packed]);
   const tokens = useScoredTokens(baseTokens);
   const sectors = useMemo(() => sectorsIn(tokens), [tokens]);
   // Averaged over the scored tokens with the active weights (null if none could be scored).

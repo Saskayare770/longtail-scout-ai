@@ -3,6 +3,7 @@ import { pageMetadata } from "@/lib/seo";
 import { ScannerClient } from "@/app/scanner/scanner-client";
 import { getDataSource } from "@/lib/data/resolve";
 import { forList } from "@/lib/data/slim";
+import { packList } from "@/lib/data/wire";
 
 export const metadata: Metadata = pageMetadata({
   title: "Longtail Scanner",
@@ -13,5 +14,5 @@ export const metadata: Metadata = pageMetadata({
 
 export default async function ScannerPage() {
   const tokens = await (await getDataSource()).provider.getTokens();
-  return <ScannerClient tokens={forList(tokens)} />;
+  return <ScannerClient packed={packList(forList(tokens))} />;
 }

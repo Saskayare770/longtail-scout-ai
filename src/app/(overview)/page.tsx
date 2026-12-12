@@ -6,6 +6,7 @@ import { after } from "next/server";
 import { OverviewClient } from "@/app/overview-client";
 import { getDataSource } from "@/lib/data/resolve";
 import { forListings, forOverview } from "@/lib/data/slim";
+import { packOverview } from "@/lib/data/wire";
 import { solanaChainFromEnv } from "@/lib/data/solana/chain";
 
 export const metadata: Metadata = pageMetadata({
@@ -66,7 +67,7 @@ export default async function OverviewPage() {
       ) : null}
       <OverviewClient
         market={market}
-        tokens={forOverview(tokens)}
+        packed={packOverview(forOverview(tokens))}
         signals={signals}
         research={research}
         launches={listings ? forListings(listings.slice(0, 4)) : null}

@@ -29,7 +29,8 @@ import { useScoredTokens } from "@/components/providers/use-scored-tokens";
 import { filterLongtail, sectorsIn, unverifiedChecks } from "@/lib/selectors";
 import { FACTOR_META } from "@/lib/score";
 import { cn, compareNullable } from "@/lib/utils";
-import type { ListToken, Sector } from "@/lib/types";
+import type { Sector } from "@/lib/types";
+import { unpackList, type PackedList } from "@/lib/data/wire";
 
 type SortMode = "score" | "change24h" | "liquidity" | "ageDays";
 
@@ -51,7 +52,8 @@ function pluralTokens(count: number): string {
   return `${formatInt(count)} token${count === 1 ? "" : "s"}`;
 }
 
-export function ScannerClient({ tokens: baseTokens }: { tokens: ListToken[] }) {
+export function ScannerClient({ packed }: { packed: PackedList }) {
+  const baseTokens = useMemo(() => unpackList(packed), [packed]);
   const tokens = useScoredTokens(baseTokens);
   const sharedSymbols = useMemo(() => symbolCounts(tokens), [tokens]);
   const sectors = useMemo(() => sectorsIn(tokens), [tokens]);

@@ -33,7 +33,8 @@ import {
   shortAddress,
 } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { Currency, OverviewToken, TokenSummary, WatchItem } from "@/lib/types";
+import type { Currency, TokenSummary, WatchItem } from "@/lib/types";
+import { unpackOverview, type PackedOverview } from "@/lib/data/wire";
 
 /**
  * A stored USD threshold, shown in the display currency as plain decimals
@@ -125,7 +126,8 @@ function ThresholdField({
   );
 }
 
-export function WatchlistClient({ tokens: baseTokens }: { tokens: OverviewToken[] }) {
+export function WatchlistClient({ packed }: { packed: PackedOverview }) {
+  const baseTokens = useMemo(() => unpackOverview(packed), [packed]);
   const tokens = useScoredTokens(baseTokens);
   // Counted over every listed token, so a watched token is flagged when another one shares its symbol.
   const sharedSymbols = useMemo(() => symbolCounts(tokens), [tokens]);
