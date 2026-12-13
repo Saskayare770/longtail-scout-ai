@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copyTarget, symbolCounts, symbolKey, tokenizedAsset, tokenMarketCapNote, WRAPPED_SOL_MINT } from "@/lib/identity";
+import { copyTarget, sameSymbolIn, symbolCounts, symbolKey, tokenizedAsset, tokenMarketCapNote, WRAPPED_SOL_MINT } from "@/lib/identity";
 
 describe("tokenizedAsset", () => {
   it("reads the issuer from a parenthesised suffix", () => {
@@ -60,5 +60,42 @@ describe("copyTarget", () => {
     });
     expect(copyTarget({ mint: "", coingeckoId: "million" })).toMatchObject({ value: "million", what: "CoinGecko id", warning: expect.stringContaining("No Solana mint") });
     expect(copyTarget({ mint: "" })).toBeNull();
+  });
+});
+
+describe("sameSymbolIn", () => {
+  const list = [
+    { id: "punch-a", slug: "punch-a", symbol: "PUNCH", name: "Punch A", mint: "MintA", coingeckoId: "punch-a" },
+    { id: "MintB", slug: "MintB", symbol: "punch", name: "Punch B", mint: "MintB", coingeckoId: null },
+    { id: "punch-c", slug: "punch-c", symbol: "$PUNCH", name: "Punch C", mint: "", coingeckoId: "punch-c" },
+    { id: "bonk", slug: "bonk", symbol: "BONK", name: "Bonk", mint: "MintBonk", coingeckoId: "bonk" },
+  ];
+
+  it("lists the other tokens with the symbol, leaving the token out by id, mint or CoinGecko id", () => {
+    expect(sameSymbolIn(list, { id: "punch-a", symbol: "Punch", mint: "MintA", coingeckoId: "punch-a" }).map((item) => item.slug)).toEqual([
+      "MintB",
+      "punch-c",
+    ]);
+    // Opened by mint while the list has it under its CoinGecko id.
+    expect(sameSymbolIn(list, { id: "MintA", symbol: "PUNCH", mint: "MintA", coingeckoId: "punch-a" }).map((item) => item.slug)).toEqual([
+      "MintB",
+      "punch-c",
+    ]);
+    // Palette entries carry no CoinGecko id: their id is the CoinGecko id for listed coins.
+    const palette = list.map(({ id, slug, symbol, name, mint }) => ({ id, slug, symbol, name, mint }));
+    expect(sameSymbolIn(palette, { id: "MintC", symbol: "PUNCH", mint: "MintC", coingeckoId: "punch-c" }).map((item) => item.slug)).toEqual([
+      "punch-a",
+      "MintB",
+    ]);
+  });
+
+  it("returns name, slug and mint only, sorted and limited when asked", () => {
+    const byName = (a: { name: string }, b: { name: string }) => b.name.localeCompare(a.name);
+    expect(sameSymbolIn(list, { id: "x", symbol: "PUNCH", mint: "", coingeckoId: null }, byName, 2)).toEqual([
+      { slug: "punch-c", name: "Punch C", mint: "" },
+      { slug: "MintB", name: "Punch B", mint: "MintB" },
+    ]);
+    expect(sameSymbolIn(list, { id: "x", symbol: "  ", mint: "", coingeckoId: null })).toEqual([]);
+    expect(sameSymbolIn(list, { id: "bonk", symbol: "BONK", mint: "MintBonk", coingeckoId: "bonk" })).toEqual([]);
   });
 });

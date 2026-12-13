@@ -4,11 +4,13 @@ import {
   coinDetailFrom,
   isCoinId,
   plainText,
+  roundSignificant,
   safeImageUrl,
   sectorMembership,
   solanaMintMap,
   tokenFromMarketCoin,
 } from "@/lib/data/coingecko/coins";
+import { hashString, seededRandom } from "@/lib/utils";
 
 const MINT = "AAAAaaaa1111111111111111111111111111111111";
 const FETCHED = "2026-12-07T12:00:00.000Z";
@@ -244,5 +246,63 @@ describe("coinChartWindows", () => {
     const windows = coinChartWindows(null, hourly, null);
     expect(windows["24H"]).toHaveLength(25);
     expect(windows["24H"]?.at(-1)?.marketCap).toBeCloseTo(hourly.prices.at(-1)![1] as number, 10);
+  });
+});
+
+describe("roundSignificant", () => {
+  it("rounds like toPrecision for prices of every size", () => {
+    const next = seededRandom(hashString("round-significant"));
+    let mismatches = 0;
+    for (let exponent = -12; exponent <= 9; exponent += 1) {
+      for (let i = 0; i < 2_000; i += 1) {
+        const value = (1 + next() * 9) * 10 ** exponent;
+        if (roundSignificant(value, 4) !== Number(value.toPrecision(4))) mismatches += 1;
+      }
+    }
+    expect(mismatches).toBe(0);
+  });
+
+  it("handles negatives, zero and non-finite values", () => {
+    expect(roundSignificant(-0.000123456, 4)).toBe(-0.0001235);
+    expect(roundSignificant(98_765.4, 4)).toBe(98_770);
+    expect(roundSignificant(0, 4)).toBe(0);
+    expect(roundSignificant(Number.NaN, 4)).toBeNaN();
+    expect(roundSignificant(Number.POSITIVE_INFINITY, 4)).toBe(Number.POSITIVE_INFINITY);
+  });
+
+  it("is what a coin's sparkline carries", () => {
+    const token = tokenFromMarketCoin(marketRow(), { fetchedAt: FETCHED, mint: MINT, sector: "Meme", liquidity: 900_000 });
+    expect(token?.sparkline?.every((value) => value === Number(value.toPrecision(4)))).toBe(true);
+  });
+});
+
+describe("tokenFromMarketCoin without score explanations", () => {
+  it("scores the same, with the reasons left out", () => {
+    const context = { fetchedAt: FETCHED, mint: MINT, sector: "Meme" as const, liquidity: 900_000 };
+    const full = tokenFromMarketCoin(marketRow(), context);
+    const bare = tokenFromMarketCoin(marketRow(), { ...context, explainScore: false });
+    expect(bare?.score.total).toBe(full?.score.total);
+    expect(bare?.score.factors.map((item) => item.value)).toEqual(full?.score.factors.map((item) => item.value));
+    expect(bare?.score.headline).toBe("");
+    expect(full?.score.headline).not.toBe("");
+  });
+});
+
+describe("safeImageUrl repeat checks", () => {
+  it("answers a repeated URL the same way (cached by the raw string)", () => {
+    const inputs = [
+      "https://coin-images.coingecko.com/coins/images/7/large/b.png?2",
+      " https://coin-images.coingecko.com/coins/images/7/large/b.png?2 ",
+      "https://evil.example/b.png",
+      "",
+    ];
+    const first = inputs.map((input) => safeImageUrl(input));
+    expect(first).toEqual([
+      "https://coin-images.coingecko.com/coins/images/7/small/b.png?2",
+      "https://coin-images.coingecko.com/coins/images/7/small/b.png?2",
+      null,
+      null,
+    ]);
+    expect(inputs.map((input) => safeImageUrl(input))).toEqual(first);
   });
 });

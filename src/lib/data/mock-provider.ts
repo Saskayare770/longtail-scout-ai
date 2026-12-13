@@ -22,6 +22,10 @@ export const mockProvider: DataProvider = {
     return TOKENS;
   },
 
+  peekTokens() {
+    return TOKENS;
+  },
+
   async getToken(slug: string) {
     return TOKEN_BY_SLUG.get(slug) ?? null;
   },
@@ -42,6 +46,10 @@ export const mockProvider: DataProvider = {
   async getStatus() {
     // Simulated data is never stale or partial.
     return { stale: false, partial: false, asOf: null };
+  },
+
+  async getShellStatus() {
+    return { error: null, stale: false, partial: false };
   },
 
   async getNewListingsStatus() {

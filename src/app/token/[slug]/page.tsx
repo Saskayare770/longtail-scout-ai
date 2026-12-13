@@ -5,7 +5,7 @@ import { TokenDetailClient } from "@/app/token/[slug]/token-detail-client";
 import { researchAvailability } from "@/lib/ai/service";
 import { getDataSource } from "@/lib/data/resolve";
 import { forList } from "@/lib/data/slim";
-import { symbolKey } from "@/lib/identity";
+import { sameSymbolIn } from "@/lib/identity";
 import { solanaChainFromEnv } from "@/lib/data/solana/chain";
 import { compareNullable } from "@/lib/utils";
 import type { Token } from "@/lib/types";
@@ -15,9 +15,6 @@ import type { Token } from "@/lib/types";
  * token page's upstream calls within a 25s budget with at most one retry.
  */
 export const maxDuration = 60;
-
-/** Longest the page waits for the shared token list (peers and sector rank only); it keeps loading for later requests. */
-const PEERS_WAIT_MS = 20_000;
 
 /**
  * Longest the largest token accounts may take. The page does not wait for them:
@@ -56,17 +53,20 @@ export async function generateMetadata({ params }: TokenPageProps): Promise<Meta
 
 export default async function TokenPage({ params }: TokenPageProps) {
   const { slug } = await params;
-  const { provider } = await getDataSource();
-  const [token, tokens, runs, trades, ai] = await Promise.all([
+  const { provider, info } = await getDataSource();
+  const [token, runs, trades, ai] = await Promise.all([
     provider.getToken(slug),
-    // Peers and rank are extras: without the shared list in time, the page shows the token without them.
-    optionalWithin(provider.getTokens(), PEERS_WAIT_MS),
     provider.getResearchRuns(),
     provider.getTrades(slug),
     provider.live ? researchAvailability() : Promise.resolve(null),
   ]);
 
   if (!token) notFound();
+
+  // Peers, rank and the shared-symbol warning come from the list this server already built. A token page
+  // never builds the ~3,000-token list itself (about a second of CPU; crawlers open many token pages):
+  // without one, peers and rank are left out and the browser finds the shared symbols in the palette list.
+  const tokens = provider.peekTokens();
 
   // Needs the mint account's supply, so it starts once the token is known. Live data only.
   // Not awaited: the 404 is decided above, so streaming this part cannot turn a missing token into a 200.
@@ -87,26 +87,24 @@ export default async function TokenPage({ params }: TokenPageProps) {
     .sort((a, b) => compareNullable(a.metrics.marketCap, b.metrics.marketCap));
   const rank = sameSector.findIndex(isSelf) + 1;
   const peers = sameSector.filter((item) => !isSelf(item)).slice(0, 8);
-  // Other listed tokens with this symbol: symbols are not unique, mints are.
-  const symbol = symbolKey(token.symbol);
-  const sameSymbol = list
-    .filter((item) => !isSelf(item) && symbolKey(item.symbol) === symbol)
-    .sort((a, b) => compareNullable(a.metrics.marketCap, b.metrics.marketCap))
-    .slice(0, 5)
-    .map((item) => ({ slug: item.slug, name: item.name, mint: item.mint }));
+  // Other listed tokens with this symbol: symbols are not unique, mints are. Null: the browser looks them up.
+  const sameSymbol = tokens
+    ? sameSymbolIn(tokens, token, (a, b) => compareNullable(a.metrics.marketCap, b.metrics.marketCap))
+    : null;
   const research = runs.find((run) => run.status === "complete" && run.tokens.includes(token.id)) ?? null;
 
   return (
     <TokenDetailClient
       token={token}
       peers={forList(peers)}
-      rank={rank}
+      rank={tokens ? rank : null}
       sectorSize={sameSector.length}
       rankSector={sector}
       research={research}
       trades={trades}
       holders={holders}
       sameSymbol={sameSymbol}
+      listSource={sameSymbol === null ? info.active : null}
       ai={ai ? { available: ai.available, reason: ai.reason } : null}
     />
   );

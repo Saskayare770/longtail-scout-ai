@@ -80,6 +80,48 @@ export function symbolCounts(tokens: ReadonlyArray<{ symbol: string }>): Map<str
   return counts;
 }
 
+/** Another listed token that uses the same symbol (the token page warns and links it). */
+export interface SameSymbolToken {
+  slug: string;
+  name: string;
+  mint: string;
+}
+
+/** What a list entry needs for the same-symbol check (full tokens and the palette's entries both fit). */
+interface ListedIdentity {
+  id: string;
+  slug: string;
+  symbol: string;
+  name: string;
+  mint: string;
+  coingeckoId?: string | null;
+}
+
+/**
+ * Up to `limit` other tokens in `list` with `token`'s symbol, in `list` order or sorted by `order`.
+ * The token itself is left out by id, mint or CoinGecko id: a page opened by mint may list the same
+ * token under its CoinGecko id.
+ */
+export function sameSymbolIn<T extends ListedIdentity>(
+  list: readonly T[],
+  token: Pick<ListedIdentity, "id" | "symbol" | "mint" | "coingeckoId">,
+  order?: (a: T, b: T) => number,
+  limit = 5,
+): SameSymbolToken[] {
+  const key = symbolKey(token.symbol);
+  if (!key) return [];
+  const coingeckoId = token.coingeckoId ?? null;
+  const others = list.filter(
+    (item) =>
+      symbolKey(item.symbol) === key &&
+      item.id !== token.id &&
+      !(token.mint !== "" && item.mint === token.mint) &&
+      !(coingeckoId !== null && (item.coingeckoId === coingeckoId || item.id === coingeckoId)),
+  );
+  if (order) others.sort(order);
+  return others.slice(0, limit).map((item) => ({ slug: item.slug, name: item.name, mint: item.mint }));
+}
+
 export interface CopyTarget {
   /** The text the copy button puts on the clipboard. */
   value: string;

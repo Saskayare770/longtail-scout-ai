@@ -160,10 +160,32 @@ async function loadProvider(
   dex = fakeDex(),
   chain: SolanaChain | null = null,
   facts: (() => Promise<TokenFactsMap | null>) | null = null,
+  { oneRequest = false }: { oneRequest?: boolean } = {},
 ) {
   vi.resetModules();
-  const { createCoinGeckoProvider } = await import("@/lib/data/coingecko/provider");
-  return createCoinGeckoProvider(cg.client, dex.client, chain, facts);
+  // React's cache() only memoizes inside a server render; outside one (tests) it is a pass-through. With
+  // oneRequest it memoizes by its arguments for the whole test, as it would for one server request.
+  if (oneRequest) {
+    vi.doMock("react", async (importOriginal) => ({ ...(await importOriginal<typeof import("react")>()), cache: requestCache }));
+  }
+  try {
+    const { createCoinGeckoProvider } = await import("@/lib/data/coingecko/provider");
+    return createCoinGeckoProvider(cg.client, dex.client, chain, facts);
+  } finally {
+    if (oneRequest) vi.doUnmock("react");
+  }
+}
+
+/** A stand-in for React's request cache: one result per argument list (compared by identity). */
+function requestCache<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
+  const seen: Array<{ args: A; result: R }> = [];
+  return (...args: A): R => {
+    const hit = seen.find((entry) => entry.args.length === args.length && entry.args.every((arg, i) => Object.is(arg, args[i])));
+    if (hit) return hit.result;
+    const result = fn(...args);
+    seen.push({ args, result });
+    return result;
+  };
 }
 
 function fakeChain(mint: OnchainMint | null) {
@@ -270,6 +292,132 @@ describe("freshness of the token list", () => {
     expect(cg.calls.map((call) => call.path)).toEqual(["/simple/price"]);
     // An old quote still makes the shell say "delayed".
     expect((await provider.getStatus()).stale).toBe(true);
+  });
+});
+
+describe("building the list only where it is shown", () => {
+  const marketCalls = (cg: ReturnType<typeof fakeCoinGecko>) =>
+    cg.count((call) => call.path === "/coins/markets" && call.query?.category === "solana-ecosystem");
+
+  it("reuses a complete, current list for 5 minutes", async () => {
+    const cg = fakeCoinGecko();
+    const provider = await loadProvider(cg);
+    await provider.getTokens();
+    const first = marketCalls(cg);
+    expect(first).toBeGreaterThan(0);
+    advance(4 * 60_000 + 50_000);
+    await provider.getTokens();
+    expect(marketCalls(cg)).toBe(first);
+    advance(15_000);
+    await provider.getTokens();
+    expect(marketCalls(cg)).toBeGreaterThan(first);
+  });
+
+  it("reports a kept list as delayed once its market pages pass 20 minutes", async () => {
+    const provider = await loadProvider(fakeCoinGecko({ marketsAt: () => NOW - 17 * 60_000 }));
+    await provider.getTokens();
+    expect((await provider.getStatus()).stale).toBe(false);
+    advance(4 * 60_000);
+    expect((await provider.getStatus()).stale).toBe(true);
+  });
+
+  it("lends the built list to other pages only while it is recent, and never builds one for them", async () => {
+    const cg = fakeCoinGecko();
+    const provider = await loadProvider(cg);
+    expect(provider.peekTokens()).toBeNull();
+    expect(marketCalls(cg)).toBe(0);
+    await provider.getTokens();
+    expect(provider.peekTokens()?.map((token) => token.id)).toEqual(["bonk"]);
+    advance(15 * 60_000);
+    expect(provider.peekTokens()).toBeNull();
+  });
+
+  it("opens a coin the daily mint map knows without building the list", async () => {
+    const cg = fakeCoinGecko();
+    const provider = await loadProvider(cg);
+    expect((await provider.getToken("bonk"))?.id).toBe("bonk");
+    expect(marketCalls(cg)).toBe(0);
+  });
+
+  it("builds the list only for a coin id the mint map does not know", async () => {
+    const cg = fakeCoinGecko();
+    const provider = await loadProvider(cg);
+    await provider.getToken("no-such-coin").catch(() => null);
+    expect(marketCalls(cg)).toBeGreaterThan(0);
+    expect(cg.calls.some((call) => call.path === "/coins/no-such-coin")).toBe(false);
+  });
+
+  it("checks an unknown mint on DexScreener without building the list", async () => {
+    const cg = fakeCoinGecko();
+    const provider = await loadProvider(cg);
+    expect((await provider.getToken(MINT_NEW))?.id).toBe(MINT_NEW);
+    expect(marketCalls(cg)).toBe(0);
+  });
+
+  it("gives a page without the list the source's health without building it", async () => {
+    const cg = fakeCoinGecko();
+    const provider = await loadProvider(cg, fakeDex(), null, null, { oneRequest: true });
+    await provider.getTicker();
+    expect(await provider.getShellStatus(5)).toEqual({ error: null, stale: false, partial: false });
+    expect(marketCalls(cg)).toBe(0);
+  });
+
+  it("says delayed for an old SOL quote and error for a missing one on a page without the list", async () => {
+    const old = await loadProvider(fakeCoinGecko({ solPriceAt: () => NOW - 11 * 60_000 }), fakeDex(), null, null, { oneRequest: true });
+    await old.getTicker();
+    expect(await old.getShellStatus(5)).toEqual({ error: null, stale: true, partial: false });
+
+    const cg = fakeCoinGecko();
+    const get = cg.client.get;
+    cg.client.get = (async (...args: Parameters<CoinGeckoClient["get"]>) => {
+      if (args[0] === "/simple/price") {
+        const { CoinGeckoError } = await import("@/lib/data/coingecko/client");
+        throw new CoinGeckoError("upstream", "CoinGecko server error 503");
+      }
+      return get(...args);
+    }) as CoinGeckoClient["get"];
+    const missing = await loadProvider(cg, fakeDex(), null, null, { oneRequest: true });
+    expect((await missing.getTicker()).solPrice).toBeNull();
+    expect(await missing.getShellStatus(5)).toEqual({ error: "unavailable", stale: false, partial: false });
+  });
+
+  it("reports on a kept build at once, without waiting for the page", async () => {
+    const failing = new Set(["meme-token:2"]);
+    const cg = fakeCoinGecko({ failingSectorPages: failing });
+    // A list page in an earlier request built the list (partial: a sector page failed).
+    const earlier = await loadProvider(cg);
+    await earlier.getTokens();
+    // Same process (memo), new request: a status that waited for the page would take the full 10 s window.
+    const started = performance.now();
+    expect(await earlier.getShellStatus(10_000)).toEqual({ error: null, stale: false, partial: true });
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  it("waits for the list a page starts loading and reports on it", async () => {
+    const failing = new Set(["meme-token:2"]);
+    const cg = fakeCoinGecko({ failingSectorPages: failing });
+    const provider = await loadProvider(cg, fakeDex(), null, null, { oneRequest: true });
+    const status = provider.getShellStatus(1_000);
+    // The page asks for the list after the layout: the status waits for that load, not just the window.
+    const tokens = await provider.getTokens();
+    expect(tokens.map((token) => token.id)).toEqual(["bonk"]);
+    expect(await status).toEqual({ error: null, stale: false, partial: true });
+  });
+
+  it("rejects when the list the page loads fails", async () => {
+    const cg = fakeCoinGecko();
+    const get = cg.client.get;
+    cg.client.get = (async (...args: Parameters<CoinGeckoClient["get"]>) => {
+      if (args[0] === "/coins/markets" && args[1]?.category === "solana-ecosystem") {
+        const { CoinGeckoError } = await import("@/lib/data/coingecko/client");
+        throw new CoinGeckoError("upstream", "CoinGecko server error 503");
+      }
+      return get(...args);
+    }) as CoinGeckoClient["get"];
+    const provider = await loadProvider(cg, fakeDex(), null, null, { oneRequest: true });
+    const status = provider.getShellStatus(1_000);
+    await expect(provider.getTokens()).rejects.toThrow();
+    await expect(status).rejects.toThrow();
   });
 });
 

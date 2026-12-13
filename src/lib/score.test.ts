@@ -360,3 +360,36 @@ describe("mock dataset", () => {
     expect(new Set(TOKENS.map((token) => token.score.grade)).size).toBeGreaterThan(1);
   });
 });
+
+describe("computeScore · without explanations (server list builds)", () => {
+  const cases: Array<Partial<ScoreInput>> = [
+    {},
+    { volume24h: null },
+    { change1h: null, change24h: null },
+    { change7d: -40, change24h: -12 },
+    { marketCap: 900_000_000, liquidity: 20_000 },
+    { marketCap: null, liquidity: null, volume24h: null },
+  ];
+
+  it("gives the same numbers, grade and status, with the written reasons left empty", () => {
+    for (const patch of cases) {
+      for (const asOf of [NOW, minutesBefore(NOW, 90)]) {
+        const full = score(patch, { asOf });
+        const bare = score(patch, { asOf, explain: false });
+        expect(bare.headline).toBe("");
+        expect(bare.factors.every((item) => item.reason === "")).toBe(true);
+        expect({
+          ...bare,
+          headline: full.headline,
+          factors: bare.factors.map((item, index) => ({ ...item, reason: full.factors[index].reason })),
+        }).toEqual(full);
+      }
+    }
+  });
+
+  it("explains by default", () => {
+    const full = score();
+    expect(full.headline).not.toBe("");
+    expect(full.factors.every((item) => item.reason !== "")).toBe(true);
+  });
+});

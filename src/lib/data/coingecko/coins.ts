@@ -117,9 +117,24 @@ export interface MarketCoinContext {
   holders?: number | null;
   /** Days since the coin's first market price (token-facts refresh), when known. */
   ageDays?: number | null;
+  /** False leaves the score's written explanations out (list builds; see ScoreOptions.explain). Default true. */
+  explainScore?: boolean;
 }
 
 const LIST_RISK_NOTE = "Security checks not loaded in the list — open the token page to run them";
+
+/**
+ * `value` rounded to `digits` significant digits, like Number(value.toPrecision(digits)) for the positive
+ * prices sparklines hold, without building a string per point (a list build rounds ~84,000 of them).
+ */
+export function roundSignificant(value: number, digits: number): number {
+  if (value === 0 || !Number.isFinite(value)) return value;
+  const exponent = Math.floor(Math.log10(Math.abs(value))) - (digits - 1);
+  // Divide or multiply by an exact power of ten, so the result is the closest double to the rounded decimal.
+  return exponent >= 0
+    ? Math.round(value / 10 ** exponent) * 10 ** exponent
+    : Math.round(value * 10 ** -exponent) / 10 ** -exponent;
+}
 
 /** One /coins/markets row → Token. Returns null for rows without a usable id. */
 export function tokenFromMarketCoin(row: unknown, context: MarketCoinContext): Token | null {
@@ -170,10 +185,10 @@ export function tokenFromMarketCoin(row: unknown, context: MarketCoinContext): T
     coingeckoId: id,
     marketCapRank: rank !== null && rank > 0 ? Math.round(rank) : null,
     metrics,
-    sparkline: spark.length >= 2 ? resample(spark, 28).map((value) => Number(value.toPrecision(4))) : null,
+    sparkline: spark.length >= 2 ? resample(spark, 28).map((value) => roundSignificant(value, 4)) : null,
     score: computeScore(
       { price, change1h, change24h, change7d, marketCap, volume24h, liquidity: context.liquidity },
-      { now: context.fetchedAt, asOf: dataAsOf },
+      { now: context.fetchedAt, asOf: dataAsOf, explain: context.explainScore },
     ),
     risk: riskFor(0, unchecked),
     riskUnknown: unchecked,

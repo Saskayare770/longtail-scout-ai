@@ -6,6 +6,7 @@ import type {
   Token,
   Trade,
 } from "@/lib/types";
+import type { SourceStatus } from "@/lib/data/source";
 
 /**
  * The single seam between UI and data. Screens never import mock modules
@@ -45,7 +46,13 @@ export interface DataProvider {
   getMarket(): Promise<MarketSnapshot>;
   /** The top bar's SOL quote: one cached call, never the whole list (null fields when it cannot be read). */
   getTicker(): Promise<MarketTicker>;
+  /** The whole list (~3,000 live tokens), built when the last build is too old: only for pages that show it. */
   getTokens(): Promise<Token[]>;
+  /**
+   * The list this server built last, without building one (null when it has none or it is too old). For extras that must
+   * not cost a build of their own: token page peers and rank, the Settings sector list.
+   */
+  peekTokens(): Token[] | null;
   getToken(slug: string): Promise<Token | null>;
   getSignals(): Promise<Signal[]>;
   getResearchRuns(): Promise<ResearchRun[]>;
@@ -54,6 +61,13 @@ export interface DataProvider {
   getNewListings(): Promise<NewListing[]>;
   /** Cheap, no upstream calls: reads the state of the last build. */
   getStatus(): Promise<DataStatus>;
+  /**
+   * The shell's status labels, called once the layout's own loads are done. Waits at most `waitMs` for the
+   * page to start loading the list and then for that load (and reports on the list); a page that loads no
+   * list gets the source's health without one. Never starts a build. Rejects when this request's list load
+   * failed.
+   */
+  getShellStatus(waitMs: number): Promise<SourceStatus>;
   /** Cheap, no upstream calls: freshness of the New feed (call after getNewListings). */
   getNewListingsStatus(): Promise<DataStatus>;
   /** Checks ids against what the data already knows, before any per-token work is started. */

@@ -56,6 +56,15 @@ function identitiesFor(tokens: PaletteToken[], source: DataSourceId): Identities
  * null to load nothing.
  */
 export function useTokenIdentities(source: DataSourceId | null): Identities | null {
+  const tokens = usePaletteTokens(source);
+  return source && tokens ? identitiesFor(tokens, source) : null;
+}
+
+/**
+ * The command palette's cached token list (id, slug, symbol, name, mint…), loaded after render when this
+ * tab has none yet (or an old one); null until it arrives, or if it fails. Pass null to load nothing.
+ */
+export function usePaletteTokens(source: DataSourceId | null): PaletteToken[] | null {
   // Bumped when a load finishes, so the list it put in the cache is read.
   const [, setLoads] = useState(0);
 
@@ -76,6 +85,5 @@ export function useTokenIdentities(source: DataSourceId | null): Identities | nu
   }, [source]);
 
   if (!source) return null;
-  const cached = loadedLists.get(source);
-  return cached ? identitiesFor(cached.tokens, source) : null;
+  return loadedLists.get(source)?.tokens ?? null;
 }

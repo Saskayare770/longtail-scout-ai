@@ -51,6 +51,7 @@ import {
   type DexPair,
 } from "@/lib/data/dexscreener/normalize";
 import type { DataProvider, DataStatus, MarketTicker, TokenIdCheck } from "@/lib/data/provider";
+import type { SourceStatus } from "@/lib/data/source";
 import type { SolanaChain } from "@/lib/data/solana/chain";
 import { withChainRisk, withChainSnapshot } from "@/lib/data/solana/apply";
 import { daysSince } from "@/lib/data/facts/parse";
@@ -64,8 +65,11 @@ import { hashString } from "@/lib/utils";
 /**
  * Live data provider backed by the CoinGecko Pro API. Server-only.
  *
- * Universe (~3,000 coins + trending on-chain tokens), built at most once per
- * minute per server process and shared by every request:
+ * Universe (~3,000 coins + trending on-chain tokens), built at most once every
+ * 5 minutes per server process (each build is ~1s of CPU, and the market pages
+ * it reads change every 10 minutes) and shared by every request. Only pages
+ * that show the list build it; the others read what is already built
+ * (peekTokens) or nothing:
  * - 12 pages × 250 of CoinGecko's "Solana Ecosystem" coin list (10-min fetch
  *   cache; a cold build waits at most 20s, slow pages keep filling the cache)
  * - on-chain liquidity for coins with a Solana mint (tokens/multi in stable,
@@ -747,6 +751,8 @@ async function buildUniverse(client: CoinGeckoClient): Promise<UniverseBuild> {
       sector: (sectorMap?.[id] as Sector | undefined) ?? null,
       liquidity: mint ? liquidityOf(resources.get(mint)) : null,
       ...factsContext(facts, id, fetchedAt),
+      // Written score explanations are most of a list token's cost and no reader of the list gets them.
+      explainScore: false,
     });
     if (!token || indexById.has(token.id)) continue;
     indexById.set(token.id, tokens.length);
@@ -781,7 +787,7 @@ async function buildUniverse(client: CoinGeckoClient): Promise<UniverseBuild> {
 }
 
 /**
- * Last universe build. A complete, current build is reused for a minute; a
+ * Last universe build. A complete, current build is reused for 5 minutes; a
  * partial or stale one for 15s (so it fills in soon). If a rebuild fails, the
  * last list is served for at most 15 minutes, with a 30s pause between
  * rebuild attempts, and the shell shows the data as delayed (see getStatus).
@@ -806,7 +812,12 @@ interface UniverseMemo {
 let universeMemo: UniverseMemo | null = null;
 let universeFailing = false;
 let universeRetryAt = 0;
-const UNIVERSE_FRESH_MS = 60_000;
+/**
+ * A build costs about a second of CPU (the host bills it) and reads market pages that change every 10
+ * minutes (TTL.markets), so a complete one is kept for 5: the shown data ages by at most that much more,
+ * and the status still turns "delayed" once the pages behind it pass MARKETS_STALE_MS (universeStatus).
+ */
+const UNIVERSE_FRESH_MS = 5 * 60_000;
 const UNIVERSE_PARTIAL_MS = 15_000;
 const UNIVERSE_MAX_STALE_MS = 15 * 60_000;
 const UNIVERSE_RETRY_MS = 30_000;
@@ -819,13 +830,54 @@ const UNIVERSE_IDLE_RETRY_MS = 15_000;
 const STALE_GRACE_MS = 2 * 60_000;
 let universeStaleSince: number | null = null;
 
-const loadUniverse = cache(async (client: CoinGeckoClient): Promise<Token[]> => {
-  const now = Date.now();
-  if (universeMemo) {
-    const age = now - universeMemo.at;
-    if (age < (universeMemo.complete && !universeMemo.stale ? UNIVERSE_FRESH_MS : UNIVERSE_PARTIAL_MS)) return universeMemo.value;
-    if (now < universeRetryAt && age < UNIVERSE_MAX_STALE_MS) return universeMemo.value;
+/**
+ * The list load this request started, for the shell's status labels (React cache: one per server render;
+ * outside a render, e.g. in route handlers, each call gets a fresh, unused record).
+ */
+interface RequestListLoad {
+  load: Promise<Token[]> | null;
+  waiting: Array<(load: Promise<Token[]>) => void>;
+}
+
+const requestListLoad = cache((): RequestListLoad => ({ load: null, waiting: [] }));
+
+/** The list for this request (built or reused, see universeForRequest), noted for the shell's status. */
+function loadUniverse(client: CoinGeckoClient): Promise<Token[]> {
+  const load = universeForRequest(client);
+  const request = requestListLoad();
+  if (!request.load) {
+    request.load = load;
+    for (const notify of request.waiting.splice(0)) notify(load);
   }
+  return load;
+}
+
+/**
+ * The list load this request starts within `waitMs` (at once, if it already did), or null when it starts
+ * none. Wrapped, so waiting for the start never waits for the load itself.
+ */
+function listLoadOfRequest(waitMs: number): Promise<{ load: Promise<Token[]> } | null> {
+  const request = requestListLoad();
+  if (request.load) return Promise.resolve({ load: request.load });
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), waitMs);
+    request.waiting.push((load) => {
+      clearTimeout(timer);
+      resolve({ load });
+    });
+  });
+}
+
+/** True when a list load now would reuse the kept build instead of building (see universeForRequest). */
+function universeReusable(now: number): boolean {
+  if (!universeMemo) return false;
+  const age = now - universeMemo.at;
+  if (age < (universeMemo.complete && !universeMemo.stale ? UNIVERSE_FRESH_MS : UNIVERSE_PARTIAL_MS)) return true;
+  return now < universeRetryAt && age < UNIVERSE_MAX_STALE_MS;
+}
+
+const universeForRequest = cache(async (client: CoinGeckoClient): Promise<Token[]> => {
+  if (universeMemo && universeReusable(Date.now())) return universeMemo.value;
   try {
     const built = await once("universe", () => buildUniverse(client));
     const builtAt = Date.now();
@@ -861,17 +913,54 @@ const loadUniverse = cache(async (client: CoinGeckoClient): Promise<Token[]> => 
   }
 });
 
+/**
+ * The list this process built last, without building one: null when it has none or it is older than
+ * UNIVERSE_MAX_STALE_MS (a page that only borrows it, such as a token page's peers, never shows older prices).
+ */
+function peekUniverse(): Token[] | null {
+  if (!universeMemo || Date.now() - universeMemo.at >= UNIVERSE_MAX_STALE_MS) return null;
+  return universeMemo.value;
+}
+
 /** True when the SOL price last shown was older than SOL_PRICE_STALE_MS (see loadMarket). */
 let solPriceStale = false;
+/** True when the last SOL quote could not be read at all (the top bar shows "—"). */
+let solQuoteMissing = false;
 
 /** What the shell should say about the live data right now. */
 function universeStatus(): DataStatus {
   if (!universeMemo) return { stale: universeFailing || solPriceStale, partial: false, asOf: null };
+  // A kept build ages: once the market pages behind it pass MARKETS_STALE_MS, it is shown as delayed.
+  const aged = universeMemo.observedAt !== null && Date.now() - universeMemo.observedAt > MARKETS_STALE_MS;
   return {
-    stale: universeFailing || solPriceStale,
+    stale: universeFailing || solPriceStale || aged,
     partial: !universeMemo.complete,
     asOf: new Date(universeMemo.observedAt ?? universeMemo.at).toISOString(),
   };
+}
+
+/**
+ * The shell's status labels (call this once the layout's own loads are done). While the kept build is
+ * reused, they report on it at once. Otherwise a page that shows the list starts loading it alongside the
+ * layout: the labels wait for that load and report on it. A page that shows no list (token pages,
+ * settings, sign-in…) starts none within `waitMs`, and no list is built for it: the labels report what
+ * the page does show (the SOL quote) and whether the live source is failing. Rejects when this
+ * request's list load failed.
+ */
+async function shellStatus(waitMs: number): Promise<SourceStatus> {
+  // While the kept build would be reused, a list page shows exactly that build: report on it without
+  // waiting to learn whether this page loads the list (pages without it then say what the kept list says).
+  if (!requestListLoad().load && universeReusable(Date.now())) {
+    const status = universeStatus();
+    return { error: null, stale: status.stale, partial: status.partial };
+  }
+  const started = await listLoadOfRequest(waitMs);
+  if (started) {
+    await started.load;
+    const status = universeStatus();
+    return { error: null, stale: status.stale, partial: status.partial };
+  }
+  return { error: solQuoteMissing ? "unavailable" : null, stale: universeFailing || solPriceStale, partial: false };
 }
 
 // ---------------------------------------------------------------- token pages
@@ -1005,22 +1094,26 @@ const loadTokenDetail = cache(async (client: CoinGeckoClient, dex: DexScreenerCl
   if (isCoinId(slug)) {
     // Only coins the app tracks (or Solana coins in the daily mint map) reach CoinGecko.
     // Shared lookups are awaited only within the page budget; they keep loading for later requests.
-    const [universe, mintMap] = await Promise.all([
-      within(loadUniverse(client), timeLeft(page)),
-      dailyMintMap(client, Math.min(DEADLINE.dailyMaps, timeLeft(page))),
-    ]);
-    const inList = Boolean(universe?.some((token) => token.slug === slug));
-    // On a cold start the mint map may need longer than the page's usual 3s; wait for it before deciding.
-    const map = inList || mintMap ? mintMap : await dailyMintMap(client, Math.min(10_000, timeLeft(page)));
-    const known = inList || Boolean(map?.[slug]);
-    if (!known) {
-      // Only a complete answer from both lookups proves the slug is not a tracked coin. While either is
-      // missing (outage, cold start), show the error page instead of caching a false "not found".
-      if (universe !== null && universeMemo?.listComplete === true && map !== null) {
-        rememberMissing(slug);
-        return null;
+    // The daily mint map (or a list already built) knows nearly every tracked coin, so a token page builds
+    // the ~3,000-token list (about a second of CPU) only for a coin neither of them knows.
+    const firstMap = await dailyMintMap(client, Math.min(DEADLINE.dailyMaps, timeLeft(page)));
+    const inBuiltList = Boolean(universeMemo?.value.some((token) => token.slug === slug));
+    if (!inBuiltList && !firstMap?.[slug]) {
+      const [universe, map] = await Promise.all([
+        within(loadUniverse(client), timeLeft(page)),
+        // On a cold start the mint map may need longer than the page's usual 3s; wait for it before deciding.
+        firstMap ? Promise.resolve(firstMap) : dailyMintMap(client, Math.min(10_000, timeLeft(page))),
+      ]);
+      const known = Boolean(universe?.some((token) => token.slug === slug)) || Boolean(map?.[slug]);
+      if (!known) {
+        // Only a complete answer from both lookups proves the slug is not a tracked coin. While either is
+        // missing (outage, cold start), show the error page instead of caching a false "not found".
+        if (universe !== null && universeMemo?.listComplete === true && map !== null) {
+          rememberMissing(slug);
+          return null;
+        }
+        throw new CoinGeckoError("upstream", "The token list is still loading; try again in a moment");
       }
-      throw new CoinGeckoError("upstream", "The token list is still loading; try again in a moment");
     }
     const token = await loadCoinDetail(client, page, slug, chain);
     if (!token) rememberMissing(slug);
@@ -1075,11 +1168,14 @@ const loadTokenDetail = cache(async (client: CoinGeckoClient, dex: DexScreenerCl
   };
 });
 
-/** True when the app already knows this mint (coin list, new-listings feed or the daily mint map); waits at most `waitMs`. */
+/**
+ * True when the app already knows this mint (new-listings feed, the list already built, or the daily mint
+ * map); waits at most `waitMs`. Never builds the list: a mint none of these knows takes the budgeted
+ * DexScreener check instead (crawlers open many token pages, and each build is about a second of CPU).
+ */
 async function isTrackedMint(client: CoinGeckoClient, mint: string, waitMs: number): Promise<boolean> {
   if (listingsMemo?.value.some((listing) => listing.address === mint)) return true;
-  const universe = universeMemo?.value ?? (await within(loadUniverse(client), waitMs));
-  if (universe?.some((token) => token.mint === mint || token.id === mint)) return true;
+  if (universeMemo?.value.some((token) => token.mint === mint || token.id === mint)) return true;
   const mintMap = await dailyMintMap(client, Math.min(DEADLINE.dailyMaps, waitMs));
   return mintMap ? mintSetOf(mintMap).has(mint) : false;
 }
@@ -1388,8 +1484,10 @@ function tickerOf(quote: Awaited<ReturnType<typeof solQuote>>): MarketTicker {
   solPriceStale = observed !== null && Date.now() - observed > SOL_PRICE_STALE_MS;
   const price = quote?.data.solana?.usd;
   const change = quote?.data.solana?.usd_24h_change;
+  const solPrice = typeof price === "number" && Number.isFinite(price) ? price : null;
+  solQuoteMissing = solPrice === null;
   return {
-    solPrice: typeof price === "number" && Number.isFinite(price) ? price : null,
+    solPrice,
     solChange24h: typeof change === "number" && Number.isFinite(change) ? change : null,
   };
 }
@@ -1452,6 +1550,7 @@ export function createCoinGeckoProvider(
     getMarket: () => loadMarket(client),
     getTicker: () => loadTicker(client),
     getTokens: () => loadUniverse(client),
+    peekTokens: () => peekUniverse(),
     getToken: (slug) => loadTokenDetail(client, dex, chain, slug),
     getSignals: async () => signalsFrom(await loadUniverse(client)),
     // No AI provider yet (phase 5): never present templated text as research on live data.
@@ -1459,6 +1558,7 @@ export function createCoinGeckoProvider(
     getTrades: (slug) => loadTrades(client, dex, chain, slug),
     getNewListings: () => loadNewListings(client, dex),
     getStatus: async () => universeStatus(),
+    getShellStatus: (waitMs) => shellStatus(waitMs),
     getNewListingsStatus: async () => listingsStatus(),
     checkTokenIds: (ids) => checkTokenIds(client, ids),
   };

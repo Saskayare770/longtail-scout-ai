@@ -90,6 +90,12 @@ export interface ScoreOptions {
   now: Date | string | number;
   /** When the input data was observed. Unknown freshness lowers data quality. */
   asOf?: Date | string | number | null;
+  /**
+   * False skips the written explanations (each factor's `reason` and the `headline` stay empty); the numbers
+   * are the same. For the server's ~3,000-token list builds, whose scores reach no reader with their text:
+   * browsers rescore list tokens with the user's weights, and token pages score their own token.
+   */
+  explain?: boolean;
 }
 
 // ---------------------------------------------------------------- weights
@@ -174,21 +180,22 @@ function share(ratio: number): string {
 
 interface FactorResult {
   value: number | null;
-  reason: string;
+  /** Written only when asked for (see ScoreOptions.explain): formatting is most of a score's cost. */
+  reason: () => string;
 }
 
 // ---------------------------------------------------------------- factors
 
 function volumeFactor(volume: number | null, marketCap: number | null): FactorResult {
-  if (volume === null) return { value: null, reason: "24h volume unavailable." };
+  if (volume === null) return { value: null, reason: () => "24h volume unavailable." };
   const depth = logScale(volume, 10_000, 10_000_000);
   if (marketCap === null) {
-    return { value: depth, reason: `${usd(volume)} traded in 24h · market cap unavailable, so turnover is not scored.` };
+    return { value: depth, reason: () => `${usd(volume)} traded in 24h · market cap unavailable, so turnover is not scored.` };
   }
   const turnover = volume / marketCap;
   return {
     value: depth * 0.5 + logScale(turnover, 0.01, 0.5) * 0.5,
-    reason: `${usd(volume)} traded in 24h · ${share(turnover)} of market cap.`,
+    reason: () => `${usd(volume)} traded in 24h · ${share(turnover)} of market cap.`,
   };
 }
 
@@ -201,31 +208,33 @@ const MOMENTUM_WINDOWS = [
 function momentumFactor(input: ScoreInput): FactorResult {
   let weighted = 0;
   let weightSum = 0;
-  const parts: string[] = [];
   for (const window of MOMENTUM_WINDOWS) {
     const change = input[window.key];
-    if (!present(change)) {
-      parts.push(`${window.label} n/a`);
-      continue;
-    }
+    if (!present(change)) continue;
     weighted += (50 + 50 * Math.tanh(change / window.scale)) * window.weight;
     weightSum += window.weight;
-    parts.push(`${formatPct(change, { decimals: 1 })} ${window.label}`);
   }
-  if (weightSum === 0) return { value: null, reason: "No price-change data available." };
-  return { value: weighted / weightSum, reason: `${parts.join(" · ")}.` };
+  if (weightSum === 0) return { value: null, reason: () => "No price-change data available." };
+  const reason = () => {
+    const parts = MOMENTUM_WINDOWS.map((window) => {
+      const change = input[window.key];
+      return present(change) ? `${formatPct(change, { decimals: 1 })} ${window.label}` : `${window.label} n/a`;
+    });
+    return `${parts.join(" · ")}.`;
+  };
+  return { value: weighted / weightSum, reason };
 }
 
 function liquidityFactor(liquidity: number | null, marketCap: number | null): FactorResult {
-  if (liquidity === null) return { value: null, reason: "Pool liquidity unavailable." };
+  if (liquidity === null) return { value: null, reason: () => "Pool liquidity unavailable." };
   const depth = logScale(liquidity, 10_000, 2_000_000);
   if (marketCap === null) {
-    return { value: depth, reason: `${usd(liquidity)} pool depth · market cap unavailable, so depth ratio is not scored.` };
+    return { value: depth, reason: () => `${usd(liquidity)} pool depth · market cap unavailable, so depth ratio is not scored.` };
   }
   const ratio = liquidity / marketCap;
   return {
     value: depth * 0.6 + logScale(ratio, 0.005, 0.1) * 0.4,
-    reason: `${usd(liquidity)} pool depth · ${share(ratio)} of market cap.`,
+    reason: () => `${usd(liquidity)} pool depth · ${share(ratio)} of market cap.`,
   };
 }
 
@@ -245,41 +254,43 @@ function dataQualityFactor(input: ScoreInput, nowMs: number, asOfMs: number | nu
   if (asOfMs === null) {
     return {
       value: completeness * 0.5 * 100,
-      reason: `${available} of ${CORE_FIELDS.length} core inputs present · update time unknown.`,
+      reason: () => `${available} of ${CORE_FIELDS.length} core inputs present · update time unknown.`,
       stale: false,
     };
   }
   const ageMinutes = Math.max(0, (nowMs - asOfMs) / 60_000);
   const stale = ageMinutes > STALE_AFTER_MINUTES;
-  const age = ageMinutes < 1 ? "under a minute" : ageMinutes < 120 ? `${Math.round(ageMinutes)} min` : `${(ageMinutes / 60).toFixed(1)} h`;
-  return {
-    value: completeness * freshnessFor(ageMinutes) * 100,
-    reason: `${available} of ${CORE_FIELDS.length} core inputs present · data ${age} old at scan time${stale ? " (stale)" : ""}.`,
-    stale,
+  const reason = () => {
+    const age = ageMinutes < 1 ? "under a minute" : ageMinutes < 120 ? `${Math.round(ageMinutes)} min` : `${(ageMinutes / 60).toFixed(1)} h`;
+    return `${available} of ${CORE_FIELDS.length} core inputs present · data ${age} old at scan time${stale ? " (stale)" : ""}.`;
   };
+  return { value: completeness * freshnessFor(ageMinutes) * 100, reason, stale };
+}
+
+function marketCapBand(): string {
+  return `$${formatCompact(MARKET_CAP_BAND.low, 0)}–$${formatCompact(MARKET_CAP_BAND.high, 0)}`;
 }
 
 function marketCapFactor(marketCap: number | null): FactorResult {
-  if (marketCap === null) return { value: null, reason: "Market cap unavailable." };
+  if (marketCap === null) return { value: null, reason: () => "Market cap unavailable." };
   const lm = Math.log10(marketCap);
   const floor = Math.log10(200_000);
   const low = Math.log10(MARKET_CAP_BAND.low);
   const high = Math.log10(MARKET_CAP_BAND.high);
   const ceiling = Math.log10(10_000_000_000);
-  const band = `$${formatCompact(MARKET_CAP_BAND.low, 0)}–$${formatCompact(MARKET_CAP_BAND.high, 0)}`;
   if (lm < low) {
     return {
       value: clamp((lm - floor) / (low - floor), 0, 1) * 100,
-      reason: `${usd(marketCap)} — below the ${band} long-tail band; micro caps are harder to enter and exit.`,
+      reason: () => `${usd(marketCap)} — below the ${marketCapBand()} long-tail band; micro caps are harder to enter and exit.`,
     };
   }
   if (lm > high) {
     return {
       value: clamp((ceiling - lm) / (ceiling - high), 0, 1) * 100,
-      reason: `${usd(marketCap)} — above the ${band} long-tail band; less room for long-tail upside.`,
+      reason: () => `${usd(marketCap)} — above the ${marketCapBand()} long-tail band; less room for long-tail upside.`,
     };
   }
-  return { value: 100, reason: `${usd(marketCap)} — inside the ${band} long-tail band.` };
+  return { value: 100, reason: () => `${usd(marketCap)} — inside the ${marketCapBand()} long-tail band.` };
 }
 
 // ---------------------------------------------------------------- grading
@@ -366,6 +377,7 @@ export function computeScore(input: ScoreInput, options: ScoreOptions): ScoreBre
   const coverage = Math.round((availableWeight / activeWeight) * 100);
   const status: ScoreStatus = coverage < MIN_COVERAGE ? "insufficient" : coverage === 100 ? "complete" : "partial";
 
+  const explain = options.explain !== false;
   const factors: ScoreFactor[] = FACTOR_ORDER.map((key) => {
     const raw = results[key].value;
     const value = raw === null ? null : Math.round(clamp(raw, 0, 100));
@@ -373,7 +385,7 @@ export function computeScore(input: ScoreInput, options: ScoreOptions): ScoreBre
     return {
       key,
       label: FACTOR_META[key].label,
-      reason: results[key].reason,
+      reason: explain ? results[key].reason() : "",
       weight,
       value,
       // Contributions are rescaled over the weight that has data, so they
@@ -393,7 +405,7 @@ export function computeScore(input: ScoreInput, options: ScoreOptions): ScoreBre
     coverage,
     stale: quality.stale,
     factors,
-    headline: headlineFor(status, factors, coverage, quality.stale),
+    headline: explain ? headlineFor(status, factors, coverage, quality.stale) : "",
     weights: { ...weights },
     scoredAt: new Date(nowMs).toISOString(),
     dataAsOf: asOfMs === null ? null : new Date(asOfMs).toISOString(),

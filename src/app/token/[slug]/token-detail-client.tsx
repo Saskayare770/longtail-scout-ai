@@ -12,7 +12,8 @@ import { ScoreRadar } from "@/components/charts/score-radar";
 import { TokenMark, ScorePill, factorColor, gradeHint, changeTone } from "@/components/market/token-mark";
 import { WatchStar } from "@/components/market/watch-star";
 import { MintLine } from "@/components/market/token-identity";
-import { tokenizedAsset, tokenMarketCapNote, TOKENIZED_KIND_LABEL } from "@/lib/identity";
+import { sameSymbolIn, tokenizedAsset, tokenMarketCapNote, TOKENIZED_KIND_LABEL, type SameSymbolToken } from "@/lib/identity";
+import { usePaletteTokens } from "@/components/layout/palette-tokens";
 import { OnchainCard } from "@/components/market/onchain-card";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
@@ -34,7 +35,18 @@ import {
 } from "@/lib/format";
 import { priceSeries } from "@/lib/selectors";
 import { cn } from "@/lib/utils";
-import type { ChartGranularity, Currency, LargestAccounts, ListToken, ResearchRun, Sector, Token, Trade, TokenProfile } from "@/lib/types";
+import type {
+  ChartGranularity,
+  Currency,
+  DataSourceId,
+  LargestAccounts,
+  ListToken,
+  ResearchRun,
+  Sector,
+  Token,
+  Trade,
+  TokenProfile,
+} from "@/lib/types";
 
 const TABS = [
   { value: "overview", label: "Overview" },
@@ -79,15 +91,21 @@ export function TokenDetailClient({
   trades,
   holders = null,
   ai = null,
-  sameSymbol = [],
+  sameSymbol: listedSameSymbol = [],
+  listSource = null,
 }: {
   token: Token;
-  /** Other listed tokens with the same symbol (a few), so the page can warn and link them. */
-  sameSymbol?: Array<{ slug: string; name: string; mint: string }>;
+  /**
+   * Other listed tokens with the same symbol (a few), so the page can warn and link them. Null when the
+   * server had no list at hand: they are then looked up in the palette's list from `listSource`.
+   */
+  sameSymbol?: SameSymbolToken[] | null;
+  /** The data source whose palette list to search when `sameSymbol` is null. */
+  listSource?: DataSourceId | null;
   /** A few sector peers (not the whole sector). */
   peers: ListToken[];
-  /** Rank by market cap within the sector (0 = not in the tracked list). */
-  rank: number;
+  /** Rank by market cap within the sector (0 = not in the tracked list, null = the list was not at hand). */
+  rank: number | null;
   sectorSize: number;
   /** The sector the rank was computed in (the tracked list's view of this token). */
   rankSector: Sector;
@@ -100,6 +118,12 @@ export function TokenDetailClient({
   ai?: { available: boolean; reason: string | null } | null;
 }) {
   const token = useScoredToken(baseToken);
+  // Without the server's list, the shared-symbol warning comes from the palette's cached list instead.
+  const paletteTokens = usePaletteTokens(listedSameSymbol === null ? listSource : null);
+  const sameSymbol = useMemo(
+    () => listedSameSymbol ?? (paletteTokens ? sameSymbolIn(paletteTokens, baseToken) : []),
+    [listedSameSymbol, paletteTokens, baseToken],
+  );
   const { preferences, updateSection } = usePreferences();
   const { has, add, remove } = useWatchlist();
   const { push } = useToast();
@@ -206,7 +230,7 @@ export function TokenDetailClient({
                   {token.source === "mock" ? "listed" : "main pool since"} {formatDate(token.listedAt)}
                 </span>
               ) : null}
-              {rank > 0 ? (
+              {rank === null ? null : rank > 0 ? (
                 <span>
                   rank #{rank} of {sectorSize} in {rankSector}
                 </span>
@@ -675,6 +699,9 @@ export function TokenDetailClient({
                 title="Sector peers"
                 hint={rankSector === "Other" ? "More tokens in Other" : `Other ${rankSector} tokens`}
               />
+              {peers.every((peer) => peer.id === token.id) ? (
+                <p className="mt-2 text-[10.5px] leading-snug text-dim">Sector peers are not available right now.</p>
+              ) : null}
               <ul className="mt-2 divide-y divide-line/60">
                 {peers
                   .filter((peer) => peer.id !== token.id)

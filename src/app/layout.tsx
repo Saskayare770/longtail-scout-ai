@@ -87,16 +87,23 @@ export const viewport: Viewport = {
 const NO_TICKER: ShellTicker = { solPrice: null, solChange24h: null };
 
 /**
- * Builds (or reuses) the live list and reports its health for the status labels. Streamed to them after the
- * first byte: a server that just started needs seconds for the ~3,000-token list, and no page should wait
- * for it only to draw the top bar. Never rejects (an unreachable source is reported as an error).
+ * How long the status labels wait, after the layout's own loads, for the page to start loading the list.
+ * A list page asks for it as soon as it starts rendering, within a few milliseconds of the layout.
  */
-async function shellStatus(provider: DataProvider, ticker: Promise<unknown>): Promise<SourceStatus> {
+const LIST_START_WAIT_MS = 500;
+
+/**
+ * The live data's health for the status labels, streamed to them after the first byte. On a page that
+ * shows the list (Overview, Explorer, Scanner) it waits for that list and reports on it; the layout never
+ * builds the ~3,000-token list itself, so pages without it (token pages, Settings, sign-in…) cost no
+ * build (about a second of CPU each). `ready` is the layout's own loads (session, SOL quote): the page
+ * renders alongside the layout, so a list page has normally asked for the list by the time they are
+ * done. Never rejects (an unreachable source is reported as an error).
+ */
+async function shellStatus(provider: DataProvider, ready: Promise<unknown>): Promise<SourceStatus> {
   try {
-    // The SOL quote's age counts towards "delayed", so wait for it too.
-    await Promise.all([provider.getTokens(), ticker]);
-    const status = await provider.getStatus();
-    return { error: null, stale: status.stale, partial: status.partial };
+    await ready.catch(() => undefined);
+    return await provider.getShellStatus(LIST_START_WAIT_MS);
   } catch (error) {
     return { error: error instanceof CoinGeckoError ? error.kind : "unavailable", stale: false, partial: false };
   }
@@ -112,13 +119,14 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // so the 3,000+ entries no longer ride along with every page.
   // The first byte waits only for the session and the SOL quote (one cached call), together.
   const tickerLoad: Promise<MarketTicker> = provider.getTicker().catch(() => NO_TICKER);
-  const status = shellStatus(provider, tickerLoad);
-  const [user, { ticker, fx }] = await Promise.all([
+  const ready = Promise.all([
     // Resolved on the server for every request; null when signed out (or the account database is unavailable).
     getCurrentUser(),
     // Display currencies: live rates on live data, the labelled fixed table on the simulated dataset.
     tickerLoad.then(async (ticker) => ({ ticker, fx: await getFxRates(provider.live, ticker.solPrice) })),
   ]);
+  const status = shellStatus(provider, ready);
+  const [user, { ticker, fx }] = await ready;
   return (
     <html lang="en" data-theme="dark" className={`${inter.variable} ${jetbrains.variable}`} suppressHydrationWarning>
       <head>

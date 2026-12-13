@@ -13,12 +13,9 @@ export const metadata: Metadata = {
 
 export default async function SettingsPage() {
   const { provider } = await getDataSource();
-  // Preferences must stay reachable during a live-data outage, so the sector list falls back to every known sector.
-  let sectors: Sector[];
-  try {
-    sectors = sectorsIn(await provider.getTokens());
-  } catch {
-    sectors = Object.keys(SECTOR_ACCENT) as Sector[];
-  }
+  // The sectors of the list this server already built: Settings never builds the ~3,000-token list itself
+  // (every page's menu prefetches it). Without one (or during an outage) every known sector is offered.
+  const tokens = provider.peekTokens();
+  const sectors: Sector[] = tokens && tokens.length > 0 ? sectorsIn(tokens) : (Object.keys(SECTOR_ACCENT) as Sector[]);
   return <SettingsClient sectors={sectors} />;
 }

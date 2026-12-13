@@ -20,8 +20,8 @@ const SOURCES: readonly DataSourceId[] = ["coingecko", "mock"];
  *
  * Like /api/palette, the URL names the source the page was rendered with, so a shared cache keyed by URL
  * never hands simulated tokens to a live page or the other way round; a request whose cookie resolves to
- * the other source is answered uncached. The server rebuilds the list at most once a minute, so a minute
- * of caching (shared and in the browser, which reuses it between pages) adds little delay.
+ * the other source is answered uncached. The server rebuilds the list at most once every 5 minutes, so a
+ * minute of caching (shared and in the browser, which reuses it between pages) adds little delay.
  */
 export async function GET(request: NextRequest) {
   const requested = request.nextUrl.searchParams.get("source");
