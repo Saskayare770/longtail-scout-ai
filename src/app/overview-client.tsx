@@ -15,6 +15,7 @@ import { SolanaNetworkCard } from "@/components/market/solana-network";
 import { TokenTable } from "@/components/market/token-table";
 import { changeTone } from "@/components/market/token-mark";
 import { Badge, ToneDot } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { ScoreRing } from "@/components/ui/meter";
 import { Sparkline } from "@/components/ui/sparkline";
@@ -23,16 +24,36 @@ import { marketWindow } from "@/lib/mock/market";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { useScoredTokens } from "@/components/providers/use-scored-tokens";
+import { useTokenList } from "@/components/providers/token-list";
 import { averageScore, scoreSortValue } from "@/lib/score";
 import { largestCoins, scannerPicks, sectorsIn, topMovers, unverifiedChecks } from "@/lib/selectors";
 import { cn } from "@/lib/utils";
-import type { ChartGranularity, MarketSnapshot, NewListing, ResearchRun, Signal, SolanaNetworkStatus } from "@/lib/types";
+import type {
+  ChartGranularity,
+  DataSourceId,
+  MarketSnapshot,
+  NewListing,
+  OverviewToken,
+  ResearchRun,
+  Signal,
+  SolanaNetworkStatus,
+} from "@/lib/types";
 import { unpackOverview, type PackedOverview } from "@/lib/data/wire";
+import { OVERVIEW_LAGGARDS, OVERVIEW_LARGEST, OVERVIEW_MOVERS, OVERVIEW_SIGNALS, type ListSummary } from "@/lib/data/list-seed";
+
+/** Shown where a figure waits for the full list (never "—", which means the value is unknown). */
+const PENDING = "…";
 
 interface OverviewProps {
   market: MarketSnapshot;
-  /** Every tracked token, summary fields only (`forOverview`, packed); scored here with the user's weights. */
-  packed: PackedOverview;
+  /** Data source the page was rendered with; the full list loads from it after the first screen. */
+  source: DataSourceId;
+  /**
+   * The tokens of the cards that do not depend on the user's settings (largest, movers, under pressure,
+   * signals; `overviewSeed`), packed. Scored here with the user's weights like the full list.
+   */
+  seed: PackedOverview;
+  summary: ListSummary;
   signals: Signal[];
   research: ResearchRun[];
   /** Newest launches (live only); null when the feed could not be loaded. */
@@ -48,7 +69,9 @@ interface OverviewProps {
 
 export function OverviewClient({
   market,
-  packed,
+  source,
+  seed,
+  summary,
   signals,
   research,
   launches,
@@ -57,14 +80,20 @@ export function OverviewClient({
   freshness,
   network,
 }: OverviewProps) {
-  const baseTokens = useMemo(() => unpackOverview(packed), [packed]);
+  const seedTokens = useMemo(() => unpackOverview(seed), [seed]);
+  // The first screen comes from the seed; cards that rank or average the whole list with the user's
+  // settings wait for the full list (loaded once, shared with the Explorer and Scanner).
+  const list = useTokenList(source);
+  const loading = list.tokens === null;
+  const baseTokens: readonly OverviewToken[] = list.tokens ?? seedTokens;
   const tokens = useScoredTokens(baseTokens);
-  const sectors = useMemo(() => sectorsIn(tokens), [tokens]);
-  // Averaged over the scored tokens with the active weights (null if none could be scored).
+  const sectorCount = loading ? summary.sectors.length : sectorsIn(tokens).length;
+  // Averaged over the scored tokens with the active weights (null if none could be scored, undefined while loading).
   const avgScore = useMemo(() => {
+    if (loading) return undefined;
     const avg = averageScore(tokens);
     return avg === null ? null : Number(avg.toFixed(1));
-  }, [tokens]);
+  }, [loading, tokens]);
   const { preferences } = usePreferences();
   const { items } = useWatchlist();
   const [granularity, setGranularity] = useState<ChartGranularity>("30D");
@@ -85,13 +114,14 @@ export function OverviewClient({
     : `${metric === "cap" ? "SOL price" : "SOL 24h volume"} (${preferences.currency})`;
 
   // Thinly traded tokens are left out: a few dollars of volume can move a price by hundreds of percent.
-  const movers = useMemo(() => topMovers(tokens, "up", 4), [tokens]);
-  const laggards = useMemo(() => topMovers(tokens, "down", 3), [tokens]);
+  // The seed holds exactly these tokens, so the cards are the same before and after the full list arrives.
+  const movers = useMemo(() => topMovers(tokens, "up", OVERVIEW_MOVERS), [tokens]);
+  const laggards = useMemo(() => topMovers(tokens, "down", OVERVIEW_LAGGARDS), [tokens]);
 
   // Ranked like the Scanner (best score first) before cutting, or the biggest coins that pass would fill the card.
   const scannerHighlights = useMemo(() => scannerPicks(tokens, preferences.scanner, 6), [tokens, preferences.scanner]);
   // Six (three rows on wide screens) roughly fills the column beside the two sector cards.
-  const largest = useMemo(() => largestCoins(tokens, 6), [tokens]);
+  const largest = useMemo(() => largestCoins(tokens, OVERVIEW_LARGEST), [tokens]);
   // Highlights that passed only because a threshold value was missing (see "Require verified data").
   const highlightsUnverified = useMemo(
     () => scannerHighlights.filter((token) => unverifiedChecks(token, preferences.scanner).length > 0).length,
@@ -108,7 +138,7 @@ export function OverviewClient({
     [watchedTokens],
   );
 
-  const topSignals = signals.slice(0, 5);
+  const topSignals = signals.slice(0, OVERVIEW_SIGNALS);
   const brief = research[0];
 
   return (
@@ -162,7 +192,7 @@ export function OverviewClient({
         />
         <KpiTile
           label="Avg longtail score"
-          value={avgScore === null ? "—" : `${avgScore}`}
+          value={avgScore === undefined ? PENDING : avgScore === null ? "—" : `${avgScore}`}
           change={isMock ? 3.4 : undefined}
           changeLabel={isMock ? "week over week" : "no history yet"}
           accent="var(--color-brand)"
@@ -354,7 +384,7 @@ export function OverviewClient({
               <CardHeader
                 title="Sector breadth"
                 hint="Share of tracked tokens green over 24h"
-                action={<Badge tone="outline" size="xs" mono>{sectors.length} sectors</Badge>}
+                action={<Badge tone="outline" size="xs" mono>{sectorCount} sectors</Badge>}
               />
               <div className="mt-3 space-y-2">
                 {market.rotation.slice(0, 5).map((item) => (
@@ -451,7 +481,7 @@ export function OverviewClient({
             <CardHeader
               title="Scanner highlights"
               hint={
-                highlightsUnverified > 0
+                !loading && highlightsUnverified > 0
                   ? `Passing your saved scanner defaults · ${highlightsUnverified} not checked for liquidity, age or holders`
                   : "Passing your saved scanner defaults"
               }
@@ -463,26 +493,43 @@ export function OverviewClient({
               Tune →
             </Link>
           </div>
-          <TokenTable tokens={scannerHighlights} symbolCountsFrom={tokens} pageSize={5} dense initialSort="score" />
+          {loading ? (
+            list.failed ? (
+              <div className="flex flex-col items-center gap-2 px-3.5 pb-6 pt-2 text-center">
+                <p className="text-[11.5px] text-muted">The token list could not be loaded right now.</p>
+                <Button size="sm" variant="secondary" onClick={list.retry}>
+                  Try again
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-2 px-3.5 pb-3.5" aria-busy="true" aria-label="Loading highlights">
+                {Array.from({ length: 5 }).map((_, index) => (
+                  <div key={index} className="h-9 animate-pulse rounded-lg bg-glass/[0.03]" />
+                ))}
+              </div>
+            )
+          ) : (
+            <TokenTable tokens={scannerHighlights} symbolCountsFrom={tokens} pageSize={5} dense initialSort="score" />
+          )}
         </Card>
       </div>
 
       <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-4">
         <Card className="md:col-span-2">
           <div className="flex items-center gap-3 p-3.5">
-            <ScoreRing value={avgScore} size={72} stroke={5} sublabel="avg" color="var(--color-brand)" colorTo="var(--color-cyan)" />
+            <ScoreRing value={avgScore ?? null} size={72} stroke={5} sublabel="avg" color="var(--color-brand)" colorTo="var(--color-cyan)" />
             <div className="min-w-0">
               <p className="text-[12px] font-medium text-ink">Average longtail quality</p>
               <p className="mt-0.5 text-[10.5px] leading-relaxed text-muted">
-                Composite score across {tokens.length} tracked assets.
+                Composite score across {loading ? summary.total : tokens.length} tracked assets.
                 {isMock ? " Above 55 historically marks a risk-on regime (simulated)." : " A research indicator, not a forecast."}
               </p>
               <div className="mt-1.5 flex gap-2">
                 <Badge tone="mint" size="xs" mono>
-                  A-tier {tokens.filter((token) => token.score.grade === "A").length}
+                  A-tier {loading ? PENDING : tokens.filter((token) => token.score.grade === "A").length}
                 </Badge>
                 <Badge tone="rose" size="xs" mono>
-                  D-tier {tokens.filter((token) => token.score.grade === "D").length}
+                  D-tier {loading ? PENDING : tokens.filter((token) => token.score.grade === "D").length}
                 </Badge>
               </div>
             </div>
@@ -496,7 +543,9 @@ export function OverviewClient({
             <p className="mt-0.5 text-[10px] text-dim">
               {items.length === 0
                 ? "Star tokens to track them"
-                : [
+                : loading
+                  ? PENDING
+                  : [
                     watchedTokens.length !== items.length ? `${watchedTokens.length} in the current list` : null,
                     bestWatched ? `Best: ${bestWatched.symbol}` : null,
                   ]

@@ -11,12 +11,17 @@ import { TokenTable } from "@/components/market/token-table";
 import { GradeLegend } from "@/components/market/token-mark";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useScoredTokens } from "@/components/providers/use-scored-tokens";
+import { useTokenList } from "@/components/providers/token-list";
 import { formatMoneyCompact, orDash } from "@/lib/format";
 import { averageScore } from "@/lib/score";
 import { sectorsIn, sumKnown } from "@/lib/selectors";
 import { cn } from "@/lib/utils";
-import type { Sector, TokenTier } from "@/lib/types";
+import type { DataSourceId, Sector, TokenTier } from "@/lib/types";
 import { unpackList, type PackedList } from "@/lib/data/wire";
+import { EXPLORER_FIRST_PAGE, type ListSummary } from "@/lib/data/list-seed";
+
+/** Shown where a figure waits for the full list (never "—", which means the value is unknown). */
+const PENDING = "…";
 
 type TierFilter = "all" | TokenTier;
 type RiskFilter = "all" | "low" | "medium" | "high";
@@ -35,10 +40,14 @@ const RISK_OPTIONS = [
   { value: "high", label: "High only" },
 ];
 
-export function ExplorerClient({ packed }: { packed: PackedList }) {
-  const baseTokens = useMemo(() => unpackList(packed), [packed]);
-  const tokens = useScoredTokens(baseTokens);
-  const sectors = useMemo(() => sectorsIn(tokens), [tokens]);
+export function ExplorerClient({ source, seed, summary }: { source: DataSourceId; seed: PackedList; summary: ListSummary }) {
+  const seedTokens = useMemo(() => unpackList(seed), [seed]);
+  const list = useTokenList(source);
+  // Until the full list arrives, the table shows its first page from the seed: the same rows, scored the same way.
+  const loading = list.tokens === null;
+  const tokens = useScoredTokens(list.tokens ?? seedTokens);
+  const sectors = useMemo(() => (loading ? summary.sectors : sectorsIn(tokens)), [loading, summary.sectors, tokens]);
+  const seedSymbols = useMemo(() => new Map(Object.entries(summary.symbols)), [summary.symbols]);
   const { preferences } = usePreferences();
   const currency = preferences.currency;
   const [query, setQuery] = useState("");
@@ -66,15 +75,6 @@ export function ExplorerClient({ packed }: { packed: PackedList }) {
     });
   }, [tokens, query, tier, risk, sector, minScore, verifiedOnly]);
 
-  const stats = useMemo(() => {
-    // Totals of the values that are known; tokens missing a figure are skipped, not counted as 0.
-    const cap = sumKnown(filtered.map((token) => token.metrics.marketCap));
-    const volume = sumKnown(filtered.map((token) => token.metrics.volume24h));
-    const liquidity = sumKnown(filtered.map((token) => token.metrics.liquidity));
-    const avgScore = averageScore(filtered);
-    return { cap, volume, liquidity, avgScore };
-  }, [filtered]);
-
   const activeFilters =
     (query ? 1 : 0) +
     (tier !== "all" ? 1 : 0) +
@@ -82,6 +82,27 @@ export function ExplorerClient({ packed }: { packed: PackedList }) {
     (sector !== "all" ? 1 : 0) +
     (minScore > 0 ? 1 : 0) +
     (verifiedOnly ? 1 : 0);
+
+  // undefined = waits for the full list.
+  const stats = useMemo((): Record<"cap" | "volume" | "liquidity" | "avgScore", number | null | undefined> => {
+    if (loading) {
+      // The server's whole-list totals hold only without filters; the average needs every token scored with the user's weights.
+      const whole = activeFilters === 0;
+      return {
+        cap: whole ? summary.marketCap : undefined,
+        volume: whole ? summary.volume24h : undefined,
+        liquidity: whole ? summary.liquidity : undefined,
+        avgScore: undefined,
+      };
+    }
+    // Totals of the values that are known; tokens missing a figure are skipped, not counted as 0.
+    const cap = sumKnown(filtered.map((token) => token.metrics.marketCap));
+    const volume = sumKnown(filtered.map((token) => token.metrics.volume24h));
+    const liquidity = sumKnown(filtered.map((token) => token.metrics.liquidity));
+    const avgScore = averageScore(filtered);
+    return { cap, volume, liquidity, avgScore };
+  }, [loading, activeFilters, summary, filtered]);
+  const money = (value: number | null | undefined) => (value === undefined ? PENDING : orDash(value, (amount) => formatMoneyCompact(amount, currency)));
 
   const clear = () => {
     setQuery("");
@@ -105,8 +126,17 @@ export function ExplorerClient({ packed }: { packed: PackedList }) {
                 Clear {activeFilters} filter{activeFilters === 1 ? "" : "s"}
               </Button>
             ) : null}
+            {list.failed ? (
+              <Button size="sm" variant="secondary" onClick={list.retry}>
+                Load all tokens
+              </Button>
+            ) : null}
             <Badge tone="outline" size="sm" mono>
-              {filtered.length} of {tokens.length} shown
+              {!loading
+                ? `${filtered.length} of ${tokens.length} shown`
+                : list.failed
+                  ? `First ${tokens.length} of ${summary.total} · the rest did not load`
+                  : `Loading all ${summary.total} tokens…`}
             </Badge>
           </>
         }
@@ -114,10 +144,13 @@ export function ExplorerClient({ packed }: { packed: PackedList }) {
 
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
         {[
-          { label: "Filtered market cap", value: orDash(stats.cap, (cap) => formatMoneyCompact(cap, currency)) },
-          { label: "24h volume", value: orDash(stats.volume, (volume) => formatMoneyCompact(volume, currency)) },
-          { label: "Pool liquidity", value: orDash(stats.liquidity, (liquidity) => formatMoneyCompact(liquidity, currency)) },
-          { label: "Average score", value: stats.avgScore !== null ? stats.avgScore.toFixed(1) : "—" },
+          { label: "Filtered market cap", value: money(stats.cap) },
+          { label: "24h volume", value: money(stats.volume) },
+          { label: "Pool liquidity", value: money(stats.liquidity) },
+          {
+            label: "Average score",
+            value: stats.avgScore === undefined ? PENDING : stats.avgScore !== null ? stats.avgScore.toFixed(1) : "—",
+          },
         ].map((item) => (
           <Card key={item.label} className="p-3.5">
             <p className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-dim">{item.label}</p>
@@ -206,13 +239,23 @@ export function ExplorerClient({ packed }: { packed: PackedList }) {
         </div>
 
         <TokenTable
-          tokens={filtered}
+          // A search or filter over the first page alone would miss most matches: wait for the full list.
+          tokens={loading && activeFilters > 0 ? [] : filtered}
           symbolCountsFrom={tokens}
-          pageSize={12}
+          sharedSymbolCounts={loading ? seedSymbols : undefined}
+          pageSize={EXPLORER_FIRST_PAGE}
           initialSort="marketCap"
           dense
-          emptyMessage="No tokens match those filters."
-          emptyHint="Clear the search or loosen the filters."
+          emptyMessage={
+            !loading ? "No tokens match those filters." : list.failed ? "The full token list could not be loaded." : "Loading all tokens…"
+          }
+          emptyHint={
+            !loading
+              ? "Clear the search or loosen the filters."
+              : list.failed
+                ? "Search and filters need the full list: use “Load all tokens” to try again."
+                : "Search and filters cover every token once the full list has loaded."
+          }
         />
       </Card>
     </div>

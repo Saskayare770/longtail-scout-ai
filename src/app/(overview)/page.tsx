@@ -7,6 +7,7 @@ import { OverviewClient } from "@/app/overview-client";
 import { getDataSource } from "@/lib/data/resolve";
 import { forListings, forOverview } from "@/lib/data/slim";
 import { packOverview } from "@/lib/data/wire";
+import { listSummary, OVERVIEW_SIGNALS, overviewSeed } from "@/lib/data/list-seed";
 import { solanaChainFromEnv } from "@/lib/data/solana/chain";
 
 export const metadata: Metadata = pageMetadata({
@@ -41,7 +42,7 @@ export default async function OverviewPage() {
   // Read before the slow loads: if the visitor leaves while they run (an aborted prefetch), request APIs called
   // afterwards would throw because the request has already finished.
   const nonce = (await headers()).get("x-nonce") ?? undefined;
-  const { provider } = await getDataSource();
+  const { provider, info } = await getDataSource();
   // Live data only: the simulated dataset never sits next to real chain figures.
   const chain = provider.live ? solanaChainFromEnv() : null;
   const [market, tokens, signals, research, listings, network] = await Promise.all([
@@ -57,6 +58,12 @@ export default async function OverviewPage() {
   // loads above, so it describes the data this page shows rather than the build before it.
   const status = await provider.getStatus();
 
+  // Only the tokens of the cards that do not depend on the visitor's settings travel with the HTML.
+  const seed = overviewSeed(
+    tokens,
+    signals.slice(0, OVERVIEW_SIGNALS).map((signal) => signal.tokenId),
+  );
+
   // Tells search engines the site's name, logo and X account (only once the site has a public address).
   const site = siteUrl();
 
@@ -67,7 +74,9 @@ export default async function OverviewPage() {
       ) : null}
       <OverviewClient
         market={market}
-        packed={packOverview(forOverview(tokens))}
+        source={info.active}
+        seed={packOverview(forOverview(seed))}
+        summary={listSummary(tokens, seed)}
         signals={signals}
         research={research}
         launches={listings ? forListings(listings.slice(0, 4)) : null}

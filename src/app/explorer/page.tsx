@@ -4,6 +4,7 @@ import { ExplorerClient } from "@/app/explorer/explorer-client";
 import { getDataSource } from "@/lib/data/resolve";
 import { forList } from "@/lib/data/slim";
 import { packList } from "@/lib/data/wire";
+import { explorerSeed, listSummary } from "@/lib/data/list-seed";
 
 export const metadata: Metadata = pageMetadata({
   title: "Token Explorer",
@@ -13,6 +14,9 @@ export const metadata: Metadata = pageMetadata({
 });
 
 export default async function ExplorerPage() {
-  const tokens = await (await getDataSource()).provider.getTokens();
-  return <ExplorerClient packed={packList(forList(tokens))} />;
+  const { provider, info } = await getDataSource();
+  const tokens = await provider.getTokens();
+  // Only the first page of the table travels with the HTML; the rest comes from the shared list.
+  const seed = explorerSeed(tokens);
+  return <ExplorerClient source={info.active} seed={packList(forList(seed))} summary={listSummary(tokens, seed)} />;
 }

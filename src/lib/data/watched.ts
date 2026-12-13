@@ -1,6 +1,6 @@
 import { forOverview } from "@/lib/data/slim";
 import { packOverview, type PackedOverview } from "@/lib/data/wire";
-import { symbolCounts, symbolKey } from "@/lib/identity";
+import { sharedSymbolCounts } from "@/lib/data/list-seed";
 import type { DataSourceId, Token } from "@/lib/types";
 
 /**
@@ -43,12 +43,5 @@ export function watchedTokens(tokens: readonly Token[], ids: readonly string[]):
   const wanted = new Set(ids);
   const picked = tokens.filter((token) => wanted.has(token.id));
   // Counted over the whole list, so a saved token is flagged when another listed token shares its symbol.
-  const counts = symbolCounts(tokens);
-  const symbols: Record<string, number> = {};
-  for (const token of picked) {
-    const key = symbolKey(token.symbol);
-    const count = counts.get(key) ?? 0;
-    if (count > 1) symbols[key] = count;
-  }
-  return { packed: packOverview(forOverview(picked)), symbols };
+  return { packed: packOverview(forOverview(picked)), symbols: sharedSymbolCounts(tokens, picked) };
 }

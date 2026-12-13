@@ -2,8 +2,7 @@ import type { Metadata } from "next";
 import { pageMetadata } from "@/lib/seo";
 import { ScannerClient } from "@/app/scanner/scanner-client";
 import { getDataSource } from "@/lib/data/resolve";
-import { forList } from "@/lib/data/slim";
-import { packList } from "@/lib/data/wire";
+import { listSummary } from "@/lib/data/list-seed";
 
 export const metadata: Metadata = pageMetadata({
   title: "Longtail Scanner",
@@ -13,6 +12,8 @@ export const metadata: Metadata = pageMetadata({
 });
 
 export default async function ScannerPage() {
-  const tokens = await (await getDataSource()).provider.getTokens();
-  return <ScannerClient packed={packList(forList(tokens))} />;
+  const { provider, info } = await getDataSource();
+  // Every result depends on the saved scanner settings and score weights, so no tokens travel with the HTML.
+  const tokens = await provider.getTokens();
+  return <ScannerClient source={info.active} summary={listSummary(tokens, [])} />;
 }

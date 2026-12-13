@@ -26,11 +26,16 @@ import {
   orDash,
 } from "@/lib/format";
 import { useScoredTokens } from "@/components/providers/use-scored-tokens";
+import { useTokenList } from "@/components/providers/token-list";
 import { filterLongtail, sectorsIn, unverifiedChecks } from "@/lib/selectors";
 import { FACTOR_META } from "@/lib/score";
 import { cn, compareNullable } from "@/lib/utils";
-import type { Sector } from "@/lib/types";
-import { unpackList, type PackedList } from "@/lib/data/wire";
+import type { DataSourceId, ListToken, Sector } from "@/lib/types";
+import type { ListSummary } from "@/lib/data/list-seed";
+
+const NO_TOKENS: ListToken[] = [];
+/** Shown where a figure waits for the full list (never "—", which means the value is unknown). */
+const PENDING = "…";
 
 type SortMode = "score" | "change24h" | "liquidity" | "ageDays";
 
@@ -52,11 +57,15 @@ function pluralTokens(count: number): string {
   return `${formatInt(count)} token${count === 1 ? "" : "s"}`;
 }
 
-export function ScannerClient({ packed }: { packed: PackedList }) {
-  const baseTokens = useMemo(() => unpackList(packed), [packed]);
-  const tokens = useScoredTokens(baseTokens);
+export function ScannerClient({ source, summary }: { source: DataSourceId; summary: ListSummary }) {
+  // Every result depends on the saved filters and score weights, so the page waits for the full list
+  // (loaded once and shared with the Overview and Explorer) instead of carrying it in its HTML.
+  const list = useTokenList(source);
+  const loading = list.tokens === null;
+  const tokens = useScoredTokens(list.tokens ?? NO_TOKENS);
   const sharedSymbols = useMemo(() => symbolCounts(tokens), [tokens]);
-  const sectors = useMemo(() => sectorsIn(tokens), [tokens]);
+  const sectors = useMemo(() => (loading ? summary.sectors : sectorsIn(tokens)), [loading, summary.sectors, tokens]);
+  const total = loading ? summary.total : tokens.length;
   const { preferences, updateSection } = usePreferences();
   const { push } = useToast();
   const [sort, setSort] = useState<SortMode>("score");
@@ -138,7 +147,7 @@ export function ScannerClient({ packed }: { packed: PackedList }) {
           <>
             <Badge tone="mint" size="sm" mono>
               <ToneDot tone="mint" pulse />
-              {results.length} matches
+              {loading ? `${PENDING} matches` : `${results.length} matches`}
             </Badge>
             <Button size="sm" variant="ghost" onClick={reset}>
               Reset filters
@@ -191,7 +200,7 @@ export function ScannerClient({ packed }: { packed: PackedList }) {
                 />
               </div>
               <p className="num mt-1 text-[9.5px] text-dim">
-                age known for {formatInt(coverage.ageKnown)} of {pluralTokens(tokens.length)}
+                age known for {loading ? PENDING : formatInt(coverage.ageKnown)} of {pluralTokens(total)}
               </p>
             </div>
 
@@ -212,7 +221,7 @@ export function ScannerClient({ packed }: { packed: PackedList }) {
                 />
               </div>
               <p className="num mt-1 text-[9.5px] text-dim">
-                holders known for {formatInt(coverage.holdersKnown)} of {pluralTokens(tokens.length)}
+                holders known for {loading ? PENDING : formatInt(coverage.holdersKnown)} of {pluralTokens(total)}
               </p>
             </div>
 
@@ -281,7 +290,9 @@ export function ScannerClient({ packed }: { packed: PackedList }) {
                 onChange={(value) => updateSection("scanner", { requireVerified: value })}
                 label="Require verified data"
                 description={`Hide tokens whose liquidity, age or holder count is missing. Off: they stay listed and are counted as unverified. ${
-                  coverage.unverifiable === 0
+                  loading
+                    ? ""
+                    : coverage.unverifiable === 0
                     ? "With the current filters this removes no tokens."
                     : filters.requireVerified
                       ? `With the current filters this removes ${pluralTokens(coverage.unverifiable)}.`
@@ -295,13 +306,13 @@ export function ScannerClient({ packed }: { packed: PackedList }) {
             <div className="flex items-center justify-between text-[10px] text-dim">
               <span>Pool covered</span>
               <span className="num font-mono text-muted">
-                {
-                  longtailPool.filter(
-                    (token) => filterLongtail([token], filters).length > 0 && unverifiedChecks(token, filters).length === 0,
-                  ).length
-                }
+                {loading
+                  ? PENDING
+                  : longtailPool.filter(
+                      (token) => filterLongtail([token], filters).length > 0 && unverifiedChecks(token, filters).length === 0,
+                    ).length}
                 /
-                {longtailPool.length} long tail
+                {loading ? PENDING : longtailPool.length} long tail
               </span>
             </div>
           </div>
@@ -311,7 +322,9 @@ export function ScannerClient({ packed }: { packed: PackedList }) {
           <Card>
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3.5 py-2.5">
               <div className="flex items-center gap-2">
-                <span className="text-[11px] text-muted">{results.length} candidates</span>
+                <span className="text-[11px] text-muted">
+                  {loading ? `Loading all ${pluralTokens(summary.total)}…` : `${results.length} candidates`}
+                </span>
                 {unverifiedCount > 0 ? (
                   <span
                     className="text-[11px] text-amber"
@@ -335,7 +348,21 @@ export function ScannerClient({ packed }: { packed: PackedList }) {
               </div>
             </div>
 
-            {results.length === 0 ? (
+            {loading && list.failed ? (
+              <div className="flex flex-col items-center gap-2 py-16 text-center">
+                <p className="text-[12.5px] text-muted">The token list could not be loaded right now.</p>
+                <p className="text-[10.5px] text-dim">Your filters are saved. Try again in a moment.</p>
+                <Button size="sm" variant="secondary" onClick={list.retry}>
+                  Try again
+                </Button>
+              </div>
+            ) : loading ? (
+              <div className="space-y-2 p-3.5" aria-busy="true" aria-label="Loading tokens">
+                {Array.from({ length: 6 }).map((_, index) => (
+                  <div key={index} className="h-14 animate-pulse rounded-lg bg-glass/[0.03]" />
+                ))}
+              </div>
+            ) : results.length === 0 ? (
               <div className="flex flex-col items-center gap-2 py-16 text-center">
                 <p className="text-[12.5px] text-muted">No tokens pass this filter set.</p>
                 <p className="text-[10.5px] text-dim">Lower the score floor or raise the max age.</p>

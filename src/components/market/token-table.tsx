@@ -86,10 +86,13 @@ export function TokenTable({
   emptyMessage = "No tokens match the current filters.",
   emptyHint = DEFAULT_EMPTY_HINT,
   symbolCountsFrom,
+  sharedSymbolCounts,
 }: {
   tokens: TableToken[];
   /** The full list to count shared symbols in (defaults to `tokens`, which may be filtered). */
   symbolCountsFrom?: ReadonlyArray<{ symbol: string }>;
+  /** Counts already made over the full list (a page showing its first screen before the list arrives); wins over `symbolCountsFrom`. */
+  sharedSymbolCounts?: ReadonlyMap<string, number>;
   initialSort?: SortKey;
   pageSize?: number;
   dense?: boolean;
@@ -101,7 +104,10 @@ export function TokenTable({
   const [sortKey, setSortKey] = useState<SortKey>(initialSort);
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [page, setPage] = useState(0);
-  const sharedSymbols = useMemo(() => symbolCounts(symbolCountsFrom ?? tokens), [symbolCountsFrom, tokens]);
+  const sharedSymbols = useMemo(
+    () => sharedSymbolCounts ?? symbolCounts(symbolCountsFrom ?? tokens),
+    [sharedSymbolCounts, symbolCountsFrom, tokens],
+  );
 
   const sorted = useMemo(() => {
     const copy = [...tokens];
