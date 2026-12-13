@@ -39,12 +39,16 @@ export default async function ResearchPage({ searchParams }: { searchParams: Pro
   }
 
   const params = await searchParams;
-  // Only what the picker shows (id, symbol, name, logo, sector) goes to the browser.
+  const requested = requestedTokenIds(params.tokens);
+  if (requested.length === 0) {
+    // Nothing to preselect, so the page needs no token list: the picker loads its own after render.
+    return <ResearchClient mode="live" availability={availability} tokens={[]} prefill={resolvePrefill(params.template, [], [])} />;
+  }
+
   let tokens: ResearchPickerToken[] = pickerList(await provider.getTokens());
 
   // A token page outside the tracked list (e.g. a fresh mint) can still link here: look up the
   // requested ids the list does not have. getToken validates ids before any upstream call.
-  const requested = requestedTokenIds(params.tokens);
   // At most one lookup per page view (each can cost API calls; /research?tokens= is also rate limited in src/proxy.ts).
   const missing = requested.filter((id) => findPickerToken(id, tokens) === null).slice(0, 1);
   // Requested id → the id the token is listed under (a mint may resolve to a CoinGecko coin id).
@@ -78,5 +82,8 @@ export default async function ResearchPage({ searchParams }: { searchParams: Pro
     tokens,
     lookups,
   );
-  return <ResearchClient mode="live" availability={availability} tokens={tokens} prefill={prefill} />;
+  // Only the tokens the form starts with travel with the HTML (about 100 KB less); the picker loads the
+  // whole list after render (GET /api/research/tokens).
+  const start = tokens.filter((token) => prefill.tokenIds.includes(token.id));
+  return <ResearchClient mode="live" availability={availability} tokens={start} prefill={prefill} />;
 }

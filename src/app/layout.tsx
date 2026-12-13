@@ -16,7 +16,8 @@ import { CoinGeckoError } from "@/lib/data/coingecko/client";
 import { getDataSource } from "@/lib/data/resolve";
 import { siteUrl } from "@/lib/site";
 import { OPEN_GRAPH_BASE, SITE_DESCRIPTION, SITE_TITLE, TWITTER_BASE } from "@/lib/seo";
-import type { SourceInfo } from "@/lib/data/source";
+import type { SourceStatus } from "@/lib/data/source";
+import type { DataProvider, MarketTicker } from "@/lib/data/provider";
 
 /**
  * Runs before first paint so a saved light theme never flashes dark and the
@@ -83,29 +84,41 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
+const NO_TICKER: ShellTicker = { solPrice: null, solChange24h: null };
+
+/**
+ * Builds (or reuses) the live list and reports its health for the status labels. Streamed to them after the
+ * first byte: a server that just started needs seconds for the ~3,000-token list, and no page should wait
+ * for it only to draw the top bar. Never rejects (an unreachable source is reported as an error).
+ */
+async function shellStatus(provider: DataProvider, ticker: Promise<unknown>): Promise<SourceStatus> {
+  try {
+    // The SOL quote's age counts towards "delayed", so wait for it too.
+    await Promise.all([provider.getTokens(), ticker]);
+    const status = await provider.getStatus();
+    return { error: null, stale: status.stale, partial: status.partial };
+  } catch (error) {
+    return { error: error instanceof CoinGeckoError ? error.kind : "unavailable", stale: false, partial: false };
+  }
+}
+
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const { provider, info } = await getDataSource();
   // Set by src/proxy.ts in production (CSP); undefined in development.
   const nonce = (await headers()).get("x-nonce") ?? undefined;
-  // Resolved on the server for every request; null when signed out (or the account database is unavailable).
-  const user = await getCurrentUser();
   // The shell (top bar, command palette) must render even if the live source is down;
   // the page itself then shows the error. Nothing is substituted with simulated data.
   // The command palette loads its token list from /api/palette the first time it opens,
   // so the 3,000+ entries no longer ride along with every page.
-  let ticker: ShellTicker = { solPrice: null, solChange24h: null };
-  let source: SourceInfo = info;
-  try {
-    const market = await provider.getMarket();
-    ticker = { solPrice: market.solPrice, solChange24h: market.solChange24h };
-    const status = await provider.getStatus();
-    source = { ...source, stale: status.stale, partial: status.partial };
-  } catch (error) {
-    if (!(error instanceof CoinGeckoError)) throw error;
-    source = { ...info, error: error.kind };
-  }
-  // Display currencies: live rates on live data, the labelled fixed table on the simulated dataset.
-  const fx = await getFxRates(provider.live, ticker.solPrice);
+  // The first byte waits only for the session and the SOL quote (one cached call), together.
+  const tickerLoad: Promise<MarketTicker> = provider.getTicker().catch(() => NO_TICKER);
+  const status = shellStatus(provider, tickerLoad);
+  const [user, { ticker, fx }] = await Promise.all([
+    // Resolved on the server for every request; null when signed out (or the account database is unavailable).
+    getCurrentUser(),
+    // Display currencies: live rates on live data, the labelled fixed table on the simulated dataset.
+    tickerLoad.then(async (ticker) => ({ ticker, fx: await getFxRates(provider.live, ticker.solPrice) })),
+  ]);
   return (
     <html lang="en" data-theme="dark" className={`${inter.variable} ${jetbrains.variable}`} suppressHydrationWarning>
       <head>
@@ -119,7 +132,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <PageViewBeacon />
             <ToastProvider>
               <FxRatesProvider value={fx}>
-                <AppShell ticker={ticker} source={source}>
+                <AppShell ticker={ticker} source={info} status={status}>
                   {children}
                 </AppShell>
               </FxRatesProvider>

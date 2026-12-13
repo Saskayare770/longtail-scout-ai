@@ -14,6 +14,10 @@ export const mockProvider: DataProvider = {
     return MOCK_MARKET;
   },
 
+  async getTicker() {
+    return { solPrice: MOCK_MARKET.solPrice, solChange24h: MOCK_MARKET.solChange24h };
+  },
+
   async getTokens() {
     return TOKENS;
   },

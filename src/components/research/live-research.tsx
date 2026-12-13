@@ -10,7 +10,8 @@ import { useSessionUser } from "@/components/providers/session-provider";
 import { ResearchHistoryProvider, useResearchHistory } from "@/components/providers/research-history-provider";
 import { ResearchComposer, type RunFeedback } from "@/components/research/research-composer";
 import { AiRunCard } from "@/components/research/run-card";
-import type { ResearchPickerToken, ResearchPrefill } from "@/components/research/composer-logic";
+import { withStartTokens, type ResearchPickerToken, type ResearchPrefill } from "@/components/research/composer-logic";
+import { usePickerTokens } from "@/components/research/picker-tokens";
 import { HISTORY_LIMIT, parseError, parseResponse, resolveLanguage, retryAfterHeader } from "@/components/research/run-guard";
 import { DEFAULT_LIMITS } from "@/lib/ai/limits";
 import { AI_TEMPLATES, type AiResearchRequest } from "@/lib/ai/types";
@@ -25,7 +26,7 @@ export interface ResearchAvailability {
 
 interface LiveResearchProps {
   availability: ResearchAvailability;
-  /** Light picker list (empty when research is unavailable). */
+  /** The tokens the form starts with (the picker loads the whole list after render). */
   tokens: ResearchPickerToken[];
   prefill: ResearchPrefill;
 }
@@ -58,7 +59,7 @@ function PendingCard({ label }: { label: string }) {
   );
 }
 
-function LiveResearchBody({ availability, tokens, prefill }: LiveResearchProps) {
+function LiveResearchBody({ availability, tokens: startTokens, prefill }: LiveResearchProps) {
   const { preferences } = usePreferences();
   const { runs, add, clear } = useResearchHistory();
   const user = useSessionUser();
@@ -70,9 +71,12 @@ function LiveResearchBody({ availability, tokens, prefill }: LiveResearchProps) 
   const controllerRef = useRef<AbortController | null>(null);
   const resultsHeadingId = useId();
 
+  const { available, reason } = availability;
+  // AI research runs on live data only, so the picker always lists the live tokens.
+  const pickerList = usePickerTokens(available ? "coingecko" : null);
+  const tokens = useMemo(() => withStartTokens(startTokens, pickerList.items), [startTokens, pickerList.items]);
   const symbolById = useMemo(() => new Map(tokens.map((token) => [token.id, token.symbol])), [tokens]);
   const defaultLanguage = resolveLanguage(preferences.ai.language);
-  const { available, reason } = availability;
 
   // Leaving the page cancels a run that is still waiting.
   useEffect(() => {
@@ -167,6 +171,8 @@ function LiveResearchBody({ availability, tokens, prefill }: LiveResearchProps) 
               // Opening /research with other ?template / ?tokens starts a fresh form.
               key={JSON.stringify(prefill)}
               tokens={tokens}
+              listStatus={pickerList.items ? "ready" : pickerList.failed ? "failed" : "loading"}
+              onRetryList={pickerList.retry}
               prefill={prefill}
               defaultLanguage={defaultLanguage}
               running={pending}

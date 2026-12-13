@@ -1,6 +1,7 @@
 "use client";
 
-import type { SourceInfo } from "@/lib/data/source";
+import type { SourceInfo, SourceStatus } from "@/lib/data/source";
+import { WithSourceStatus } from "@/components/layout/source-status";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -62,7 +63,31 @@ function NavLink({ item, active }: { item: NavItem; active: boolean }) {
 }
 
 /** Desktop sidebar (lg and up). Phones and tablets use the bottom bar in app-shell.tsx instead. */
-export function Sidebar({ source }: { source: SourceInfo }) {
+/** The data status at the foot of the sidebar; `source` is null while the live data is still being checked. */
+function SourceStatusBox({ live, source, liveAvailable }: { live: boolean; source: SourceInfo | null; liveAvailable: boolean }) {
+  const view = !live
+    ? { dot: "bg-amber text-amber", label: "Simulation mode", detail: liveAvailable ? "Demo dataset · switch to live from the banner" : "Demo dataset · live data not configured" }
+    : !source
+      ? { dot: "bg-dim text-dim", label: "Checking live data", detail: "Solana market and on-chain data" }
+      : source.error
+        ? { dot: "bg-rose text-rose", label: "Live data unavailable", detail: "Data source unreachable · retrying on next load" }
+        : source.stale
+          ? { dot: "bg-amber text-amber", label: "Live data delayed", detail: "Last refresh failed · showing data up to 15 min old" }
+          : source.partial
+            ? { dot: "bg-amber text-amber", label: "Live data partial", detail: "Some sources still loading · sectors or liquidity may be incomplete" }
+            : { dot: "bg-mint text-mint", label: "Live data", detail: "Solana market and on-chain data" };
+  return (
+    <div className="mt-2 rounded-lg border border-line bg-panel/60 px-2.5 py-2">
+      <div className="flex items-center gap-1.5">
+        <span className={cn("size-1.5 animate-[pulse-dot_2s_ease-in-out_infinite] rounded-full", view.dot)} />
+        <span className="text-[10px] font-medium text-ink">{view.label}</span>
+      </div>
+      <p className="mt-0.5 text-[10px] leading-relaxed text-dim">{view.detail}</p>
+    </div>
+  );
+}
+
+export function Sidebar({ source, status }: { source: SourceInfo; status: Promise<SourceStatus> }) {
   const live = source.active === "coingecko";
   const pathname = usePathname();
   const isActive = (href: string) => isNavActive(pathname, href);
@@ -143,46 +168,9 @@ export function Sidebar({ source }: { source: SourceInfo }) {
         {NAV_SECONDARY.map((item) => (
           <NavLink key={item.href} item={item} active={isActive(item.href)} />
         ))}
-        <div className="mt-2 rounded-lg border border-line bg-panel/60 px-2.5 py-2">
-          <div className="flex items-center gap-1.5">
-            <span
-              className={cn(
-                "size-1.5 animate-[pulse-dot_2s_ease-in-out_infinite] rounded-full",
-                live
-                  ? source.error
-                    ? "bg-rose text-rose"
-                    : source.stale || source.partial
-                      ? "bg-amber text-amber"
-                      : "bg-mint text-mint"
-                  : "bg-amber text-amber",
-              )}
-            />
-            <span className="text-[10px] font-medium text-ink">
-              {live
-                ? source.error
-                  ? "Live data unavailable"
-                  : source.stale
-                    ? "Live data delayed"
-                    : source.partial
-                      ? "Live data partial"
-                      : "Live data"
-                : "Simulation mode"}
-            </span>
-          </div>
-          <p className="mt-0.5 text-[10px] leading-relaxed text-dim">
-            {live
-              ? source.error
-                ? "Data source unreachable · retrying on next load"
-                : source.stale
-                  ? "Last refresh failed · showing data up to 15 min old"
-                  : source.partial
-                    ? "Some sources still loading · sectors or liquidity may be incomplete"
-                    : "Solana market and on-chain data"
-              : source.liveAvailable
-                ? "Demo dataset · switch to live from the banner"
-                : "Demo dataset · live data not configured"}
-          </p>
-        </div>
+        <WithSourceStatus source={source} status={status}>
+          {(resolved) => <SourceStatusBox live={live} source={resolved} liveAvailable={source.liveAvailable} />}
+        </WithSourceStatus>
       </div>
     </aside>
   );

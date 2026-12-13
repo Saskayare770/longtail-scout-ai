@@ -50,7 +50,7 @@ import {
   snapshotFromDexPair,
   type DexPair,
 } from "@/lib/data/dexscreener/normalize";
-import type { DataProvider, DataStatus, TokenIdCheck } from "@/lib/data/provider";
+import type { DataProvider, DataStatus, MarketTicker, TokenIdCheck } from "@/lib/data/provider";
 import type { SolanaChain } from "@/lib/data/solana/chain";
 import { withChainRisk, withChainSnapshot } from "@/lib/data/solana/apply";
 import { daysSince } from "@/lib/data/facts/parse";
@@ -1371,26 +1371,44 @@ async function loadTrades(client: CoinGeckoClient, dex: DexScreenerClient, chain
 
 // ---------------------------------------------------------------- market
 
+/** The SOL quote (cached TTL.solPrice); null when it could not be read. */
+function solQuote(client: CoinGeckoClient) {
+  return optional(
+    client.get<{ solana?: { usd?: unknown; usd_24h_change?: unknown } }>(
+      "/simple/price",
+      { ids: "solana", vs_currencies: "usd", include_24hr_change: true },
+      { revalidateSeconds: TTL.solPrice },
+    ),
+  );
+}
+
+function tickerOf(quote: Awaited<ReturnType<typeof solQuote>>): MarketTicker {
+  // An old SOL quote (expired cache entry whose refresh failed) makes the shell say "delayed".
+  const observed = oldestObserved([quote]);
+  solPriceStale = observed !== null && Date.now() - observed > SOL_PRICE_STALE_MS;
+  const price = quote?.data.solana?.usd;
+  const change = quote?.data.solana?.usd_24h_change;
+  return {
+    solPrice: typeof price === "number" && Number.isFinite(price) ? price : null,
+    solChange24h: typeof change === "number" && Number.isFinite(change) ? change : null,
+  };
+}
+
+/** The top bar's quote on its own, so a page's first byte never waits for the ~3,000-token list. */
+async function loadTicker(client: CoinGeckoClient): Promise<MarketTicker> {
+  return tickerOf(await solQuote(client));
+}
+
 async function loadMarket(client: CoinGeckoClient): Promise<MarketSnapshot> {
   const [tokens, solPrice, daily, hourly] = await Promise.all([
     loadUniverse(client),
-    optional(
-      client.get<{ solana?: { usd?: unknown; usd_24h_change?: unknown } }>(
-        "/simple/price",
-        { ids: "solana", vs_currencies: "usd", include_24hr_change: true },
-        { revalidateSeconds: TTL.solPrice },
-      ),
-    ),
+    solQuote(client),
     optional(client.get<unknown>("/coins/solana/market_chart", { vs_currency: "usd", days: 90, interval: "daily" }, { revalidateSeconds: TTL.solChartDaily })),
     optional(client.get<unknown>("/coins/solana/market_chart", { vs_currency: "usd", days: 7 }, { revalidateSeconds: TTL.solChartHourly })),
   ]);
   const dailyPoints = marketChartPoints(daily?.data, "day");
   const hourlyPoints = marketChartPoints(hourly?.data, "hour");
-  // An old SOL quote (expired cache entry whose refresh failed) makes the shell say "delayed".
-  const solObserved = oldestObserved([solPrice]);
-  solPriceStale = solObserved !== null && Date.now() - solObserved > SOL_PRICE_STALE_MS;
-  const price = solPrice?.data.solana?.usd;
-  const change = solPrice?.data.solana?.usd_24h_change;
+  const ticker = tickerOf(solPrice);
   const avg = averageScore(tokens);
   const heat = longtailHeat(tokens.map((token) => token.metrics));
   return {
@@ -1399,8 +1417,8 @@ async function loadMarket(client: CoinGeckoClient): Promise<MarketSnapshot> {
     volume24h: sumKnown(tokens.map((token) => token.metrics.volume24h)),
     change24h: null,
     change7d: null,
-    solPrice: typeof price === "number" && Number.isFinite(price) ? price : null,
-    solChange24h: typeof change === "number" && Number.isFinite(change) ? change : null,
+    solPrice: ticker.solPrice,
+    solChange24h: ticker.solChange24h,
     solDominance: null,
     longtailHeat: heat?.value ?? null,
     heat,
@@ -1432,6 +1450,7 @@ export function createCoinGeckoProvider(
     label: "Live market data",
     live: true,
     getMarket: () => loadMarket(client),
+    getTicker: () => loadTicker(client),
     getTokens: () => loadUniverse(client),
     getToken: (slug) => loadTokenDetail(client, dex, chain, slug),
     getSignals: async () => signalsFrom(await loadUniverse(client)),

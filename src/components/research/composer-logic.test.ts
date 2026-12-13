@@ -4,6 +4,8 @@ import {
   findPickerToken,
   isMintAddress,
   listedIdFor,
+  pickerListUrl,
+  withStartTokens,
   mayBeMint,
   pickerList,
   requestedTokenIds,
@@ -63,6 +65,18 @@ describe("searchPickerTokens", () => {
     const listedByMint = PICKER_TOKENS.find((token) => isMintAddress(token.id))!.id;
     expect(listedIdFor(PICKER_TOKENS, listedByMint)).toBe(listedByMint);
     expect(listedIdFor(PICKER_TOKENS, "So11111111111111111111111111111111111111112", mints)).toBeNull();
+    // Before the picker's own list arrives, the mint list alone finds the coin.
+    expect(listedIdFor([], mint, mints)).toBe("zeta-test");
+  });
+
+  it("starts the picker with the page's tokens and switches to the whole list once it arrives", () => {
+    const [zeta, omega] = PICKER_TOKENS;
+    const lookedUp = { id: "FreshMint1111111111111111111111111111111111", symbol: "NEW", name: "Fresh", image: null, sector: "Meme" as const };
+    expect(withStartTokens([zeta], null)).toEqual([zeta]);
+    expect(withStartTokens([zeta], PICKER_TOKENS)).toBe(PICKER_TOKENS);
+    // A token looked up outside the tracked list stays, ahead of the list.
+    expect(withStartTokens([lookedUp, omega], PICKER_TOKENS)).toEqual([lookedUp, ...PICKER_TOKENS]);
+    expect(pickerListUrl("coingecko")).toBe("/api/research/tokens?source=coingecko");
   });
 
   it("respects the result limit", () => {

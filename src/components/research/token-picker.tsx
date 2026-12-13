@@ -11,13 +11,19 @@ import {
   searchPickerTokens,
   type ResearchPickerToken,
 } from "@/components/research/composer-logic";
+import { Button } from "@/components/ui/button";
 import { shortAddress } from "@/lib/format";
 import { SECTOR_ACCENT } from "@/lib/score";
 import type { DataSourceId, PaletteToken } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+/** "loading" until the picker's whole list has arrived after the page's first screen; "failed" if it could not. */
+export type PickerListStatus = "loading" | "ready" | "failed";
+
 interface TokenPickerProps {
   tokens: readonly ResearchPickerToken[];
+  listStatus?: PickerListStatus;
+  onRetryList?: () => void;
   /** Selected token ids, in order. */
   selected: readonly string[];
   /** The template's maximum; with 1, picking another token replaces the current one. */
@@ -49,7 +55,18 @@ function mintsOf(list: readonly PaletteToken[]): Map<string, string> {
  * adds, Escape clears the search, Backspace on an empty search removes the last
  * chip. The list is in the page flow (not a popover), so a card never clips it.
  */
-export function TokenPicker({ tokens, selected, max, onAdd, onRemove, disabled, describedBy, source }: TokenPickerProps) {
+export function TokenPicker({
+  tokens,
+  listStatus = "ready",
+  onRetryList,
+  selected,
+  max,
+  onAdd,
+  onRemove,
+  disabled,
+  describedBy,
+  source,
+}: TokenPickerProps) {
   const field = useFieldLabel();
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -72,7 +89,9 @@ export function TokenPicker({ tokens, selected, max, onAdd, onRemove, disabled, 
   const latestQuery = useRef("");
 
   const byId = useMemo(() => new Map(tokens.map((token) => [token.id, token])), [tokens]);
-  const unlisted = selected.filter((id) => !byId.has(id));
+  // Listed by the picker's list or, before it arrives, by the mint list (a picked address of a listed coin).
+  const unlisted = selected.filter((id) => !byId.has(id) && !identities?.has(id));
+  const listReady = listStatus === "ready";
   const results = useMemo(() => searchPickerTokens(tokens, query, 8, mints), [tokens, query, mints]);
   const addressQuery = mayBeMint(query);
   const address = isMintAddress(query) ? query.trim() : null;
@@ -299,6 +318,19 @@ export function TokenPicker({ tokens, selected, max, onAdd, onRemove, disabled, 
         <p className="mt-1 px-1 text-[10.5px] text-rose">
           Only one token outside the tracked list can be researched per run: remove {shortAddress(unlisted[0] ?? "")} first.
         </p>
+      ) : searching && results.length === 0 && !address && !listReady ? (
+        listStatus === "failed" ? (
+          <p className="mt-1 flex flex-wrap items-center gap-2 px-1 text-[10.5px] text-dim">
+            Token search could not load right now; a pasted mint address still works.
+            {onRetryList ? (
+              <Button type="button" size="xs" variant="ghost" onClick={onRetryList}>
+                Try again
+              </Button>
+            ) : null}
+          </p>
+        ) : (
+          <p className="mt-1 px-1 text-[10.5px] text-dim">Loading the token list…</p>
+        )
       ) : searching && results.length === 0 ? (
         <p className="mt-1 px-1 text-[10.5px] text-dim">
           {address
@@ -306,7 +338,7 @@ export function TokenPicker({ tokens, selected, max, onAdd, onRemove, disabled, 
             : `No tracked token matches “${query.trim()}”${addressQuery && mintsWanted && !mints ? " yet: still loading mint addresses…" : "."}`}
         </p>
       ) : null}
-      {unlisted.length > 0 ? (
+      {unlisted.length > 0 && listReady ? (
         <p className="mt-1 px-1 text-[10.5px] text-dim">
           {unlisted.map(shortAddress).join(", ")} {unlisted.length === 1 ? "is" : "are"} not in the tracked list: looked up when the run starts.
         </p>

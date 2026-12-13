@@ -7,7 +7,8 @@ import { Sidebar } from "@/components/layout/sidebar";
 import { BottomNav, BOTTOM_NAV_SPACE } from "@/components/layout/bottom-nav";
 import { CommandPalette } from "@/components/layout/command-palette";
 import { DemoBanner } from "@/components/layout/demo-banner";
-import type { SourceInfo } from "@/lib/data/source";
+import type { SourceInfo, SourceStatus } from "@/lib/data/source";
+import { WithSourceStatus } from "@/components/layout/source-status";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { useAlertsFeed } from "@/components/alerts/alerts-feed";
 import { useSessionUser } from "@/components/providers/session-provider";
@@ -42,15 +43,35 @@ export interface ShellTicker {
   solChange24h: number | null;
 }
 
+/** The status label: null while the live data is still being checked (never plain "Live" before it is known). */
+function statusView(live: boolean, source: SourceInfo | null): { label: string; title: string; dot: string } {
+  if (!live) return { label: "Simulated", title: "Simulated demo dataset", dot: "bg-amber text-amber" };
+  if (!source) return { label: "Live · checking", title: "Checking the live data", dot: "bg-dim text-dim" };
+  return source.error
+    ? { label: "Live · error", title: "Live data is unavailable right now", dot: "bg-rose text-rose" }
+    : source.stale
+      ? {
+          label: "Live · delayed",
+          title: "Live data is delayed: the last refresh failed, showing data up to 15 minutes old",
+          dot: "bg-amber text-amber",
+        }
+      : source.partial
+        ? { label: "Live · partial", title: "Live data is partial: some sources are still loading", dot: "bg-amber text-amber" }
+        : { label: "Live", title: "Live market data", dot: "bg-mint text-mint" };
+}
+
 export function AppShell({
   children,
   ticker,
   source,
+  status,
 }: {
   children: React.ReactNode;
   ticker: ShellTicker;
   /** Resolved on the server: the source actually serving this request. */
   source: SourceInfo;
+  /** The live data's health, streamed after the first byte (see WithSourceStatus). */
+  status: Promise<SourceStatus>;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -96,20 +117,6 @@ export function AppShell({
     sub: isTokenDetail ? "Full profile, price chart, score breakdown and risk" : "Solana long-tail intelligence",
   };
 
-  const status = live
-    ? source.error
-      ? { label: "Live · error", title: "Live data is unavailable right now", dot: "bg-rose text-rose" }
-      : source.stale
-        ? {
-            label: "Live · delayed",
-            title: "Live data is delayed: the last refresh failed, showing data up to 15 minutes old",
-            dot: "bg-amber text-amber",
-          }
-        : source.partial
-          ? { label: "Live · partial", title: "Live data is partial: some sources are still loading", dot: "bg-amber text-amber" }
-          : { label: "Live", title: "Live market data", dot: "bg-mint text-mint" }
-    : { label: "Simulated", title: "Simulated demo dataset", dot: "bg-amber text-amber" };
-
   return (
     <div className="app-bg flex min-h-screen">
       {/* First focusable element: lets keyboard users jump past the sidebar and top bar. Hidden until focused. */}
@@ -120,7 +127,7 @@ export function AppShell({
         Skip to content
       </a>
       <div className="sticky top-0 hidden h-screen lg:block">
-        <Sidebar source={source} />
+        <Sidebar source={source} status={status} />
       </div>
 
       <div className={cn("flex min-w-0 flex-1 flex-col", BOTTOM_NAV_SPACE)}>
@@ -133,14 +140,21 @@ export function AppShell({
                   Data status below lg, where the badge on the right and the sidebar are hidden, so phones also see
                   delayed / partial / error. A label, not a control: the top bar's only action is the watchlist star.
                 */}
-                <span
-                  title={status.title}
-                  className="flex shrink-0 items-center gap-1 rounded-md border border-line bg-panel/70 px-1.5 py-0.5 lg:hidden"
-                >
-                  <span className={cn("size-1.5 rounded-full", status.dot)} aria-hidden />
-                  <span className="whitespace-nowrap text-[9.5px] font-medium leading-none text-muted">{status.label}</span>
-                  <span className="sr-only">: {status.title}</span>
-                </span>
+                <WithSourceStatus source={source} status={status}>
+                  {(resolved) => {
+                    const view = statusView(live, resolved);
+                    return (
+                      <span
+                        title={view.title}
+                        className="flex shrink-0 items-center gap-1 rounded-md border border-line bg-panel/70 px-1.5 py-0.5 lg:hidden"
+                      >
+                        <span className={cn("size-1.5 rounded-full", view.dot)} aria-hidden />
+                        <span className="whitespace-nowrap text-[9.5px] font-medium leading-none text-muted">{view.label}</span>
+                        <span className="sr-only">: {view.title}</span>
+                      </span>
+                    );
+                  }}
+                </WithSourceStatus>
               </div>
               <p className="hidden truncate text-[11px] text-dim lg:block">{meta.sub}</p>
             </div>
@@ -199,13 +213,20 @@ export function AppShell({
                 ) : null}
               </Link>
 
-              <span
-                title={status.title}
-                className="hidden items-center gap-1.5 rounded-lg border border-line bg-panel/70 px-2 py-1 lg:flex"
-              >
-                <span className={cn("size-1.5 animate-[pulse-dot_2s_ease-in-out_infinite] rounded-full", status.dot)} aria-hidden />
-                <span className="text-[10px] font-medium text-muted">{status.label}</span>
-              </span>
+              <WithSourceStatus source={source} status={status}>
+                {(resolved) => {
+                  const view = statusView(live, resolved);
+                  return (
+                    <span
+                      title={view.title}
+                      className="hidden items-center gap-1.5 rounded-lg border border-line bg-panel/70 px-2 py-1 lg:flex"
+                    >
+                      <span className={cn("size-1.5 animate-[pulse-dot_2s_ease-in-out_infinite] rounded-full", view.dot)} aria-hidden />
+                      <span className="text-[10px] font-medium text-muted">{view.label}</span>
+                    </span>
+                  );
+                }}
+              </WithSourceStatus>
             </div>
           </div>
         </header>

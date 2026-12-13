@@ -6,7 +6,7 @@ import { Badge, ToneDot } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/controls";
 import { SegmentedControl } from "@/components/ui/segmented";
-import { TokenPicker } from "@/components/research/token-picker";
+import { TokenPicker, type PickerListStatus } from "@/components/research/token-picker";
 import {
   LANGUAGE_OPTIONS,
   TEMPLATE_ORDER,
@@ -48,6 +48,9 @@ function ElapsedSeconds({ since }: { since: number }) {
 
 interface ResearchComposerProps {
   tokens: readonly ResearchPickerToken[];
+  /** Whether the picker's whole list has arrived (it loads after the page's first screen). */
+  listStatus?: PickerListStatus;
+  onRetryList?: () => void;
   prefill: ResearchPrefill;
   /** Settings › AI research › default answer language. */
   defaultLanguage: AiLanguage;
@@ -62,6 +65,8 @@ interface ResearchComposerProps {
 
 export function ResearchComposer({
   tokens,
+  listStatus = "ready",
+  onRetryList,
   prefill,
   defaultLanguage,
   running,
@@ -132,6 +137,8 @@ export function ResearchComposer({
           <Field label="Tokens">
             <TokenPicker
               tokens={tokens}
+              listStatus={listStatus}
+              onRetryList={onRetryList}
               selected={selected}
               max={rules.maxTokens}
               onAdd={(id) => setSelected((current) => addSelection(current, id, template))}

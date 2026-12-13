@@ -35,11 +35,16 @@ export interface DataStatus {
  */
 export type TokenIdCheck = "known" | "unknown" | "unverified";
 
+/** The SOL quote the top bar shows. */
+export type MarketTicker = Pick<MarketSnapshot, "solPrice" | "solChange24h">;
+
 export interface DataProvider {
   readonly id: string;
   readonly label: string;
   readonly live: boolean;
   getMarket(): Promise<MarketSnapshot>;
+  /** The top bar's SOL quote: one cached call, never the whole list (null fields when it cannot be read). */
+  getTicker(): Promise<MarketTicker>;
   getTokens(): Promise<Token[]>;
   getToken(slug: string): Promise<Token | null>;
   getSignals(): Promise<Signal[]>;

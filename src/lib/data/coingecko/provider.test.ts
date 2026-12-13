@@ -262,6 +262,15 @@ describe("freshness of the token list", () => {
     expect(market.solPrice).toBe(180);
     expect((await provider.getStatus()).stale).toBe(true);
   });
+
+  it("reads the top bar's SOL quote with one call, without building the token list", async () => {
+    const cg = fakeCoinGecko({ solPriceAt: () => NOW - 11 * 60_000 });
+    const provider = await loadProvider(cg);
+    expect(await provider.getTicker()).toEqual({ solPrice: 180, solChange24h: 1.5 });
+    expect(cg.calls.map((call) => call.path)).toEqual(["/simple/price"]);
+    // An old quote still makes the shell say "delayed".
+    expect((await provider.getStatus()).stale).toBe(true);
+  });
 });
 
 describe("daily maps", () => {

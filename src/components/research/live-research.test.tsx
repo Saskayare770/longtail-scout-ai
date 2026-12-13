@@ -6,11 +6,17 @@ import { makeRun, PICKER_TOKENS } from "@/components/research/test-fixtures";
 
 /** Stands in for POST /api/research; nothing leaves the test. */
 const fetchMock = vi.fn<typeof fetch>();
+/** Stands in for GET /api/research/tokens, the picker list loaded after render. */
+const listMock = vi.fn<typeof fetch>();
 
 beforeEach(() => {
   window.localStorage.clear();
   fetchMock.mockReset();
-  vi.stubGlobal("fetch", fetchMock);
+  listMock.mockReset();
+  listMock.mockImplementation(async () => json({ tokens: PICKER_TOKENS }));
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).startsWith("/api/research/tokens") ? listMock(input, init) : fetchMock(input, init),
+  );
 });
 
 afterEach(() => {
@@ -31,7 +37,7 @@ async function renderLive(available = true) {
     <PreferencesProvider>
       <LiveResearch
         availability={{ available, model: "test-model-1", reason: available ? null : "No AI provider key is configured on the server." }}
-        tokens={available ? PICKER_TOKENS : []}
+        tokens={available ? PICKER_TOKENS.slice(0, 1) : []}
         prefill={available ? { template: "risk_review", tokenIds: ["zeta-test"], unmatched: [] } : EMPTY_PREFILL}
       />
     </PreferencesProvider>,
@@ -101,5 +107,36 @@ describe("LiveResearch", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete history" }));
     expect(screen.queryByText("ZETA trades thin pools relative to its volume.")).toBeNull();
     expect(window.localStorage.getItem("ltsai.research.v1")).toBeNull();
+    // No composer, so no picker list is loaded.
+    expect(listMock).not.toHaveBeenCalled();
+  });
+
+  it("starts with the preselected token and loads the rest of the picker list after render", async () => {
+    let answer: (response: Response) => void = () => undefined;
+    listMock.mockImplementationOnce(() => new Promise<Response>((resolve) => (answer = resolve)));
+    await renderLive();
+    expect(screen.getByText("ZETA")).toBeTruthy();
+    expect(listMock).toHaveBeenCalledWith("/api/research/tokens?source=coingecko", undefined);
+
+    const search = screen.getByRole("combobox");
+    fireEvent.focus(search);
+    fireEvent.change(search, { target: { value: "omega" } });
+    expect(screen.getByText("Loading the token list…")).toBeTruthy();
+
+    answer(json({ tokens: PICKER_TOKENS }));
+    await waitFor(() => expect(screen.getByRole("option", { name: /OMG/ })).toBeTruthy());
+  });
+
+  it("says when the picker list could not load and tries again on request", async () => {
+    listMock.mockImplementationOnce(async () => json({ error: "Token search is unavailable right now." }, 503));
+    await renderLive();
+    const search = screen.getByRole("combobox");
+    fireEvent.focus(search);
+    fireEvent.change(search, { target: { value: "omega" } });
+    await waitFor(() => expect(screen.getByText(/Token search could not load right now/)).toBeTruthy());
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.getByRole("option", { name: /OMG/ })).toBeTruthy());
+    expect(listMock).toHaveBeenCalledTimes(2);
   });
 });

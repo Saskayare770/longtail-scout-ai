@@ -1,6 +1,6 @@
 import { AI_TEMPLATES, type AiLanguage, type AiTemplate } from "@/lib/ai/types";
 import { isAiTemplate } from "@/components/research/run-guard";
-import type { Sector, Token } from "@/lib/types";
+import type { DataSourceId, Sector, Token } from "@/lib/types";
 
 /** Answer languages as offered to the user (the UI chrome itself stays English). */
 export const LANGUAGE_OPTIONS: ReadonlyArray<{ value: AiLanguage; label: string }> = [
@@ -9,6 +9,14 @@ export const LANGUAGE_OPTIONS: ReadonlyArray<{ value: AiLanguage; label: string 
 ];
 
 export const LANGUAGE_LABEL: Record<AiLanguage, string> = { en: "English", so: "Soomaali" };
+
+/**
+ * The picker's whole list (GET /api/research/tokens), loaded after the page's first screen; the page
+ * itself carries only the tokens the form starts with.
+ */
+export function pickerListUrl(source: DataSourceId): string {
+  return `/api/research/tokens?source=${source}`;
+}
 
 /** The few fields the token picker needs; the full token list stays on the server. */
 export interface ResearchPickerToken {
@@ -61,6 +69,20 @@ const MAX_REQUESTED = Math.max(...TEMPLATE_ORDER.map((template) => AI_TEMPLATES[
 
 export function toPickerToken(token: Pick<Token, "id" | "symbol" | "name" | "image" | "sector">): ResearchPickerToken {
   return { id: token.id, symbol: token.symbol, name: token.name, image: token.image, sector: token.sector };
+}
+
+/**
+ * The picker's list in the browser: the tokens the page started with until the whole list arrives, then the
+ * whole list, led by any starting token it lacks (one looked up outside the tracked list).
+ */
+export function withStartTokens(
+  start: readonly ResearchPickerToken[],
+  loaded: readonly ResearchPickerToken[] | null,
+): readonly ResearchPickerToken[] {
+  if (!loaded) return start;
+  const ids = new Set(loaded.map((token) => token.id));
+  const missing = start.filter((token) => !ids.has(token.id));
+  return missing.length > 0 ? [...missing, ...loaded] : loaded;
 }
 
 /** Picker entries in the given order, one per id. */
@@ -140,13 +162,15 @@ export function selectionProblem(template: AiTemplate, count: number): string | 
 
 /**
  * The listed token a full address belongs to: one listed by that id (on-chain
- * tokens use their mint as id) or a coin with that mint (`mints`: id → mint).
+ * tokens use their mint as id) or a coin with that mint (`mints`: id → mint of
+ * every listed coin, so the picker's own list need not have arrived yet).
  * Null when none is, or the mints are not loaded.
  */
 export function listedIdFor(list: readonly ResearchPickerToken[], address: string, mints?: ReadonlyMap<string, string>): string | null {
   if (list.some((token) => token.id === address)) return address;
   if (!mints) return null;
-  return list.find((token) => mints.get(token.id) === address)?.id ?? null;
+  for (const [id, mint] of mints) if (mint === address) return id;
+  return null;
 }
 
 /** Plain words for the requested tokens that were not selected, one sentence per reason. */
