@@ -12,8 +12,8 @@ import { ScoreRadar } from "@/components/charts/score-radar";
 import { TokenMark, ScorePill, factorColor, gradeHint, changeTone } from "@/components/market/token-mark";
 import { WatchStar } from "@/components/market/watch-star";
 import { MintLine } from "@/components/market/token-identity";
-import { sameSymbolIn, tokenizedAsset, tokenMarketCapNote, TOKENIZED_KIND_LABEL, type SameSymbolToken } from "@/lib/identity";
-import { usePaletteTokens } from "@/components/layout/palette-tokens";
+import { tokenizedAsset, tokenMarketCapNote, TOKENIZED_KIND_LABEL } from "@/lib/identity";
+import { useTokenList } from "@/components/providers/token-list";
 import { OnchainCard } from "@/components/market/onchain-card";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
@@ -33,7 +33,7 @@ import {
   orDash,
   shortAddress,
 } from "@/lib/format";
-import { priceSeries } from "@/lib/selectors";
+import { listContext, priceSeries, type ListContext } from "@/lib/selectors";
 import { cn } from "@/lib/utils";
 import type {
   ChartGranularity,
@@ -42,7 +42,6 @@ import type {
   LargestAccounts,
   ListToken,
   ResearchRun,
-  Sector,
   Token,
   Trade,
   TokenProfile,
@@ -83,32 +82,22 @@ const METRIC_GRID = (token: Token, currency: Currency) => [
 
 export function TokenDetailClient({
   token: baseToken,
-  peers,
-  rank,
-  sectorSize,
-  rankSector,
+  context: serverContext,
+  listSource,
   research,
   trades,
   holders = null,
   ai = null,
-  sameSymbol: listedSameSymbol = [],
-  listSource = null,
 }: {
   token: Token;
   /**
-   * Other listed tokens with the same symbol (a few), so the page can warn and link them. Null when the
-   * server had no list at hand: they are then looked up in the palette's list from `listSource`.
+   * The token's sector rank, a few sector peers and the other listed tokens with its symbol, from the list
+   * the server had at hand. Null when it had none: the browser then works them out from the shared list
+   * (GET /api/tokens, the one the Overview, Explorer and Scanner use) of `listSource`.
    */
-  sameSymbol?: SameSymbolToken[] | null;
-  /** The data source whose palette list to search when `sameSymbol` is null. */
-  listSource?: DataSourceId | null;
-  /** A few sector peers (not the whole sector). */
-  peers: ListToken[];
-  /** Rank by market cap within the sector (0 = not in the tracked list, null = the list was not at hand). */
-  rank: number | null;
-  sectorSize: number;
-  /** The sector the rank was computed in (the tracked list's view of this token). */
-  rankSector: Sector;
+  context: ListContext<ListToken> | null;
+  /** The data source this page was rendered with. */
+  listSource: DataSourceId;
   research: ResearchRun | null;
   trades: Trade[];
   /** Live data only: the largest token accounts from the Solana RPC, when it could read them. */
@@ -118,12 +107,16 @@ export function TokenDetailClient({
   ai?: { available: boolean; reason: string | null } | null;
 }) {
   const token = useScoredToken(baseToken);
-  // Without the server's list, the shared-symbol warning comes from the palette's cached list instead.
-  const paletteTokens = usePaletteTokens(listedSameSymbol === null ? listSource : null);
-  const sameSymbol = useMemo(
-    () => listedSameSymbol ?? (paletteTokens ? sameSymbolIn(paletteTokens, baseToken) : []),
-    [listedSameSymbol, paletteTokens, baseToken],
+  // Without the server's list, the rank, peers and shared symbols come from the browser's shared list.
+  const sharedList = useTokenList(serverContext ? null : listSource);
+  const context = useMemo(
+    () => serverContext ?? (sharedList.tokens ? listContext(sharedList.tokens, baseToken) : null),
+    [serverContext, sharedList.tokens, baseToken],
   );
+  const contextPending = context === null && !sharedList.failed;
+  const rankSector = context?.sector ?? baseToken.sector;
+  const peers = context?.peers ?? [];
+  const sameSymbol = context?.sameSymbol ?? [];
   const { preferences, updateSection } = usePreferences();
   const { has, add, remove } = useWatchlist();
   const { push } = useToast();
@@ -230,13 +223,17 @@ export function TokenDetailClient({
                   {token.source === "mock" ? "listed" : "main pool since"} {formatDate(token.listedAt)}
                 </span>
               ) : null}
-              {rank === null ? null : rank > 0 ? (
-                <span>
-                  rank #{rank} of {sectorSize} in {rankSector}
-                </span>
-              ) : (
-                <span>not in the tracked list</span>
-              )}
+              {context ? (
+                context.rank > 0 ? (
+                  <span>
+                    rank #{context.rank} of {context.sectorSize} in {rankSector}
+                  </span>
+                ) : (
+                  <span>not in the tracked list</span>
+                )
+              ) : contextPending ? (
+                <span aria-busy="true">rank …</span>
+              ) : null}
               <span>
                 {token.source === "mock"
                   ? "data simulated"
@@ -699,8 +696,17 @@ export function TokenDetailClient({
                 title="Sector peers"
                 hint={rankSector === "Other" ? "More tokens in Other" : `Other ${rankSector} tokens`}
               />
-              {peers.every((peer) => peer.id === token.id) ? (
-                <p className="mt-2 text-[10.5px] leading-snug text-dim">Sector peers are not available right now.</p>
+              {contextPending ? (
+                <p className="mt-2 text-[10.5px] leading-snug text-dim" aria-busy="true">
+                  Loading sector peers…
+                </p>
+              ) : context === null ? (
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <p className="text-[10.5px] leading-snug text-dim">Sector peers could not be loaded right now.</p>
+                  <Button size="sm" variant="secondary" onClick={sharedList.retry}>
+                    Try again
+                  </Button>
+                </div>
               ) : null}
               <ul className="mt-2 divide-y divide-line/60">
                 {peers

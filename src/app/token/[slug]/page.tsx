@@ -5,10 +5,8 @@ import { TokenDetailClient } from "@/app/token/[slug]/token-detail-client";
 import { researchAvailability } from "@/lib/ai/service";
 import { getDataSource } from "@/lib/data/resolve";
 import { forList } from "@/lib/data/slim";
-import { sameSymbolIn } from "@/lib/identity";
+import { listContext } from "@/lib/selectors";
 import { solanaChainFromEnv } from "@/lib/data/solana/chain";
-import { compareNullable } from "@/lib/utils";
-import type { Token } from "@/lib/types";
 
 /**
  * Set explicitly (the host default may be lower). The provider keeps each
@@ -63,10 +61,11 @@ export default async function TokenPage({ params }: TokenPageProps) {
 
   if (!token) notFound();
 
-  // Peers, rank and the shared-symbol warning come from the list this server already built. A token page
+  // Rank, peers and the shared-symbol warning come from the list this server already built. A token page
   // never builds the ~3,000-token list itself (about a second of CPU; crawlers open many token pages):
-  // without one, peers and rank are left out and the browser finds the shared symbols in the palette list.
+  // without one, the browser works them out from the shared list (GET /api/tokens) after render.
   const tokens = provider.peekTokens();
+  const context = tokens ? listContext(tokens, token) : null;
 
   // Needs the mint account's supply, so it starts once the token is known. Live data only.
   // Not awaited: the 404 is decided above, so streaming this part cannot turn a missing token into a 200.
@@ -74,37 +73,17 @@ export default async function TokenPage({ params }: TokenPageProps) {
   const holders =
     chain?.largestAccountsEnabled && token.onchain ? optionalWithin(chain.largestAccounts(token.onchain), HOLDERS_WAIT_MS) : null;
 
-  // The same token may be listed under its CoinGecko id while this page was opened by mint (or vice versa).
-  const isSelf = (item: Token) =>
-    item.id === token.id ||
-    (token.mint !== "" && item.mint === token.mint) ||
-    (token.coingeckoId !== null && item.coingeckoId === token.coingeckoId);
-  const list = tokens ?? [];
-  const sector = list.find(isSelf)?.sector ?? token.sector;
-  // Rank within the sector by market cap; only a handful of peers go to the browser.
-  const sameSector = list
-    .filter((item) => item.sector === sector)
-    .sort((a, b) => compareNullable(a.metrics.marketCap, b.metrics.marketCap));
-  const rank = sameSector.findIndex(isSelf) + 1;
-  const peers = sameSector.filter((item) => !isSelf(item)).slice(0, 8);
-  // Other listed tokens with this symbol: symbols are not unique, mints are. Null: the browser looks them up.
-  const sameSymbol = tokens
-    ? sameSymbolIn(tokens, token, (a, b) => compareNullable(a.metrics.marketCap, b.metrics.marketCap))
-    : null;
   const research = runs.find((run) => run.status === "complete" && run.tokens.includes(token.id)) ?? null;
 
   return (
     <TokenDetailClient
       token={token}
-      peers={forList(peers)}
-      rank={tokens ? rank : null}
-      sectorSize={sameSector.length}
-      rankSector={sector}
+      // Only a handful of peers go to the browser, as list tokens.
+      context={context ? { ...context, peers: forList(context.peers) } : null}
+      listSource={info.active}
       research={research}
       trades={trades}
       holders={holders}
-      sameSymbol={sameSymbol}
-      listSource={sameSymbol === null ? info.active : null}
       ai={ai ? { available: ai.available, reason: ai.reason } : null}
     />
   );

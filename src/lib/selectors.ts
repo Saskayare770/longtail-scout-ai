@@ -1,4 +1,5 @@
 import type { MarketPoint, Sector, SectorRotation, Token } from "@/lib/types";
+import { sameSymbolIn, type SameSymbolToken } from "@/lib/identity";
 import { compareNullable } from "@/lib/utils";
 
 /** Sum of the known values, or null when none is known. Missing values are skipped, not counted as 0. */
@@ -199,4 +200,49 @@ export function priceSeries(token: Token, points = 40): MarketPoint[] {
       volume: null,
     };
   });
+}
+
+/** A list entry as the token page's list context reads it (full tokens and list tokens both fit). */
+type ContextItem = Pick<Token, "id" | "slug" | "symbol" | "name" | "mint" | "coingeckoId" | "sector"> & {
+  metrics: { marketCap: number | null };
+};
+
+/** A token's place in the tracked list, for its page. */
+export interface ListContext<T> {
+  /** The list's sector for the token (its own when the list does not have it). */
+  sector: Sector;
+  /** Rank by market cap within that sector; 0 when the token is not in the list. */
+  rank: number;
+  sectorSize: number;
+  /** The largest other tokens of the sector (a few, not the whole sector). */
+  peers: T[];
+  /** Other listed tokens with the token's symbol, largest first (symbols are not unique, mints are). */
+  sameSymbol: SameSymbolToken[];
+}
+
+/**
+ * Where `token` stands in `list`: its sector's rank, a few peers and the other tokens sharing its symbol.
+ * The same token may be listed under its CoinGecko id while the page was opened by mint (or the other way
+ * round), so it is matched by id, mint or CoinGecko id. Used by the server (with the list it built) and by
+ * the browser (with the shared list), so both show the same.
+ */
+export function listContext<T extends ContextItem>(
+  list: readonly T[],
+  token: Pick<Token, "id" | "mint" | "coingeckoId" | "symbol" | "sector">,
+  peerCount = 8,
+): ListContext<T> {
+  const isSelf = (item: T) =>
+    item.id === token.id ||
+    (token.mint !== "" && item.mint === token.mint) ||
+    (token.coingeckoId !== null && item.coingeckoId === token.coingeckoId);
+  const byMarketCap = (a: T, b: T) => compareNullable(a.metrics.marketCap, b.metrics.marketCap);
+  const sector = list.find(isSelf)?.sector ?? token.sector;
+  const sameSector = list.filter((item) => item.sector === sector).sort(byMarketCap);
+  return {
+    sector,
+    rank: sameSector.findIndex(isSelf) + 1,
+    sectorSize: sameSector.length,
+    peers: sameSector.filter((item) => !isSelf(item)).slice(0, peerCount),
+    sameSymbol: sameSymbolIn(list, token, byMarketCap),
+  };
 }

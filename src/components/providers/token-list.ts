@@ -34,7 +34,7 @@ export interface TokenListState {
   retry: () => void;
 }
 
-export function useTokenList(source: DataSourceId): TokenListState {
+export function useTokenList(source: DataSourceId | null): TokenListState {
   const { items, failed, retry } = useListState(source);
   return { tokens: items, failed, retry };
 }

@@ -3,6 +3,7 @@ import {
   filterLongtail,
   isPegged,
   largestCoins,
+  listContext,
   MOVER_MIN_LIQUIDITY,
   MOVER_MIN_VOLUME,
   priceSeries,
@@ -355,5 +356,66 @@ describe("missing data in filters and totals", () => {
 
   it("sectorsIn lists each sector once, sorted", () => {
     expect(sectorsIn([{ sector: "Meme" }, { sector: "DeFi" }, { sector: "Meme" }])).toEqual(["DeFi", "Meme"]);
+  });
+});
+
+describe("listContext (a token page's rank, peers and shared symbols)", () => {
+  const item = (id: string, patch: { symbol?: string; sector?: (typeof TOKENS)[number]["sector"]; marketCap?: number | null; mint?: string; coingeckoId?: string | null } = {}) => ({
+    id,
+    slug: id,
+    name: `Name ${id}`,
+    symbol: patch.symbol ?? id.toUpperCase(),
+    mint: patch.mint ?? `Mint${id}`,
+    coingeckoId: patch.coingeckoId === undefined ? id : patch.coingeckoId,
+    sector: patch.sector ?? "Meme",
+    metrics: { marketCap: patch.marketCap === undefined ? 1_000 : patch.marketCap },
+  });
+  const list = [
+    item("small", { marketCap: 10 }),
+    item("big", { marketCap: 9_000 }),
+    item("unknown-cap", { marketCap: null }),
+    item("mid", { marketCap: 500, symbol: "TWIN" }),
+    item("other-twin", { marketCap: 800, symbol: "twin", sector: "DeFi" }),
+    item("defi", { sector: "DeFi" }),
+  ];
+
+  it("ranks by market cap within the list's sector for the token, unknown caps last", () => {
+    const context = listContext(list, { id: "mid", mint: "Mintmid", coingeckoId: "mid", symbol: "TWIN", sector: "Meme" });
+    expect(context.sector).toBe("Meme");
+    expect(context.rank).toBe(2);
+    expect(context.sectorSize).toBe(4);
+    expect(context.peers.map((peer) => peer.id)).toEqual(["big", "small", "unknown-cap"]);
+    expect(context.sameSymbol).toEqual([{ slug: "other-twin", name: "Name other-twin", mint: "Mintother-twin" }]);
+  });
+
+  it("finds the token by mint or CoinGecko id and uses the list's sector", () => {
+    // Opened by mint, with another sector on the page: the list's view wins, so rank, peers and badge agree.
+    const byMint = listContext(list, { id: "Mintdefi", mint: "Mintdefi", coingeckoId: null, symbol: "DEFI", sector: "Other" });
+    expect(byMint.sector).toBe("DeFi");
+    expect(byMint.rank).toBe(1);
+    expect(byMint.peers.map((peer) => peer.id)).toEqual(["other-twin"]);
+    const byCoinId = listContext(list, { id: "SomeMint", mint: "SomeMint", coingeckoId: "big", symbol: "BIG", sector: "Meme" });
+    expect(byCoinId.rank).toBe(1);
+  });
+
+  it("says rank 0 for a token the list does not have, with peers from its own sector", () => {
+    const context = listContext(list, { id: "NewMint", mint: "NewMint", coingeckoId: null, symbol: "NEW", sector: "Meme" }, 2);
+    expect(context.rank).toBe(0);
+    expect(context.sectorSize).toBe(4);
+    expect(context.peers.map((peer) => peer.id)).toEqual(["big", "mid"]);
+    expect(context.sameSymbol).toEqual([]);
+  });
+
+  it("gives the browser's list tokens the same answer as the server's full tokens", () => {
+    const token = TOKENS[3];
+    const server = listContext(TOKENS, token);
+    const browser = listContext(
+      TOKENS.map(({ score, ...rest }) => ({ ...rest, scoredAt: score.scoredAt })),
+      token,
+    );
+    expect(browser.rank).toBe(server.rank);
+    expect(browser.sectorSize).toBe(server.sectorSize);
+    expect(browser.peers.map((peer) => peer.id)).toEqual(server.peers.map((peer) => peer.id));
+    expect(browser.sameSymbol).toEqual(server.sameSymbol);
   });
 });
