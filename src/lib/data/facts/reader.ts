@@ -7,6 +7,9 @@ import { db } from "@/lib/db/client";
  * one database read per server process every READ_EVERY_MS, shared by every
  * request; a failed read keeps the last good map and is tried again after
  * RETRY_MS. Never throws: without a database the lists show "—".
+ *
+ * The memo lives on globalThis: Next loads this module separately for pages and
+ * route handlers, and each copy would otherwise read the table on its own.
  */
 
 const READ_EVERY_MS = 10 * 60_000;
@@ -14,25 +17,35 @@ const RETRY_MS = 2 * 60_000;
 
 export type TokenFactsMap = ReadonlyMap<string, StoredTokenFacts>;
 
-let cached: TokenFactsMap | null = null;
-let readAt = 0;
-let retryAt = 0;
-let inflight: Promise<TokenFactsMap | null> | null = null;
+interface ReaderState {
+  cached: TokenFactsMap | null;
+  readAt: number;
+  retryAt: number;
+  inflight: Promise<TokenFactsMap | null> | null;
+}
+
+const STATE_KEY = Symbol.for("longtail-scout.facts.reader");
+
+function readerState(): ReaderState {
+  const holder = globalThis as unknown as Record<symbol, ReaderState | undefined>;
+  return (holder[STATE_KEY] ??= { cached: null, readAt: 0, retryAt: 0, inflight: null });
+}
 
 export function storedTokenFacts(now: number = Date.now()): Promise<TokenFactsMap | null> {
-  if (cached && now - readAt < READ_EVERY_MS) return Promise.resolve(cached);
-  if (now < retryAt) return Promise.resolve(cached);
-  inflight ??= (async () => {
+  const state = readerState();
+  if (state.cached && now - state.readAt < READ_EVERY_MS) return Promise.resolve(state.cached);
+  if (now < state.retryAt) return Promise.resolve(state.cached);
+  state.inflight ??= (async () => {
     try {
-      cached = await readTokenFacts(await db(), now);
-      readAt = now;
+      state.cached = await readTokenFacts(await db(), now);
+      state.readAt = now;
     } catch (error) {
-      retryAt = now + RETRY_MS;
+      state.retryAt = now + RETRY_MS;
       console.warn("[facts] stored token facts unavailable:", error instanceof Error ? error.name : "unknown");
     } finally {
-      inflight = null;
+      state.inflight = null;
     }
-    return cached;
+    return state.cached;
   })();
-  return inflight;
+  return state.inflight;
 }

@@ -10,7 +10,9 @@ import {
   type CoinGeckoClient,
   type CoinGeckoResult,
   type QueryValue,
+  type RequestOptions,
 } from "@/lib/data/coingecko/client";
+import { createFreshAnswers, type FreshAnswers } from "@/lib/data/fresh-answers";
 import { coinGeckoPausedFor, guardClient } from "@/lib/data/coingecko/guard";
 import {
   coinChartWindows,
@@ -157,6 +159,67 @@ function factsContext(facts: TokenFactsMap | null, id: string, asOf: string): { 
   return { holders: stored?.holders ?? null, ageDays: daysSince(stored?.listedAt ?? null, asOf) };
 }
 
+// ---------------------------------------------------------------- process state
+
+/**
+ * What this provider remembers between requests, kept once per server process on globalThis. Next bundles
+ * the pages and the route handlers separately, so this module is loaded more than once in one process: with
+ * module-level state, an Overview visit built the ~3,000-token list for the page and again for its
+ * /api/tokens request (each copy also read the daily maps on its own), twice the CPU the host bills.
+ */
+interface ProviderState {
+  /** Parsed answers kept while within their cache lifetime (see freshGet). */
+  fresh: FreshAnswers;
+  /** One in-flight run per slow loader (see once). */
+  inflight: Map<string, Promise<unknown>>;
+  mintMapState: DailyState<Record<string, string>>;
+  sectorMapState: DailyState<Record<string, Sector>>;
+  /** The last list build (see universeForRequest). */
+  universeMemo: UniverseMemo | null;
+  /**
+   * Why the list counts as delayed after its last build: "failed" when the build threw or its market pages
+   * stayed old past STALE_GRACE_MS (the cache refresh is failing), "old" when they were old within the grace
+   * (an idle spell: nothing failed yet), null when the build was current.
+   */
+  universeFailure: "failed" | "old" | null;
+  universeRetryAt: number;
+  universeStaleSince: number | null;
+  /** True when the SOL price last shown was older than SOL_PRICE_STALE_MS (see loadMarket). */
+  solPriceStale: boolean;
+  /** When CoinGecko produced the SOL price last shown (epoch ms), if known. */
+  solPriceObservedAt: number | null;
+  /** True when the last SOL quote could not be read at all (the top bar shows "—"). */
+  solQuoteMissing: boolean;
+  listingsMemo: ListingsMemo | null;
+  /** The last New feed rebuild failed (the previous feed, if any, is being served). */
+  listingsFailing: boolean;
+  topCoinsMemo: { at: number; tokens: Token[] } | null;
+}
+
+const STATE_KEY = Symbol.for("longtail-scout.provider.state");
+
+function providerState(): ProviderState {
+  const holder = globalThis as unknown as Record<symbol, ProviderState | undefined>;
+  return (holder[STATE_KEY] ??= {
+    fresh: createFreshAnswers(),
+    inflight: new Map(),
+    mintMapState: dailyState(),
+    sectorMapState: dailyState(),
+    universeMemo: null,
+    universeFailure: null,
+    universeRetryAt: 0,
+    universeStaleSince: null,
+    solPriceStale: false,
+    solPriceObservedAt: null,
+    solQuoteMissing: false,
+    listingsMemo: null,
+    listingsFailing: false,
+    topCoinsMemo: null,
+  });
+}
+
+const shared = providerState();
+
 // ---------------------------------------------------------------- helpers
 
 async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -204,6 +267,22 @@ async function recentAnswer<T>(
   return (await optional(client.get<T>(path, query, { revalidateSeconds: 0 }))) ?? cached;
 }
 
+/**
+ * A cached read answered from this process while the copy is within its cache lifetime, counted from when
+ * CoinGecko produced it: Next's cache would return that same copy, but each read costs a Data Cache round
+ * trip and a JSON parse (see src/lib/data/fresh-answers.ts). For the list build, the New feed and the SOL
+ * quote and charts, whose readers never change the parsed answer.
+ */
+function freshGet<T>(
+  client: CoinGeckoClient,
+  path: string,
+  query: Record<string, QueryValue> | undefined,
+  options: RequestOptions & { revalidateSeconds: number },
+): Promise<CoinGeckoResult<T>> {
+  const key = `${path}?${JSON.stringify(query ?? {})}#${options.revalidateSeconds}`;
+  return shared.fresh.get(key, options.revalidateSeconds * 1_000, () => client.get<T>(path, query, options));
+}
+
 /** Keeps background work alive after the response (hosts like Vercel may otherwise suspend it). */
 function keepAlive(work: Promise<unknown>): void {
   try {
@@ -234,12 +313,11 @@ function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
  * Shares one in-flight run of a slow loader across concurrent requests, so a
  * cold cache triggers a single batch of API calls instead of one per visitor.
  */
-const inflight = new Map<string, Promise<unknown>>();
 function once<T>(key: string, run: () => Promise<T>): Promise<T> {
-  const pending = inflight.get(key) as Promise<T> | undefined;
+  const pending = shared.inflight.get(key) as Promise<T> | undefined;
   if (pending) return pending;
-  const started = run().finally(() => inflight.delete(key));
-  inflight.set(key, started);
+  const started = run().finally(() => shared.inflight.delete(key));
+  shared.inflight.set(key, started);
   return started;
 }
 
@@ -438,9 +516,6 @@ function dailyState<T>(): DailyState<T> {
   return { value: null, complete: false, nextCheckAt: 0, inflight: null };
 }
 
-const mintMapState = dailyState<Record<string, string>>();
-const sectorMapState = dailyState<Record<string, Sector>>();
-
 /** When to try again after a failure: right after the shared CoinGecko pause, otherwise in 30 minutes. */
 function retryDelay(): number {
   const paused = coinGeckoPausedFor();
@@ -485,11 +560,11 @@ function readDaily<T>(
 }
 
 function dailyMintMap(client: CoinGeckoClient, waitMs: number): Promise<Record<string, string> | null> {
-  return readDaily(mintMapState, async () => ({ value: await mintMapLoader(client)(), complete: true }), waitMs, rememberKnown("mintMap"));
+  return readDaily(shared.mintMapState, async () => ({ value: await mintMapLoader(client)(), complete: true }), waitMs, rememberKnown("mintMap"));
 }
 
 function dailySectorMap(client: CoinGeckoClient, waitMs: number): Promise<Record<string, Sector> | null> {
-  return readDaily(sectorMapState, () => buildSectorMap(client), waitMs);
+  return readDaily(shared.sectorMapState, () => buildSectorMap(client), waitMs);
 }
 
 /** Mint → known, for a mint map (built once per map). */
@@ -582,7 +657,8 @@ async function loadTrendingSnapshots(client: CoinGeckoClient): Promise<LiveToken
   const pages = await Promise.all(
     [1, 2].map((page) =>
       optional(
-        client.get<JsonData>(
+        freshGet<JsonData>(
+          client,
           `/onchain/networks/${NETWORK}/trending_pools`,
           { include: "base_token", page },
           { revalidateSeconds: TTL.pools },
@@ -607,7 +683,7 @@ async function loadTokenResources(client: CoinGeckoClient, batches: string[][], 
   await mapLimit(batches, 8, async (addresses) => {
     const response = await within(
       optional(
-        client.get<JsonData>(`/onchain/networks/${NETWORK}/tokens/multi/${addresses.join(",")}`, undefined, {
+        freshGet<JsonData>(client, `/onchain/networks/${NETWORK}/tokens/multi/${addresses.join(",")}`, undefined, {
           revalidateSeconds: TTL.multi,
           timeoutMs: 30_000,
         }),
@@ -628,7 +704,7 @@ async function loadTrendingInfo(client: CoinGeckoClient, addresses: readonly str
   const info = new Map<string, unknown>();
   await mapLimit(addresses, 8, async (address) => {
     const response = await within(
-      optional(client.get<JsonData>(`/onchain/networks/${NETWORK}/tokens/${address}/info`, undefined, { revalidateSeconds: TTL.info })),
+      optional(freshGet<JsonData>(client, `/onchain/networks/${NETWORK}/tokens/${address}/info`, undefined, { revalidateSeconds: TTL.info })),
       deadline - Date.now(),
     );
     if (response) info.set(address, response.data.data);
@@ -695,7 +771,8 @@ async function buildUniverse(client: CoinGeckoClient): Promise<UniverseBuild> {
   const marketPages = Promise.all(
     Array.from({ length: MARKET_PAGES }, (_, index) =>
       optional(
-        client.get<unknown>(
+        freshGet<unknown>(
+          client,
           "/coins/markets",
           {
             vs_currency: "usd",
@@ -781,7 +858,7 @@ async function buildUniverse(client: CoinGeckoClient): Promise<UniverseBuild> {
   const listComplete = pages.every((page) => page !== null);
   return {
     tokens: tokens.sort((a, b) => (b.metrics.volume24h ?? -1) - (a.metrics.volume24h ?? -1)),
-    complete: listComplete && mintMap !== null && sectorMap !== null && sectorMapState.complete,
+    complete: listComplete && mintMap !== null && sectorMap !== null && shared.sectorMapState.complete,
     listComplete,
     observedAt: oldestObserved(pages),
   };
@@ -811,14 +888,6 @@ interface UniverseMemo {
   stale: boolean;
 }
 
-let universeMemo: UniverseMemo | null = null;
-/**
- * Why the list counts as delayed after its last build: "failed" when the build threw or its market pages
- * stayed old past STALE_GRACE_MS (the cache refresh is failing), "old" when they were old within the grace
- * (an idle spell: nothing failed yet), null when the build was current.
- */
-let universeFailure: "failed" | "old" | null = null;
-let universeRetryAt = 0;
 /**
  * A build costs about a second of CPU (the host bills it) and reads market pages that change every 10
  * minutes (TTL.markets), so a complete one is kept for 5: the shown data ages by at most that much more,
@@ -835,7 +904,6 @@ const UNIVERSE_RETRY_MS = 30_000;
  */
 const UNIVERSE_IDLE_RETRY_MS = 15_000;
 const STALE_GRACE_MS = 2 * 60_000;
-let universeStaleSince: number | null = null;
 
 /**
  * The list load this request started, for the shell's status labels (React cache: one per server render;
@@ -877,19 +945,19 @@ function listLoadOfRequest(waitMs: number): Promise<{ load: Promise<Token[]> } |
 
 /** True when a list load now would reuse the kept build instead of building (see universeForRequest). */
 function universeReusable(now: number): boolean {
-  if (!universeMemo) return false;
-  const age = now - universeMemo.at;
-  if (age < (universeMemo.complete && !universeMemo.stale ? UNIVERSE_FRESH_MS : UNIVERSE_PARTIAL_MS)) return true;
-  return now < universeRetryAt && age < UNIVERSE_MAX_STALE_MS;
+  if (!shared.universeMemo) return false;
+  const age = now - shared.universeMemo.at;
+  if (age < (shared.universeMemo.complete && !shared.universeMemo.stale ? UNIVERSE_FRESH_MS : UNIVERSE_PARTIAL_MS)) return true;
+  return now < shared.universeRetryAt && age < UNIVERSE_MAX_STALE_MS;
 }
 
 const universeForRequest = cache(async (client: CoinGeckoClient): Promise<Token[]> => {
-  if (universeMemo && universeReusable(Date.now())) return universeMemo.value;
+  if (shared.universeMemo && universeReusable(Date.now())) return shared.universeMemo.value;
   try {
     const built = await once("universe", () => buildUniverse(client));
     const builtAt = Date.now();
     const stale = built.observedAt !== null && builtAt - built.observedAt > MARKETS_STALE_MS;
-    universeMemo = {
+    shared.universeMemo = {
       value: built.tokens,
       at: builtAt,
       complete: built.complete,
@@ -898,25 +966,25 @@ const universeForRequest = cache(async (client: CoinGeckoClient): Promise<Token[
       stale,
     };
     rememberKnown("universe")(built.tokens);
-    universeFailure = null;
+    shared.universeFailure = null;
     if (stale) {
-      universeStaleSince ??= builtAt;
-      const persisting = builtAt - universeStaleSince >= STALE_GRACE_MS;
-      universeFailure = persisting ? "failed" : "old";
-      universeRetryAt = builtAt + (persisting ? UNIVERSE_RETRY_MS : UNIVERSE_IDLE_RETRY_MS);
+      shared.universeStaleSince ??= builtAt;
+      const persisting = builtAt - shared.universeStaleSince >= STALE_GRACE_MS;
+      shared.universeFailure = persisting ? "failed" : "old";
+      shared.universeRetryAt = builtAt + (persisting ? UNIVERSE_RETRY_MS : UNIVERSE_IDLE_RETRY_MS);
       if (persisting) {
         const minutes = Math.round((builtAt - (built.observedAt ?? builtAt)) / 60_000);
         logUpstream("coingecko", new CoinGeckoError("upstream", `Market list is ${minutes} min old: the cache refresh is failing`));
       }
     } else {
-      universeStaleSince = null;
+      shared.universeStaleSince = null;
     }
     return built.tokens;
   } catch (error) {
-    universeFailure = "failed";
-    universeRetryAt = Date.now() + UNIVERSE_RETRY_MS;
+    shared.universeFailure = "failed";
+    shared.universeRetryAt = Date.now() + UNIVERSE_RETRY_MS;
     logUpstream("coingecko", error);
-    if (universeMemo && Date.now() - universeMemo.at < UNIVERSE_MAX_STALE_MS) return universeMemo.value;
+    if (shared.universeMemo && Date.now() - shared.universeMemo.at < UNIVERSE_MAX_STALE_MS) return shared.universeMemo.value;
     throw error;
   }
 });
@@ -926,16 +994,9 @@ const universeForRequest = cache(async (client: CoinGeckoClient): Promise<Token[
  * UNIVERSE_MAX_STALE_MS (a page that only borrows it, such as a token page's peers, never shows older prices).
  */
 function peekUniverse(): Token[] | null {
-  if (!universeMemo || Date.now() - universeMemo.at >= UNIVERSE_MAX_STALE_MS) return null;
-  return universeMemo.value;
+  if (!shared.universeMemo || Date.now() - shared.universeMemo.at >= UNIVERSE_MAX_STALE_MS) return null;
+  return shared.universeMemo.value;
 }
-
-/** True when the SOL price last shown was older than SOL_PRICE_STALE_MS (see loadMarket). */
-let solPriceStale = false;
-/** When CoinGecko produced the SOL price last shown (epoch ms), if known. */
-let solPriceObservedAt: number | null = null;
-/** True when the last SOL quote could not be read at all (the top bar shows "—"). */
-let solQuoteMissing = false;
 
 const isoOrNull = (ms: number | null): string | null => (ms === null ? null : new Date(ms).toISOString());
 
@@ -950,7 +1011,7 @@ function delayOf(
 ): { staleReason: StaleReason; staleAsOf: string | null } | null {
   if (failure === "failed") return { staleReason: "refresh_failed", staleAsOf: listAsOf };
   if (failure === "old" || listOld) return { staleReason: "old_data", staleAsOf: listAsOf };
-  if (solPriceStale) return { staleReason: "old_sol_price", staleAsOf: isoOrNull(solPriceObservedAt) };
+  if (shared.solPriceStale) return { staleReason: "old_sol_price", staleAsOf: isoOrNull(shared.solPriceObservedAt) };
   return null;
 }
 
@@ -961,11 +1022,11 @@ function staleFields(delay: ReturnType<typeof delayOf>): Pick<DataStatus, "stale
 
 /** What the shell should say about the live data right now. */
 function universeStatus(): DataStatus {
-  if (!universeMemo) return { ...staleFields(delayOf(universeFailure, false, null)), partial: false, asOf: null };
+  if (!shared.universeMemo) return { ...staleFields(delayOf(shared.universeFailure, false, null)), partial: false, asOf: null };
   // A kept build ages: once the market pages behind it pass MARKETS_STALE_MS, it is shown as delayed.
-  const aged = universeMemo.observedAt !== null && Date.now() - universeMemo.observedAt > MARKETS_STALE_MS;
-  const asOf = new Date(universeMemo.observedAt ?? universeMemo.at).toISOString();
-  return { ...staleFields(delayOf(universeFailure, aged, asOf)), partial: !universeMemo.complete, asOf };
+  const aged = shared.universeMemo.observedAt !== null && Date.now() - shared.universeMemo.observedAt > MARKETS_STALE_MS;
+  const asOf = new Date(shared.universeMemo.observedAt ?? shared.universeMemo.at).toISOString();
+  return { ...staleFields(delayOf(shared.universeFailure, aged, asOf)), partial: !shared.universeMemo.complete, asOf };
 }
 
 /** The shell's fields for a status of the list. */
@@ -992,8 +1053,8 @@ async function shellStatus(waitMs: number): Promise<SourceStatus> {
   }
   // This page shows no list: only a failing source counts (old list data it does not show does not), plus
   // the SOL price it does show. No time for a failure: the page's own figures come from other calls.
-  const delay = delayOf(universeFailure === "failed" ? "failed" : null, false, null);
-  return { error: solQuoteMissing ? "unavailable" : null, ...staleFields(delay), partial: false };
+  const delay = delayOf(shared.universeFailure === "failed" ? "failed" : null, false, null);
+  return { error: shared.solQuoteMissing ? "unavailable" : null, ...staleFields(delay), partial: false };
 }
 
 // ---------------------------------------------------------------- token pages
@@ -1130,7 +1191,7 @@ const loadTokenDetail = cache(async (client: CoinGeckoClient, dex: DexScreenerCl
     // The daily mint map (or a list already built) knows nearly every tracked coin, so a token page builds
     // the ~3,000-token list (about a second of CPU) only for a coin neither of them knows.
     const firstMap = await dailyMintMap(client, Math.min(DEADLINE.dailyMaps, timeLeft(page)));
-    const inBuiltList = Boolean(universeMemo?.value.some((token) => token.slug === slug));
+    const inBuiltList = Boolean(shared.universeMemo?.value.some((token) => token.slug === slug));
     if (!inBuiltList && !firstMap?.[slug]) {
       const [universe, map] = await Promise.all([
         within(loadUniverse(client), timeLeft(page)),
@@ -1141,7 +1202,7 @@ const loadTokenDetail = cache(async (client: CoinGeckoClient, dex: DexScreenerCl
       if (!known) {
         // Only a complete answer from both lookups proves the slug is not a tracked coin. While either is
         // missing (outage, cold start), show the error page instead of caching a false "not found".
-        if (universe !== null && universeMemo?.listComplete === true && map !== null) {
+        if (universe !== null && shared.universeMemo?.listComplete === true && map !== null) {
           rememberMissing(slug);
           return null;
         }
@@ -1207,8 +1268,8 @@ const loadTokenDetail = cache(async (client: CoinGeckoClient, dex: DexScreenerCl
  * DexScreener check instead (crawlers open many token pages, and each build is about a second of CPU).
  */
 async function isTrackedMint(client: CoinGeckoClient, mint: string, waitMs: number): Promise<boolean> {
-  if (listingsMemo?.value.some((listing) => listing.address === mint)) return true;
-  if (universeMemo?.value.some((token) => token.mint === mint || token.id === mint)) return true;
+  if (shared.listingsMemo?.value.some((listing) => listing.address === mint)) return true;
+  if (shared.universeMemo?.value.some((token) => token.mint === mint || token.id === mint)) return true;
   const mintMap = await dailyMintMap(client, Math.min(DEADLINE.dailyMaps, waitMs));
   return mintMap ? mintSetOf(mintMap).has(mint) : false;
 }
@@ -1223,7 +1284,7 @@ async function checkTokenIds(client: CoinGeckoClient, ids: readonly string[], wa
   const valid = ids.map((id) => (isCoinId(id) || isSolanaAddress(id)) && !isKnownMissing(id));
   if (!valid.some(Boolean)) return ids.map(() => "unknown");
   const [universe, mintMap] = await Promise.all([
-    universeMemo?.value ?? within(loadUniverse(client), waitMs),
+    shared.universeMemo?.value ?? within(loadUniverse(client), waitMs),
     dailyMintMap(client, waitMs),
   ]);
   const listed = new Set<string>();
@@ -1237,12 +1298,12 @@ async function checkTokenIds(client: CoinGeckoClient, ids: readonly string[], wa
     if (listed.has(id)) return "known";
     if (isSolanaAddress(id)) {
       const known =
-        isRecentlyFound(id) || Boolean(listingsMemo?.value.some((listing) => listing.address === id)) || Boolean(mintMap && mintSetOf(mintMap).has(id));
+        isRecentlyFound(id) || Boolean(shared.listingsMemo?.value.some((listing) => listing.address === id)) || Boolean(mintMap && mintSetOf(mintMap).has(id));
       return known ? "known" : "unverified";
     }
     if (mintMap?.[id]) return "known";
     // Only a complete answer from both lookups proves a coin id is not tracked.
-    return universe && universeMemo?.listComplete && mintMap ? "unknown" : "unverified";
+    return universe && shared.universeMemo?.listComplete && mintMap ? "unknown" : "unverified";
   });
 }
 
@@ -1387,7 +1448,8 @@ async function buildNewListings(client: CoinGeckoClient, dex: DexScreenerClient)
     Promise.all(
       Array.from({ length: NEW_POOL_PAGES }, (_, index) =>
         bounded(
-          client.get<JsonData>(
+          freshGet<JsonData>(
+            client,
             `/onchain/networks/${NETWORK}/new_pools`,
             { include: "base_token", page: index + 1 },
             { revalidateSeconds: TTL.newPools },
@@ -1435,9 +1497,6 @@ interface ListingsMemo {
   partial: boolean;
 }
 
-let listingsMemo: ListingsMemo | null = null;
-/** The last rebuild failed (the previous feed, if any, is being served). */
-let listingsFailing = false;
 /** Served as-is for a minute, then served while a rebuild runs in the background, for at most 10 minutes. */
 const LISTINGS_FRESH_MS = 60_000;
 const LISTINGS_MAX_STALE_MS = 10 * 60_000;
@@ -1448,12 +1507,12 @@ function refreshListings(client: CoinGeckoClient, dex: DexScreenerClient): Promi
   return once("new-listings", async () => {
     try {
       const built = await buildNewListings(client, dex);
-      listingsMemo = { value: built.listings, at: Date.now(), observedAt: built.observedAt, partial: built.partial };
-      listingsFailing = false;
+      shared.listingsMemo = { value: built.listings, at: Date.now(), observedAt: built.observedAt, partial: built.partial };
+      shared.listingsFailing = false;
       rememberKnown("listings")(built.listings);
       return built.listings;
     } catch (error) {
-      listingsFailing = true;
+      shared.listingsFailing = true;
       throw error;
     }
   });
@@ -1462,23 +1521,23 @@ function refreshListings(client: CoinGeckoClient, dex: DexScreenerClient): Promi
 /** Freshness of the New feed: stale when the last rebuild failed or the shown data is old, partial when a source was missing. */
 function listingsStatus(): DataStatus {
   const failed = { stale: true, staleReason: "refresh_failed" as const };
-  if (!listingsMemo) {
-    return { ...(listingsFailing ? failed : { stale: false, staleReason: null }), staleAsOf: null, partial: false, asOf: null };
+  if (!shared.listingsMemo) {
+    return { ...(shared.listingsFailing ? failed : { stale: false, staleReason: null }), staleAsOf: null, partial: false, asOf: null };
   }
-  const observed = listingsMemo.observedAt ?? listingsMemo.at;
+  const observed = shared.listingsMemo.observedAt ?? shared.listingsMemo.at;
   const asOf = new Date(observed).toISOString();
   // A failed rebuild first; else a feed that is only old (a background refresh still running) is called old.
-  const delay = listingsFailing ? failed : Date.now() - observed > LISTINGS_STALE_MS ? { stale: true, staleReason: "old_data" as const } : null;
-  return { ...(delay ?? { stale: false, staleReason: null }), staleAsOf: delay ? asOf : null, partial: listingsMemo.partial, asOf };
+  const delay = shared.listingsFailing ? failed : Date.now() - observed > LISTINGS_STALE_MS ? { stale: true, staleReason: "old_data" as const } : null;
+  return { ...(delay ?? { stale: false, staleReason: null }), staleAsOf: delay ? asOf : null, partial: shared.listingsMemo.partial, asOf };
 }
 
 const loadNewListings = cache(async (client: CoinGeckoClient, dex: DexScreenerClient): Promise<NewListing[]> => {
-  const age = listingsMemo ? Date.now() - listingsMemo.at : Infinity;
-  if (listingsMemo && age < LISTINGS_FRESH_MS) return listingsMemo.value;
-  if (listingsMemo && age < LISTINGS_MAX_STALE_MS) {
+  const age = shared.listingsMemo ? Date.now() - shared.listingsMemo.at : Infinity;
+  if (shared.listingsMemo && age < LISTINGS_FRESH_MS) return shared.listingsMemo.value;
+  if (shared.listingsMemo && age < LISTINGS_MAX_STALE_MS) {
     // Stale-while-revalidate: only a cold start (or a long outage) makes a visitor wait.
     keepAlive(refreshListings(client, dex));
-    return listingsMemo.value;
+    return shared.listingsMemo.value;
   }
   return refreshListings(client, dex);
 });
@@ -1505,7 +1564,8 @@ async function loadTrades(client: CoinGeckoClient, dex: DexScreenerClient, chain
 /** The SOL quote (cached TTL.solPrice); null when it could not be read. */
 function solQuote(client: CoinGeckoClient) {
   return optional(
-    client.get<{ solana?: { usd?: unknown; usd_24h_change?: unknown } }>(
+    freshGet<{ solana?: { usd?: unknown; usd_24h_change?: unknown } }>(
+      client,
       "/simple/price",
       { ids: "solana", vs_currencies: "usd", include_24hr_change: true },
       { revalidateSeconds: TTL.solPrice },
@@ -1516,12 +1576,12 @@ function solQuote(client: CoinGeckoClient) {
 function tickerOf(quote: Awaited<ReturnType<typeof solQuote>>): MarketTicker {
   // An old SOL quote (an expired cache entry not refreshed yet) makes the shell say "delayed" (reason old_sol_price).
   const observed = oldestObserved([quote]);
-  solPriceObservedAt = observed;
-  solPriceStale = observed !== null && Date.now() - observed > SOL_PRICE_STALE_MS;
+  shared.solPriceObservedAt = observed;
+  shared.solPriceStale = observed !== null && Date.now() - observed > SOL_PRICE_STALE_MS;
   const price = quote?.data.solana?.usd;
   const change = quote?.data.solana?.usd_24h_change;
   const solPrice = typeof price === "number" && Number.isFinite(price) ? price : null;
-  solQuoteMissing = solPrice === null;
+  shared.solQuoteMissing = solPrice === null;
   return {
     solPrice,
     solChange24h: typeof change === "number" && Number.isFinite(change) ? change : null,
@@ -1531,7 +1591,6 @@ function tickerOf(quote: Awaited<ReturnType<typeof solQuote>>): MarketTicker {
 /** The top bar's quote on its own, so a page's first byte never waits for the ~3,000-token list. */
 /** The top coins are asked for at most once per this time per process (one /coins/markets call). */
 const TOP_COINS_TTL_MS = 5 * 60_000;
-let topCoinsMemo: { at: number; tokens: Token[] } | null = null;
 
 /**
  * The market's largest coins across all chains for the Bubbles screen: one /coins/markets page by market cap
@@ -1539,7 +1598,7 @@ let topCoinsMemo: { at: number; tokens: Token[] } | null = null;
  * 5 minutes per process and one request in flight. Built like list tokens, but with no mint and no sector.
  */
 async function loadTopCoins(client: CoinGeckoClient): Promise<Token[]> {
-  if (topCoinsMemo && Date.now() - topCoinsMemo.at < TOP_COINS_TTL_MS) return topCoinsMemo.tokens;
+  if (shared.topCoinsMemo && Date.now() - shared.topCoinsMemo.at < TOP_COINS_TTL_MS) return shared.topCoinsMemo.tokens;
   return once("top-coins", async () => {
     const page = await client.get<unknown>(
       "/coins/markets",
@@ -1558,7 +1617,7 @@ async function loadTopCoins(client: CoinGeckoClient): Promise<Token[]> {
       (row) => tokenFromMarketCoin(row, { fetchedAt: page.fetchedAt, mint: null, sector: null, liquidity: null, explainScore: false }) ?? [],
     );
     const tokens = pickTopCoins(coins);
-    topCoinsMemo = { at: Date.now(), tokens };
+    shared.topCoinsMemo = { at: Date.now(), tokens };
     return tokens;
   });
 }
@@ -1571,8 +1630,8 @@ async function loadMarket(client: CoinGeckoClient): Promise<MarketSnapshot> {
   const [tokens, solPrice, daily, hourly] = await Promise.all([
     loadUniverse(client),
     solQuote(client),
-    optional(client.get<unknown>("/coins/solana/market_chart", { vs_currency: "usd", days: 90, interval: "daily" }, { revalidateSeconds: TTL.solChartDaily })),
-    optional(client.get<unknown>("/coins/solana/market_chart", { vs_currency: "usd", days: 7 }, { revalidateSeconds: TTL.solChartHourly })),
+    optional(freshGet<unknown>(client, "/coins/solana/market_chart", { vs_currency: "usd", days: 90, interval: "daily" }, { revalidateSeconds: TTL.solChartDaily })),
+    optional(freshGet<unknown>(client, "/coins/solana/market_chart", { vs_currency: "usd", days: 7 }, { revalidateSeconds: TTL.solChartHourly })),
   ]);
   const dailyPoints = marketChartPoints(daily?.data, "day");
   const hourlyPoints = marketChartPoints(hourly?.data, "hour");

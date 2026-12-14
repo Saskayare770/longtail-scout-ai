@@ -27,6 +27,7 @@ vi.mock("next/cache", () => ({
 }));
 
 const NOW = Date.parse("2026-12-09T10:00:00.000Z");
+const PROVIDER_STATE = Symbol.for("longtail-scout.provider.state");
 const MINT_BONK = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
 const MINT_NEW = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
 const POOL_NEW = "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1";
@@ -168,6 +169,8 @@ async function loadProvider(
   { oneRequest = false }: { oneRequest?: boolean } = {},
 ) {
   vi.resetModules();
+  // The provider keeps its process state on globalThis (shared by Next's separately bundled copies): start clean.
+  delete (globalThis as unknown as Record<symbol, unknown>)[PROVIDER_STATE];
   // React's cache() only memoizes inside a server render; outside one (tests) it is a pass-through. With
   // oneRequest it memoizes by its arguments for the whole test, as it would for one server request.
   if (oneRequest) {
@@ -312,18 +315,63 @@ describe("building the list only where it is shown", () => {
   const marketCalls = (cg: ReturnType<typeof fakeCoinGecko>) =>
     cg.count((call) => call.path === "/coins/markets" && call.query?.category === "solana-ecosystem");
 
+  const trendingCalls = (cg: ReturnType<typeof fakeCoinGecko>) =>
+    cg.count((call) => call.path === "/onchain/networks/solana/trending_pools");
+
   it("reuses a complete, current list for 5 minutes", async () => {
     const cg = fakeCoinGecko();
     const provider = await loadProvider(cg);
     await provider.getTokens();
-    const first = marketCalls(cg);
+    const first = trendingCalls(cg);
     expect(first).toBeGreaterThan(0);
     advance(4 * 60_000 + 50_000);
     await provider.getTokens();
-    expect(marketCalls(cg)).toBe(first);
+    expect(trendingCalls(cg)).toBe(first);
     advance(15_000);
+    // Rebuilt: the trending pools (5-minute cache lifetime) are asked again.
     await provider.getTokens();
-    expect(marketCalls(cg)).toBeGreaterThan(first);
+    expect(trendingCalls(cg)).toBeGreaterThan(first);
+  });
+
+  it("rebuilds from answers kept in memory until their own cache lifetime has passed", async () => {
+    const cg = fakeCoinGecko();
+    const provider = await loadProvider(cg);
+    const multiCalls = () => cg.count((call) => call.path.includes("/tokens/multi/"));
+    await provider.getTokens();
+    const markets = marketCalls(cg);
+    const multi = multiCalls();
+    const trending = trendingCalls(cg);
+    expect(markets).toBeGreaterThan(0);
+    expect(multi).toBeGreaterThan(0);
+    // A rebuild 5 minutes later (the trending pools are asked again) reads the market pages (10-minute
+    // lifetime) and the liquidity (1 hour) from memory.
+    advance(5 * 60_000 + 5_000);
+    await provider.getTokens();
+    expect(trendingCalls(cg)).toBe(2 * trending);
+    expect(marketCalls(cg)).toBe(markets);
+    expect(multiCalls()).toBe(multi);
+    // Past their 10 minutes the market pages are asked again; the liquidity only after its hour.
+    advance(5 * 60_000);
+    await provider.getTokens();
+    expect(marketCalls(cg)).toBe(2 * markets);
+    expect(multiCalls()).toBe(multi);
+    advance(50 * 60_000);
+    await provider.getTokens();
+    expect(multiCalls()).toBe(2 * multi);
+  });
+
+  it("shares one list between separately loaded copies of the module, as Next loads it for pages and route handlers", async () => {
+    const cg = fakeCoinGecko();
+    const page = await loadProvider(cg);
+    const tokens = await page.getTokens();
+    const calls = cg.calls.length;
+    // A second copy of the module in the same process (the process state stays on globalThis).
+    vi.resetModules();
+    const { createCoinGeckoProvider } = await import("@/lib/data/coingecko/provider");
+    const route = createCoinGeckoProvider(cg.client, fakeDex().client);
+    expect(await route.getTokens()).toBe(tokens);
+    expect(route.peekTokens()).toBe(tokens);
+    expect(cg.calls.length).toBe(calls);
   });
 
   it("reports a kept list as delayed once its market pages pass 20 minutes", async () => {
@@ -716,7 +764,8 @@ describe("New feed status", () => {
 
     down = true;
     for (const path of ["/token-profiles/latest/v1", "/token-boosts/latest/v1", "/community-takeovers/latest/v1"]) failing.add(path);
-    advance(2 * 60_000);
+    // Past the new-pools cache lifetime (3 minutes), so the rebuild asks CoinGecko again instead of reusing them.
+    advance(4 * 60_000);
     // Served from the memo while the rebuild runs (and fails) in the background.
     await provider.getNewListings();
     await vi.waitFor(async () => expect(await provider.getNewListingsStatus()).toMatchObject({ stale: true, staleReason: "refresh_failed" }));
