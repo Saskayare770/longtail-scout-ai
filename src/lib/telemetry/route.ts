@@ -11,6 +11,7 @@ export const OTHER_ROUTE = "(other)";
 export const PAGE_ROUTES = [
   "/",
   "/explorer",
+  "/bubbles",
   "/scanner",
   "/new",
   "/research",

@@ -16,6 +16,13 @@ const PATHS: Record<NavIconName, React.ReactNode> = {
       <circle cx="18" cy="18" r="3" />
     </>
   ),
+  bubbles: (
+    <>
+      <circle cx="9" cy="10" r="5.5" />
+      <circle cx="17.2" cy="7" r="3" />
+      <circle cx="16.5" cy="16.8" r="3.8" />
+    </>
+  ),
   scanner: (
     <>
       <circle cx="11" cy="11" r="7" />

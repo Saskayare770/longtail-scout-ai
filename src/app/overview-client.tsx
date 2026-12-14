@@ -161,6 +161,12 @@ export function OverviewClient({
               {sourceLabel}
             </Badge>
             <Link
+              href="/bubbles"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-glass/[0.05] px-3 text-[12px] font-medium text-ink ring-1 ring-inset ring-line-strong transition hover:bg-glass/[0.08] pointer-coarse:h-9"
+            >
+              Bubbles
+            </Link>
+            <Link
               href="/scanner"
               className="inline-flex h-8 items-center gap-1.5 rounded-lg btn-brand px-3 text-[12px] font-semibold transition hover:brightness-105"
             >

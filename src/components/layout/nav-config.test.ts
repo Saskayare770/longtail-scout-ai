@@ -14,12 +14,12 @@ describe("nav-config", () => {
     const keys = NAV_ALL.map((item) => item.shortcut.split(" ")[1].toLowerCase());
     expect(new Set(keys).size).toBe(keys.length);
     expect(NAV_ALL.map((item) => item.href).sort()).toEqual(
-      ["/", "/alerts", "/explorer", "/new", "/research", "/scanner", "/settings", "/watchlist"].sort(),
+      ["/", "/alerts", "/bubbles", "/explorer", "/new", "/research", "/scanner", "/settings", "/watchlist"].sort(),
     );
   });
 
   it("lists the desktop sidebar items in the agreed order", () => {
-    expect(NAV_PRIMARY.map((item) => item.label)).toEqual(["Overview", "Token Explorer", "AI Research", "New"]);
+    expect(NAV_PRIMARY.map((item) => item.label)).toEqual(["Overview", "Token Explorer", "Bubbles", "AI Research", "New"]);
     expect(NAV_MORE.map((item) => item.href)).toEqual(["/scanner", "/alerts"]);
     expect(NAV_SECONDARY.map((item) => item.href)).toEqual(["/settings"]);
     expect(MORE_ROUTES).toEqual(expect.arrayContaining(["/scanner", "/alerts", "/login", "/profile"]));

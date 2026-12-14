@@ -20,6 +20,7 @@ import { useEffect, useState } from "react";
 const TITLES: Record<string, { title: string; sub: string }> = {
   "/": { title: "Market Overview", sub: "Long-tail intelligence across the Solana ecosystem" },
   "/explorer": { title: "Token Explorer", sub: "Every tracked asset, sortable and filterable" },
+  "/bubbles": { title: "Token Bubbles", sub: "What moved up or down, at a glance" },
   "/scanner": { title: "Longtail Scanner", sub: "Find asymmetric setups before they trend" },
   "/new": { title: "New", sub: "Fresh Solana launches and memecoins, as they happen" },
   "/research": { title: "AI Research", sub: "Structured research runs with thesis, risks and sources" },

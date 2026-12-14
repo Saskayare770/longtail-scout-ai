@@ -1,0 +1,222 @@
+import { describe, expect, it } from "vitest";
+import {
+  bubbleLabel,
+  changeFor,
+  dataWindow,
+  layoutBubbles,
+  MIN_RADIUS_SHARE,
+  moveStrength,
+  packBubbles,
+  pickBubbleTokens,
+  relativeRadii,
+  scaleRadii,
+  sizeValue,
+  type BubbleOptions,
+} from "@/lib/bubbles";
+import { MOVER_MIN_VOLUME } from "@/lib/selectors";
+import { TOKENS } from "@/lib/mock/tokens";
+import type { Sector, TokenMetrics } from "@/lib/types";
+
+type Fake = { id: string; sector: Sector; metrics: TokenMetrics };
+
+function fake(id: string, metrics: Partial<TokenMetrics>, sector: Sector = "Meme"): Fake {
+  return {
+    id,
+    sector,
+    metrics: {
+      price: 2,
+      change1h: 0.5,
+      change24h: 5,
+      change7d: 10,
+      marketCap: 10_000_000,
+      fdv: null,
+      volume24h: 1_000_000,
+      liquidity: 500_000,
+      holders: null,
+      ageDays: null,
+      socialVelocity: null,
+      safetyFlags: 0,
+      turnover: null,
+      ...metrics,
+    },
+  };
+}
+
+const OPTIONS: BubbleOptions = { period: "24h", sizeBy: "move", count: 100, sector: "all" };
+
+function overlaps(bubbles: Array<{ x: number; y: number; r: number }>, tolerance: number): number {
+  let worst = 0;
+  for (let i = 0; i < bubbles.length; i += 1) {
+    for (let j = i + 1; j < bubbles.length; j += 1) {
+      const a = bubbles[i];
+      const b = bubbles[j];
+      const overlap = a.r + b.r - Math.hypot(a.x - b.x, a.y - b.y);
+      worst = Math.max(worst, overlap);
+    }
+  }
+  return worst - tolerance;
+}
+
+describe("pickBubbleTokens", () => {
+  it("ranks by 24h volume and keeps the count", () => {
+    const tokens = [fake("a", { volume24h: 2e6 }), fake("b", { volume24h: 9e6 }), fake("c", { volume24h: 5e6 })];
+    expect(pickBubbleTokens(tokens, OPTIONS).tokens.map((t) => t.id)).toEqual(["b", "c", "a"]);
+    expect(pickBubbleTokens(tokens, { ...OPTIONS, count: 50 }).tokens).toHaveLength(3);
+    const many = Array.from({ length: 120 }, (_, i) => fake(`t${i}`, { volume24h: 1e6 + i }));
+    expect(pickBubbleTokens(many, OPTIONS).tokens).toHaveLength(100);
+    expect(pickBubbleTokens(many, { ...OPTIONS, count: 50 }).tokens[0].id).toBe("t119");
+  });
+
+  it("leaves out thin trading, unknown volume and stablecoins", () => {
+    const tokens = [
+      fake("thin", { volume24h: MOVER_MIN_VOLUME - 1 }),
+      fake("unknownVolume", { volume24h: null }),
+      fake("usdc", { price: 1, change24h: 0.01, change7d: 0.02 }),
+      fake("real", {}),
+    ];
+    const pick = pickBubbleTokens(tokens, OPTIONS);
+    expect(pick.tokens.map((t) => t.id)).toEqual(["real"]);
+    expect(pick.pegged).toBe(1);
+    expect(pick.eligible).toBe(1);
+  });
+
+  it("counts tokens whose move or size is unknown instead of drawing them as 0", () => {
+    const tokens = [fake("noMove", { change24h: null }), fake("noCap", { marketCap: null }), fake("ok", {})];
+    const byMove = pickBubbleTokens(tokens, OPTIONS);
+    expect(byMove.tokens.map((t) => t.id)).toEqual(["noCap", "ok"]);
+    expect(byMove.unknown).toBe(1);
+    const byCap = pickBubbleTokens(tokens, { ...OPTIONS, sizeBy: "marketCap" });
+    expect(byCap.tokens.map((t) => t.id)).toEqual(["ok"]);
+    expect(byCap.unknown).toBe(2);
+    expect(byCap.eligible).toBe(3);
+  });
+
+  it("follows the period and the sector", () => {
+    const tokens = [fake("a", { change1h: null }), fake("b", {}, "DeFi")];
+    expect(pickBubbleTokens(tokens, { ...OPTIONS, period: "1h" }).tokens.map((t) => t.id)).toEqual(["b"]);
+    expect(pickBubbleTokens(tokens, { ...OPTIONS, sector: "DeFi" }).tokens.map((t) => t.id)).toEqual(["b"]);
+    expect(pickBubbleTokens(tokens, { ...OPTIONS, sector: "AI" }).eligible).toBe(0);
+  });
+
+  it("works on the simulated dataset", () => {
+    const pick = pickBubbleTokens(TOKENS, OPTIONS);
+    expect(pick.tokens.length).toBeGreaterThan(0);
+    expect(pick.tokens.every((t) => (t.metrics.volume24h ?? 0) >= MOVER_MIN_VOLUME)).toBe(true);
+  });
+});
+
+describe("sizes", () => {
+  it("reads the move for the period and the size value", () => {
+    const token = fake("a", { change1h: -2, change24h: -6, change7d: 12 });
+    expect(changeFor(token, "1h")).toBe(-2);
+    expect(changeFor(token, "7d")).toBe(12);
+    expect(sizeValue(token, { period: "24h", sizeBy: "move" })).toBe(6);
+    expect(sizeValue(token, { period: "24h", sizeBy: "volume" })).toBe(1_000_000);
+    expect(sizeValue(token, { period: "24h", sizeBy: "marketCap" })).toBe(10_000_000);
+  });
+
+  it("makes area follow the value, with a floor for small values", () => {
+    const radii = relativeRadii([100, 25, 0, 1]);
+    // Two values above zero: the 90th percentile is the smaller one, so both are full size.
+    expect(radii).toEqual([1, 1, MIN_RADIUS_SHARE, MIN_RADIUS_SHARE]);
+    const spread = relativeRadii(Array.from({ length: 11 }, (_, i) => i * 10));
+    expect(spread[10]).toBe(1);
+    expect(spread[9]).toBe(1);
+    expect(spread[4]).toBeCloseTo(Math.sqrt(40 / 90));
+    expect(spread[0]).toBe(MIN_RADIUS_SHARE);
+    expect(relativeRadii([0, 0])).toEqual([MIN_RADIUS_SHARE, MIN_RADIUS_SHARE]);
+  });
+
+  it("keeps one huge outlier from shrinking every other bubble", () => {
+    const values = [4866, ...Array.from({ length: 99 }, (_, i) => 1 + (i % 20))];
+    const radii = relativeRadii(values);
+    expect(radii[0]).toBe(1);
+    const median = [...radii].sort((a, b) => a - b)[50];
+    expect(median).toBeGreaterThan(0.5);
+  });
+
+  it("scales radii to cover part of the box and caps the largest", () => {
+    const radii = scaleRadii(relativeRadii(Array.from({ length: 100 }, (_, i) => i + 1)), 1000, 600);
+    const covered = radii.reduce((sum, r) => sum + Math.PI * r * r, 0) / (1000 * 600);
+    expect(covered).toBeGreaterThan(0.4);
+    expect(covered).toBeLessThan(0.6);
+    const single = scaleRadii([1], 1000, 600);
+    expect(single[0]).toBe(120);
+    expect(scaleRadii([1], 0, 600)).toEqual([0]);
+  });
+
+  it("tints by the size of the move, capped at 1", () => {
+    expect(moveStrength(0, "24h")).toBe(0);
+    expect(moveStrength(-7.5, "24h")).toBeCloseTo(0.5);
+    expect(moveStrength(80, "7d")).toBe(1);
+  });
+
+  it("shortens long symbols", () => {
+    expect(bubbleLabel("BONK")).toBe("BONK");
+    expect(bubbleLabel("$WIF")).toBe("WIF");
+    expect(bubbleLabel("TRUMPWIFHAT")).toBe("TRUMPW…");
+  });
+});
+
+describe("packBubbles", () => {
+  const sizes = Array.from({ length: 150 }, (_, i) => ((i * 37) % 100) + 1);
+
+  for (const [width, height] of [
+    [1100, 620],
+    [360, 460],
+  ] as const) {
+    it(`keeps ${sizes.length} bubbles apart and inside a ${width}×${height} box`, () => {
+      const radii = scaleRadii(relativeRadii(sizes), width, height);
+      const positions = packBubbles(radii, width, height);
+      const bubbles = positions.map((p, i) => ({ ...p, r: radii[i] }));
+      expect(overlaps(bubbles, 0.5)).toBeLessThanOrEqual(0);
+      for (const b of bubbles) {
+        expect(b.x - b.r).toBeGreaterThanOrEqual(0);
+        expect(b.y - b.r).toBeGreaterThanOrEqual(0);
+        expect(b.x + b.r).toBeLessThanOrEqual(width);
+        expect(b.y + b.r).toBeLessThanOrEqual(height);
+      }
+    });
+  }
+
+  it("gives the same positions for the same input", () => {
+    const radii = scaleRadii(relativeRadii(sizes), 900, 500);
+    expect(packBubbles(radii, 900, 500)).toEqual(packBubbles(radii, 900, 500));
+  });
+
+  it("handles empty input, one bubble and identical sizes", () => {
+    expect(packBubbles([], 100, 100)).toEqual([]);
+    const [only] = packBubbles([20], 200, 100);
+    expect(only.x).toBeCloseTo(100);
+    expect(only.y).toBeCloseTo(50);
+    const same = packBubbles([10, 10, 10, 10], 200, 200);
+    const bubbles = same.map((p) => ({ ...p, r: 10 }));
+    expect(overlaps(bubbles, 0.5)).toBeLessThanOrEqual(0);
+  });
+});
+
+describe("dataWindow", () => {
+  it("returns the oldest and newest observation, skipping unreadable times", () => {
+    expect(dataWindow([])).toBeNull();
+    expect(
+      dataWindow([
+        { dataAsOf: "2026-12-14T13:35:00.000Z" },
+        { dataAsOf: "not a time" },
+        { dataAsOf: "2026-12-13T22:36:00.000Z" },
+        { dataAsOf: "2026-12-14T09:00:00.000Z" },
+      ]),
+    ).toEqual({ oldest: "2026-12-13T22:36:00.000Z", newest: "2026-12-14T13:35:00.000Z" });
+  });
+});
+
+describe("layoutBubbles", () => {
+  it("lays out picked tokens with their move and value", () => {
+    const others = Array.from({ length: 10 }, (_, i) => fake(`m${i}`, { change24h: 4 + i }));
+    const tokens = [fake("big", { change24h: -20 }), fake("small", { change24h: 2 }), ...others];
+    const bubbles = layoutBubbles(tokens, { period: "24h", sizeBy: "move" }, 600, 400);
+    expect(bubbles.map((b) => b.token.id).slice(0, 2)).toEqual(["big", "small"]);
+    expect(bubbles[0].change).toBe(-20);
+    expect(bubbles[0].value).toBe(20);
+    expect(bubbles[0].r).toBeGreaterThan(bubbles[1].r);
+  });
+});

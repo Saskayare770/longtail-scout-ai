@@ -37,11 +37,11 @@ const SECTIONS = [
 
 /**
  * Phones and tablets have no sidebar "More" menu, so its entries (account,
- * Scanner, theme) open the Settings page there. Hidden from `lg` up, where the
+ * Scanner, theme) and Bubbles (a sidebar item that has no room in the bottom bar) open the Settings page there. Hidden from `lg` up, where the
  * sidebar shows them instead.
  */
 function MobileAccountGroup() {
-  const links = [NAV_ROUTES.scanner, NAV_ROUTES.alerts];
+  const links = [NAV_ROUTES.bubbles, NAV_ROUTES.scanner, NAV_ROUTES.alerts];
   return (
     <section aria-labelledby="settings-account-app" className="lg:hidden">
       <Card>
