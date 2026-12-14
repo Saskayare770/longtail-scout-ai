@@ -52,7 +52,7 @@ import {
   type DexPair,
 } from "@/lib/data/dexscreener/normalize";
 import type { DataProvider, DataStatus, MarketTicker, TokenIdCheck } from "@/lib/data/provider";
-import type { SourceStatus } from "@/lib/data/source";
+import type { SourceStatus, StaleReason } from "@/lib/data/source";
 import type { SolanaChain } from "@/lib/data/solana/chain";
 import { withChainRisk, withChainSnapshot } from "@/lib/data/solana/apply";
 import { daysSince } from "@/lib/data/facts/parse";
@@ -793,10 +793,11 @@ async function buildUniverse(client: CoinGeckoClient): Promise<UniverseBuild> {
  * last list is served for at most 15 minutes, with a 30s pause between
  * rebuild attempts, and the shell shows the data as delayed (see getStatus).
  *
- * A build whose market pages are older than MARKETS_STALE_MS counts as a
- * failed rebuild for the status and the retry pause: Next's Data Cache served
- * expired entries because their background refresh failed (it answers 200
- * with the old body, so nothing else would notice).
+ * A build whose market pages are older than MARKETS_STALE_MS is shown as
+ * delayed: Next's Data Cache served expired entries (it answers 200 with the
+ * old body, so nothing else would notice). Within STALE_GRACE_MS that is an
+ * idle cache still refreshing ("old"); past it, the refresh is failing
+ * ("failed", with the full retry pause).
  */
 interface UniverseMemo {
   value: Token[];
@@ -811,7 +812,12 @@ interface UniverseMemo {
 }
 
 let universeMemo: UniverseMemo | null = null;
-let universeFailing = false;
+/**
+ * Why the list counts as delayed after its last build: "failed" when the build threw or its market pages
+ * stayed old past STALE_GRACE_MS (the cache refresh is failing), "old" when they were old within the grace
+ * (an idle spell: nothing failed yet), null when the build was current.
+ */
+let universeFailure: "failed" | "old" | null = null;
 let universeRetryAt = 0;
 /**
  * A build costs about a second of CPU (the host bills it) and reads market pages that change every 10
@@ -892,10 +898,11 @@ const universeForRequest = cache(async (client: CoinGeckoClient): Promise<Token[
       stale,
     };
     rememberKnown("universe")(built.tokens);
-    universeFailing = stale;
+    universeFailure = null;
     if (stale) {
       universeStaleSince ??= builtAt;
       const persisting = builtAt - universeStaleSince >= STALE_GRACE_MS;
+      universeFailure = persisting ? "failed" : "old";
       universeRetryAt = builtAt + (persisting ? UNIVERSE_RETRY_MS : UNIVERSE_IDLE_RETRY_MS);
       if (persisting) {
         const minutes = Math.round((builtAt - (built.observedAt ?? builtAt)) / 60_000);
@@ -906,7 +913,7 @@ const universeForRequest = cache(async (client: CoinGeckoClient): Promise<Token[
     }
     return built.tokens;
   } catch (error) {
-    universeFailing = true;
+    universeFailure = "failed";
     universeRetryAt = Date.now() + UNIVERSE_RETRY_MS;
     logUpstream("coingecko", error);
     if (universeMemo && Date.now() - universeMemo.at < UNIVERSE_MAX_STALE_MS) return universeMemo.value;
@@ -925,19 +932,45 @@ function peekUniverse(): Token[] | null {
 
 /** True when the SOL price last shown was older than SOL_PRICE_STALE_MS (see loadMarket). */
 let solPriceStale = false;
+/** When CoinGecko produced the SOL price last shown (epoch ms), if known. */
+let solPriceObservedAt: number | null = null;
 /** True when the last SOL quote could not be read at all (the top bar shows "—"). */
 let solQuoteMissing = false;
 
+const isoOrNull = (ms: number | null): string | null => (ms === null ? null : new Date(ms).toISOString());
+
+/**
+ * Why the shown data counts as delayed, most serious first, with the time of the data the reason is about:
+ * a failing refresh, then old list data (nothing failed), then an old SOL price. Null when it is current.
+ */
+function delayOf(
+  failure: "failed" | "old" | null,
+  listOld: boolean,
+  listAsOf: string | null,
+): { staleReason: StaleReason; staleAsOf: string | null } | null {
+  if (failure === "failed") return { staleReason: "refresh_failed", staleAsOf: listAsOf };
+  if (failure === "old" || listOld) return { staleReason: "old_data", staleAsOf: listAsOf };
+  if (solPriceStale) return { staleReason: "old_sol_price", staleAsOf: isoOrNull(solPriceObservedAt) };
+  return null;
+}
+
+/** The status fields for a delay (or none). */
+function staleFields(delay: ReturnType<typeof delayOf>): Pick<DataStatus, "stale" | "staleReason" | "staleAsOf"> {
+  return { stale: delay !== null, staleReason: delay?.staleReason ?? null, staleAsOf: delay?.staleAsOf ?? null };
+}
+
 /** What the shell should say about the live data right now. */
 function universeStatus(): DataStatus {
-  if (!universeMemo) return { stale: universeFailing || solPriceStale, partial: false, asOf: null };
+  if (!universeMemo) return { ...staleFields(delayOf(universeFailure, false, null)), partial: false, asOf: null };
   // A kept build ages: once the market pages behind it pass MARKETS_STALE_MS, it is shown as delayed.
   const aged = universeMemo.observedAt !== null && Date.now() - universeMemo.observedAt > MARKETS_STALE_MS;
-  return {
-    stale: universeFailing || solPriceStale || aged,
-    partial: !universeMemo.complete,
-    asOf: new Date(universeMemo.observedAt ?? universeMemo.at).toISOString(),
-  };
+  const asOf = new Date(universeMemo.observedAt ?? universeMemo.at).toISOString();
+  return { ...staleFields(delayOf(universeFailure, aged, asOf)), partial: !universeMemo.complete, asOf };
+}
+
+/** The shell's fields for a status of the list. */
+function shellFields(status: DataStatus): SourceStatus {
+  return { error: null, stale: status.stale, partial: status.partial, staleReason: status.staleReason, staleAsOf: status.staleAsOf };
 }
 
 /**
@@ -951,17 +984,16 @@ function universeStatus(): DataStatus {
 async function shellStatus(waitMs: number): Promise<SourceStatus> {
   // While the kept build would be reused, a list page shows exactly that build: report on it without
   // waiting to learn whether this page loads the list (pages without it then say what the kept list says).
-  if (!requestListLoad().load && universeReusable(Date.now())) {
-    const status = universeStatus();
-    return { error: null, stale: status.stale, partial: status.partial };
-  }
+  if (!requestListLoad().load && universeReusable(Date.now())) return shellFields(universeStatus());
   const started = await listLoadOfRequest(waitMs);
   if (started) {
     await started.load;
-    const status = universeStatus();
-    return { error: null, stale: status.stale, partial: status.partial };
+    return shellFields(universeStatus());
   }
-  return { error: solQuoteMissing ? "unavailable" : null, stale: universeFailing || solPriceStale, partial: false };
+  // This page shows no list: only a failing source counts (old list data it does not show does not), plus
+  // the SOL price it does show. No time for a failure: the page's own figures come from other calls.
+  const delay = delayOf(universeFailure === "failed" ? "failed" : null, false, null);
+  return { error: solQuoteMissing ? "unavailable" : null, ...staleFields(delay), partial: false };
 }
 
 // ---------------------------------------------------------------- token pages
@@ -1429,13 +1461,15 @@ function refreshListings(client: CoinGeckoClient, dex: DexScreenerClient): Promi
 
 /** Freshness of the New feed: stale when the last rebuild failed or the shown data is old, partial when a source was missing. */
 function listingsStatus(): DataStatus {
-  if (!listingsMemo) return { stale: listingsFailing, partial: false, asOf: null };
+  const failed = { stale: true, staleReason: "refresh_failed" as const };
+  if (!listingsMemo) {
+    return { ...(listingsFailing ? failed : { stale: false, staleReason: null }), staleAsOf: null, partial: false, asOf: null };
+  }
   const observed = listingsMemo.observedAt ?? listingsMemo.at;
-  return {
-    stale: listingsFailing || Date.now() - observed > LISTINGS_STALE_MS,
-    partial: listingsMemo.partial,
-    asOf: new Date(observed).toISOString(),
-  };
+  const asOf = new Date(observed).toISOString();
+  // A failed rebuild first; else a feed that is only old (a background refresh still running) is called old.
+  const delay = listingsFailing ? failed : Date.now() - observed > LISTINGS_STALE_MS ? { stale: true, staleReason: "old_data" as const } : null;
+  return { ...(delay ?? { stale: false, staleReason: null }), staleAsOf: delay ? asOf : null, partial: listingsMemo.partial, asOf };
 }
 
 const loadNewListings = cache(async (client: CoinGeckoClient, dex: DexScreenerClient): Promise<NewListing[]> => {
@@ -1480,8 +1514,9 @@ function solQuote(client: CoinGeckoClient) {
 }
 
 function tickerOf(quote: Awaited<ReturnType<typeof solQuote>>): MarketTicker {
-  // An old SOL quote (expired cache entry whose refresh failed) makes the shell say "delayed".
+  // An old SOL quote (an expired cache entry not refreshed yet) makes the shell say "delayed" (reason old_sol_price).
   const observed = oldestObserved([quote]);
+  solPriceObservedAt = observed;
   solPriceStale = observed !== null && Date.now() - observed > SOL_PRICE_STALE_MS;
   const price = quote?.data.solana?.usd;
   const change = quote?.data.solana?.usd_24h_change;

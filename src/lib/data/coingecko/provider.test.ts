@@ -225,7 +225,7 @@ describe("freshness of the token list", () => {
   it("reports current market pages as plain live", async () => {
     const provider = await loadProvider(fakeCoinGecko());
     expect((await provider.getTokens()).map((token) => token.id)).toEqual(["bonk"]);
-    expect(await provider.getStatus()).toEqual({ stale: false, partial: false, asOf: iso(NOW) });
+    expect(await provider.getStatus()).toEqual({ stale: false, staleReason: null, staleAsOf: null, partial: false, asOf: iso(NOW) });
   });
 
   const marketBuilds = (cg: ReturnType<typeof fakeCoinGecko>) =>
@@ -237,7 +237,14 @@ describe("freshness of the token list", () => {
     const cg = fakeCoinGecko({ marketsAt: () => marketsAt });
     const provider = await loadProvider(cg);
     await provider.getTokens();
-    expect(await provider.getStatus()).toEqual({ stale: true, partial: false, asOf: iso(NOW - 25 * 60_000) });
+    // Old, but nothing failed: the reason says so (never "the last refresh failed").
+    expect(await provider.getStatus()).toEqual({
+      stale: true,
+      staleReason: "old_data",
+      staleAsOf: iso(NOW - 25 * 60_000),
+      partial: false,
+      asOf: iso(NOW - 25 * 60_000),
+    });
     // The first old build is what an idle cache looks like (Next refreshes it in the background): not logged as failing.
     expect(loggedFailing()).toBe(false);
 
@@ -265,7 +272,8 @@ describe("freshness of the token list", () => {
     advance(2 * 60_000);
     await provider.getTokens();
     expect(loggedFailing()).toBe(true);
-    expect((await provider.getStatus()).stale).toBe(true);
+    // Old past the grace period: now the refresh really is failing, and the reason says that.
+    expect(await provider.getStatus()).toMatchObject({ stale: true, staleReason: "refresh_failed", staleAsOf: iso(NOW - 25 * 60_000) });
 
     // Now a real failure: wait the full retry pause before building again.
     const before = marketBuilds(cg);
@@ -287,7 +295,7 @@ describe("freshness of the token list", () => {
     const provider = await loadProvider(fakeCoinGecko({ solPriceAt: () => NOW - 11 * 60_000 }));
     const market = await provider.getMarket();
     expect(market.solPrice).toBe(180);
-    expect((await provider.getStatus()).stale).toBe(true);
+    expect(await provider.getStatus()).toMatchObject({ stale: true, staleReason: "old_sol_price", staleAsOf: iso(NOW - 11 * 60_000) });
   });
 
   it("reads the top bar's SOL quote with one call, without building the token list", async () => {
@@ -323,7 +331,7 @@ describe("building the list only where it is shown", () => {
     await provider.getTokens();
     expect((await provider.getStatus()).stale).toBe(false);
     advance(4 * 60_000);
-    expect((await provider.getStatus()).stale).toBe(true);
+    expect(await provider.getStatus()).toMatchObject({ stale: true, staleReason: "old_data", staleAsOf: iso(NOW - 17 * 60_000) });
   });
 
   it("lends the built list to other pages only while it is recent, and never builds one for them", async () => {
@@ -363,14 +371,20 @@ describe("building the list only where it is shown", () => {
     const cg = fakeCoinGecko();
     const provider = await loadProvider(cg, fakeDex(), null, null, { oneRequest: true });
     await provider.getTicker();
-    expect(await provider.getShellStatus(5)).toEqual({ error: null, stale: false, partial: false });
+    expect(await provider.getShellStatus(5)).toEqual({ error: null, stale: false, staleReason: null, staleAsOf: null, partial: false });
     expect(marketCalls(cg)).toBe(0);
   });
 
   it("says delayed for an old SOL quote and error for a missing one on a page without the list", async () => {
     const old = await loadProvider(fakeCoinGecko({ solPriceAt: () => NOW - 11 * 60_000 }), fakeDex(), null, null, { oneRequest: true });
     await old.getTicker();
-    expect(await old.getShellStatus(5)).toEqual({ error: null, stale: true, partial: false });
+    expect(await old.getShellStatus(5)).toEqual({
+      error: null,
+      stale: true,
+      staleReason: "old_sol_price",
+      staleAsOf: iso(NOW - 11 * 60_000),
+      partial: false,
+    });
 
     const cg = fakeCoinGecko();
     const get = cg.client.get;
@@ -383,7 +397,29 @@ describe("building the list only where it is shown", () => {
     }) as CoinGeckoClient["get"];
     const missing = await loadProvider(cg, fakeDex(), null, null, { oneRequest: true });
     expect((await missing.getTicker()).solPrice).toBeNull();
-    expect(await missing.getShellStatus(5)).toEqual({ error: "unavailable", stale: false, partial: false });
+    expect(await missing.getShellStatus(5)).toEqual({ error: "unavailable", stale: false, staleReason: null, staleAsOf: null, partial: false });
+  });
+
+  it("tells a page without the list about a failing source, not about old list data it does not show", async () => {
+    const cg = fakeCoinGecko({ marketsAt: () => NOW - 25 * 60_000 });
+    const provider = await loadProvider(cg);
+    // An old build within the grace period (an idle cache): the list is old, but nothing failed.
+    await provider.getTokens();
+    advance(16_000);
+    expect(await provider.getShellStatus(5)).toEqual({ error: null, stale: false, staleReason: null, staleAsOf: null, partial: false });
+
+    // Still old two minutes later: the refresh is failing, which every page reports.
+    await provider.getTokens();
+    advance(2 * 60_000);
+    await provider.getTokens();
+    advance(31_000);
+    expect(await provider.getShellStatus(5)).toEqual({
+      error: null,
+      stale: true,
+      staleReason: "refresh_failed",
+      staleAsOf: null,
+      partial: false,
+    });
   });
 
   it("reports on a kept build at once, without waiting for the page", async () => {
@@ -394,7 +430,7 @@ describe("building the list only where it is shown", () => {
     await earlier.getTokens();
     // Same process (memo), new request: a status that waited for the page would take the full 10 s window.
     const started = performance.now();
-    expect(await earlier.getShellStatus(10_000)).toEqual({ error: null, stale: false, partial: true });
+    expect(await earlier.getShellStatus(10_000)).toEqual({ error: null, stale: false, staleReason: null, staleAsOf: null, partial: true });
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 
@@ -406,7 +442,7 @@ describe("building the list only where it is shown", () => {
     // The page asks for the list after the layout: the status waits for that load, not just the window.
     const tokens = await provider.getTokens();
     expect(tokens.map((token) => token.id)).toEqual(["bonk"]);
-    expect(await status).toEqual({ error: null, stale: false, partial: true });
+    expect(await status).toEqual({ error: null, stale: false, staleReason: null, staleAsOf: null, partial: true });
   });
 
   it("rejects when the list the page loads fails", async () => {
@@ -645,13 +681,20 @@ describe("New feed status", () => {
   it("is partial when a source did not answer", async () => {
     const provider = await loadProvider(fakeCoinGecko(), fakeDex({ failing: new Set(["/token-boosts/latest/v1"]) }));
     await provider.getNewListings();
-    expect(await provider.getNewListingsStatus()).toEqual({ stale: false, partial: true, asOf: iso(NOW) });
+    expect(await provider.getNewListingsStatus()).toEqual({ stale: false, staleReason: null, staleAsOf: null, partial: true, asOf: iso(NOW) });
   });
 
   it("is stale when the shown feed is older than twice the new-pools cache lifetime", async () => {
     const provider = await loadProvider(fakeCoinGecko({ newPoolsAt: () => NOW - 7 * 60_000 }));
     await provider.getNewListings();
-    expect(await provider.getNewListingsStatus()).toMatchObject({ stale: true, partial: false, asOf: iso(NOW - 7 * 60_000) });
+    // Only old (nothing failed): called old, not "could not be refreshed".
+    expect(await provider.getNewListingsStatus()).toMatchObject({
+      stale: true,
+      staleReason: "old_data",
+      staleAsOf: iso(NOW - 7 * 60_000),
+      partial: false,
+      asOf: iso(NOW - 7 * 60_000),
+    });
   });
 
   it("is stale when a refresh failed and the previous feed is still shown", async () => {
@@ -676,6 +719,6 @@ describe("New feed status", () => {
     advance(2 * 60_000);
     // Served from the memo while the rebuild runs (and fails) in the background.
     await provider.getNewListings();
-    await vi.waitFor(async () => expect((await provider.getNewListingsStatus()).stale).toBe(true));
+    await vi.waitFor(async () => expect(await provider.getNewListingsStatus()).toMatchObject({ stale: true, staleReason: "refresh_failed" }));
   });
 });

@@ -29,6 +29,8 @@ import { BubblePreview } from "@/components/bubbles/bubble-preview";
 import { averageScore, scoreSortValue } from "@/lib/score";
 import { largestCoins, scannerPicks, sectorsIn, topMovers, unverifiedChecks } from "@/lib/selectors";
 import { cn } from "@/lib/utils";
+import { delayedText } from "@/lib/data/status-text";
+import type { StaleReason } from "@/lib/data/source";
 import type {
   ChartGranularity,
   DataSourceId,
@@ -63,7 +65,7 @@ interface OverviewProps {
   /** Fetch time of the launch feed, so a cached feed is never shown as current. */
   launchesAsOf: string | null;
   /** Freshness of live data (ignored on the simulated dataset). */
-  freshness: { stale: boolean; partial: boolean };
+  freshness: { stale: boolean; partial: boolean; staleReason: StaleReason | null; staleAsOf: string | null };
   /** Live Solana network status; null when it could not be read, undefined when not shown (simulated data, RPC off). */
   network?: SolanaNetworkStatus | null;
 }
@@ -104,6 +106,14 @@ export function OverviewClient({
   // Never plain "live" when the last rebuild failed or some sources are missing (AGENTS.md).
   const degraded = !isMock && (freshness.stale || freshness.partial);
   const sourceLabel = isMock ? "simulation" : freshness.stale ? "live · delayed" : freshness.partial ? "live · partial" : "live";
+  // The same reason the top bar's label gives (a hint on hover), never a failure that did not happen.
+  const sourceHint = isMock
+    ? "Simulated demo dataset"
+    : freshness.stale
+      ? delayedText(freshness.staleReason, freshness.staleAsOf).title
+      : freshness.partial
+        ? "Live data is partial: some sources are still loading"
+        : "Live market data";
   // Simulated data builds its windows locally; live data arrives pre-sampled from the provider.
   const chartData = useMemo(
     () => (isMock ? marketWindow(granularity) : (market.capWindows?.[granularity] ?? [])),
@@ -157,7 +167,7 @@ export function OverviewClient({
         }
         actions={
           <>
-            <Badge tone="outline" size="sm" mono>
+            <Badge tone="outline" size="sm" mono title={sourceHint}>
               <ToneDot tone={isMock || degraded ? "amber" : "mint"} pulse />
               {sourceLabel}
             </Badge>
@@ -368,7 +378,7 @@ export function OverviewClient({
               title="Scanner signals"
               hint={isMock ? "Ranked by strength · simulated feed" : "Derived from live market metrics"}
             />
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5" title={sourceHint}>
               <ToneDot tone={isMock || degraded ? "amber" : "mint"} pulse={!isMock} />
               <span className={cn("text-[9.5px] font-medium uppercase tracking-[0.12em]", isMock || degraded ? "text-amber" : "text-mint")}>
                 {isMock ? "simulated" : sourceLabel}

@@ -1,6 +1,7 @@
 "use client";
 
 import type { SourceInfo, SourceStatus } from "@/lib/data/source";
+import { delayedText } from "@/lib/data/status-text";
 import { WithSourceStatus } from "@/components/layout/source-status";
 import Image from "next/image";
 import Link from "next/link";
@@ -72,7 +73,7 @@ function SourceStatusBox({ live, source, liveAvailable }: { live: boolean; sourc
       : source.error
         ? { dot: "bg-rose text-rose", label: "Live data unavailable", detail: "Data source unreachable · retrying on next load" }
         : source.stale
-          ? { dot: "bg-amber text-amber", label: "Live data delayed", detail: "Last refresh failed · showing data up to 15 min old" }
+          ? { dot: "bg-amber text-amber", label: "Live data delayed", detail: delayedText(source.staleReason, source.staleAsOf).detail }
           : source.partial
             ? { dot: "bg-amber text-amber", label: "Live data partial", detail: "Some sources still loading · sectors or liquidity may be incomplete" }
             : { dot: "bg-mint text-mint", label: "Live data", detail: "Solana market and on-chain data" };

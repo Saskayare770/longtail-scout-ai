@@ -82,7 +82,7 @@ export default async function OverviewPage() {
         launches={listings ? forListings(listings.slice(0, 4)) : null}
         launchCount={listings ? listings.length : null}
         launchesAsOf={listings?.[0]?.dataAsOf ?? null}
-        freshness={{ stale: status.stale, partial: status.partial }}
+        freshness={{ stale: status.stale, partial: status.partial, staleReason: status.staleReason, staleAsOf: status.staleAsOf }}
         network={network}
       />
     </>

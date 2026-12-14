@@ -6,7 +6,7 @@ import type {
   Token,
   Trade,
 } from "@/lib/types";
-import type { SourceStatus } from "@/lib/data/source";
+import type { SourceStatus, StaleReason } from "@/lib/data/source";
 
 /**
  * The single seam between UI and data. Screens never import mock modules
@@ -18,9 +18,13 @@ export interface DataStatus {
   /**
    * The data shown is older than it should be: the last rebuild failed, or
    * upstream answers were older than twice their cache lifetime (an expired
-   * cache entry served because its refresh failed). Show "Live · delayed".
+   * cache entry not refreshed yet). Show "Live · delayed", with staleReason in the hint.
    */
   stale: boolean;
+  /** Why it is stale (null when it is not). */
+  staleReason: StaleReason | null;
+  /** When the data the reason is about was produced upstream (ISO), if known. */
+  staleAsOf: string | null;
   /** Some sources were missing in the last build (e.g. sectors or liquidity still loading). */
   partial: boolean;
   /** When the shown data was produced upstream (ISO), if known. */

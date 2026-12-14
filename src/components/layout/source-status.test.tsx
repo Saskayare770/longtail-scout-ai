@@ -25,14 +25,14 @@ describe("WithSourceStatus", () => {
     });
     expect(screen.getByTestId("status").textContent).toBe("checking");
 
-    await act(async () => finish({ error: null, stale: true, partial: false }));
+    await act(async () => finish({ error: null, stale: true, partial: false, staleReason: "old_data", staleAsOf: null }));
     expect(screen.getByTestId("status").textContent).toBe("delayed");
   });
 
   it("passes an unreachable source on as an error", async () => {
     await act(async () => {
       render(
-        <WithSourceStatus source={LIVE} status={Promise.resolve({ error: "unauthorized", stale: false, partial: false })}>
+        <WithSourceStatus source={LIVE} status={Promise.resolve({ error: "unauthorized", stale: false, partial: false, staleReason: null, staleAsOf: null })}>
           {(source) => <p data-testid="status">{label(source)}</p>}
         </WithSourceStatus>,
       );

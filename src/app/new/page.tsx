@@ -14,11 +14,19 @@ export const metadata: Metadata = pageMetadata({
   path: "/new",
 });
 
-/** What to say when the feed is not fully live: old (a refresh failed) or partial (a source did not answer). */
+/**
+ * What to say when the feed is not fully live: delayed (a refresh failed, or the feed is only old while a
+ * refresh runs) or partial (a source did not answer). Never a failure that did not happen.
+ */
 function freshnessNote(status: DataStatus): string | null {
   if (status.stale) {
-    const when = status.asOf ? ` Showing data from ${formatScanTime(status.asOf)}.` : "";
-    return `Live · delayed — the launch feed could not be refreshed.${when}`;
+    const at = status.staleAsOf ?? status.asOf;
+    if (status.staleReason === "refresh_failed") {
+      return `Live · delayed — the launch feed could not be refreshed.${at ? ` Showing data from ${formatScanTime(at)}.` : ""}`;
+    }
+    return at
+      ? `Live · delayed — the launch feed shown is from ${formatScanTime(at)}, older than usual (not refreshed yet).`
+      : "Live · delayed — the launch feed shown is older than usual (not refreshed yet).";
   }
   if (status.partial) return "Live · partial — some launch sources did not respond, so the list may be incomplete.";
   return null;

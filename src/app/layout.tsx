@@ -105,7 +105,7 @@ async function shellStatus(provider: DataProvider, ready: Promise<unknown>): Pro
     await ready.catch(() => undefined);
     return await provider.getShellStatus(LIST_START_WAIT_MS);
   } catch (error) {
-    return { error: error instanceof CoinGeckoError ? error.kind : "unavailable", stale: false, partial: false };
+    return { error: error instanceof CoinGeckoError ? error.kind : "unavailable", stale: false, staleReason: null, staleAsOf: null, partial: false };
   }
 }
 

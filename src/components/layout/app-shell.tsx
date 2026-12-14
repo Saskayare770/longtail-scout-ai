@@ -8,6 +8,7 @@ import { BottomNav, BOTTOM_NAV_SPACE } from "@/components/layout/bottom-nav";
 import { CommandPalette } from "@/components/layout/command-palette";
 import { DemoBanner } from "@/components/layout/demo-banner";
 import type { SourceInfo, SourceStatus } from "@/lib/data/source";
+import { delayedText } from "@/lib/data/status-text";
 import { WithSourceStatus } from "@/components/layout/source-status";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { useAlertsFeed } from "@/components/alerts/alerts-feed";
@@ -51,11 +52,7 @@ function statusView(live: boolean, source: SourceInfo | null): { label: string; 
   return source.error
     ? { label: "Live · error", title: "Live data is unavailable right now", dot: "bg-rose text-rose" }
     : source.stale
-      ? {
-          label: "Live · delayed",
-          title: "Live data is delayed: the last refresh failed, showing data up to 15 minutes old",
-          dot: "bg-amber text-amber",
-        }
+      ? { label: "Live · delayed", title: delayedText(source.staleReason, source.staleAsOf).title, dot: "bg-amber text-amber" }
       : source.partial
         ? { label: "Live · partial", title: "Live data is partial: some sources are still loading", dot: "bg-amber text-amber" }
         : { label: "Live", title: "Live market data", dot: "bg-mint text-mint" };

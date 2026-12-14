@@ -50,15 +50,15 @@ export const mockProvider: DataProvider = {
 
   async getStatus() {
     // Simulated data is never stale or partial.
-    return { stale: false, partial: false, asOf: null };
+    return { stale: false, staleReason: null, staleAsOf: null, partial: false, asOf: null };
   },
 
   async getShellStatus() {
-    return { error: null, stale: false, partial: false };
+    return { error: null, stale: false, staleReason: null, staleAsOf: null, partial: false };
   },
 
   async getNewListingsStatus() {
-    return { stale: false, partial: false, asOf: null };
+    return { stale: false, staleReason: null, staleAsOf: null, partial: false, asOf: null };
   },
 
   async checkTokenIds(ids: readonly string[]) {
