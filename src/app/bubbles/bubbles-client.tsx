@@ -69,6 +69,27 @@ function useIsPhone(): boolean {
   return useSyncExternalStore(subscribePhone, () => window.matchMedia(PHONE_QUERY).matches, () => false);
 }
 
+const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+
+function subscribeReducedMotion(onChange: () => void): () => void {
+  const query = window.matchMedia(REDUCED_MOTION_QUERY);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
+/** The operating system asks for less motion (false on the server). */
+function useSystemReducedMotion(): boolean {
+  return useSyncExternalStore(subscribeReducedMotion, () => window.matchMedia(REDUCED_MOTION_QUERY).matches, () => false);
+}
+
+function MotionIcon({ paused }: { paused: boolean }) {
+  return (
+    <svg viewBox="0 0 16 16" className="size-3.5" fill="currentColor" aria-hidden>
+      {paused ? <path d="M5 3.2v9.6a.6.6 0 0 0 .92.5l7.2-4.8a.6.6 0 0 0 0-1L5.92 2.7A.6.6 0 0 0 5 3.2Z" /> : <path d="M4.5 3h2.2v10H4.5zM9.3 3h2.2v10H9.3z" />}
+    </svg>
+  );
+}
+
 function sizeWords(sizeBy: BubbleSizeBy, period: BubblePeriod): string {
   return sizeBy === "move" ? `size of the ${period} move` : sizeBy === "volume" ? "24h volume" : "market cap";
 }
@@ -113,6 +134,10 @@ export function BubblesClient({ source }: { source: DataSourceId }) {
   const currency = preferences.currency;
   const { push } = useToast();
   const phone = useIsPhone();
+  // Less motion (the app's setting or the operating system's): bubbles do not drift and are not thrown; they can still be dragged.
+  const systemReducedMotion = useSystemReducedMotion();
+  const reducedMotion = preferences.reducedMotion || systemReducedMotion;
+  const [paused, setPaused] = useState(false);
   const [chosen, setChosen] = useState<Omit<BubbleOptions, "count"> & { count: BubbleCount | null }>({ ...DEFAULT_BUBBLE_OPTIONS, count: null });
   // Until the visitor picks a number, phones show PHONE_COUNT bubbles and wider screens the default.
   const options = useMemo<BubbleOptions>(
@@ -183,7 +208,7 @@ export function BubblesClient({ source }: { source: DataSourceId }) {
       <PageIntro
         eyebrow="Market"
         title="Token bubbles"
-        description="Solana's most traded tokens at a glance: green bubbles moved up, red moved down. Tap a bubble for the token's details."
+        description="Solana's most traded tokens at a glance: green bubbles moved up, red moved down. Tap a bubble for the token's details, or drag it anywhere and let go."
         actions={
           <>
             {/* Live health (delayed, partial) is in the top bar's badge; only the simulated dataset is labelled here. */}
@@ -228,13 +253,15 @@ export function BubblesClient({ source }: { source: DataSourceId }) {
               ariaLabel="Sector"
               className="w-[8.5rem]"
             />
-            <SegmentedControl
-              options={VIEWS}
-              value={view}
-              onChange={setView}
-              ariaLabel="View"
-              className="sm:ml-auto"
-            />
+            <div className="flex items-center gap-2 sm:ml-auto">
+              {view === "bubbles" && !reducedMotion ? (
+                <Button size="sm" variant="ghost" onClick={() => setPaused((value) => !value)} aria-pressed={paused}>
+                  <MotionIcon paused={paused} />
+                  {paused ? "Play" : "Pause"}
+                </Button>
+              ) : null}
+              <SegmentedControl options={VIEWS} value={view} onChange={setView} ariaLabel="View" />
+            </div>
           </div>
 
           <p className="mt-2 text-[10.5px] leading-snug text-dim">
@@ -263,7 +290,15 @@ export function BubblesClient({ source }: { source: DataSourceId }) {
             ) : shown.length === 0 ? (
               <p className="py-24 text-center text-[12.5px] text-muted">No tokens with enough trading in this sector right now.</p>
             ) : view === "bubbles" ? (
-              <BubbleField tokens={shown} options={sizeOptions} selectedId={selectedId} onSelect={setSelectedId} describe={describe} />
+              <BubbleField
+                tokens={shown}
+                options={sizeOptions}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+                describe={describe}
+                drift={!paused && !reducedMotion}
+                reduced={reducedMotion}
+              />
             ) : (
               <BubbleList tokens={shown} options={options} currency={currency} sharedSymbols={sharedSymbols} />
             )}
@@ -277,6 +312,9 @@ export function BubblesClient({ source }: { source: DataSourceId }) {
               <span className="size-2.5 rounded-full bg-rose/60 ring-1 ring-rose" aria-hidden /> moved down (−)
             </span>
             <span>Bubble area: {sizeWords(options.sizeBy, options.period)}. The largest tenth share the biggest size and the smallest get a minimum size, so every number stays readable.</span>
+            {view === "bubbles" ? (
+              <span>{reducedMotion ? "Drag a bubble to move it." : "Drag a bubble to move it, or flick it to throw it; they bounce off each other."}</span>
+            ) : null}
           </div>
         </Card>
 
