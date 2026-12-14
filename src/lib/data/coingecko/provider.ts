@@ -20,6 +20,7 @@ import {
   sectorMembership,
   solanaMintMap,
   tokenFromMarketCoin,
+  pickTopCoins,
 } from "@/lib/data/coingecko/coins";
 import {
   isSolanaAddress,
@@ -1493,6 +1494,40 @@ function tickerOf(quote: Awaited<ReturnType<typeof solQuote>>): MarketTicker {
 }
 
 /** The top bar's quote on its own, so a page's first byte never waits for the ~3,000-token list. */
+/** The top coins are asked for at most once per this time per process (one /coins/markets call). */
+const TOP_COINS_TTL_MS = 5 * 60_000;
+let topCoinsMemo: { at: number; tokens: Token[] } | null = null;
+
+/**
+ * The market's largest coins across all chains for the Bubbles screen: one /coins/markets page by market cap
+ * (50 rows, so ten are left after stablecoins, thinly traded and wrapped copies), at most once every
+ * 5 minutes per process and one request in flight. Built like list tokens, but with no mint and no sector.
+ */
+async function loadTopCoins(client: CoinGeckoClient): Promise<Token[]> {
+  if (topCoinsMemo && Date.now() - topCoinsMemo.at < TOP_COINS_TTL_MS) return topCoinsMemo.tokens;
+  return once("top-coins", async () => {
+    const page = await client.get<unknown>(
+      "/coins/markets",
+      {
+        vs_currency: "usd",
+        order: "market_cap_desc",
+        per_page: 50,
+        page: 1,
+        sparkline: false,
+        price_change_percentage: "1h,24h,7d",
+      },
+      { revalidateSeconds: TOP_COINS_TTL_MS / 1000 },
+    );
+    const rows = Array.isArray(page.data) ? (page.data as unknown[]) : [];
+    const coins = rows.flatMap(
+      (row) => tokenFromMarketCoin(row, { fetchedAt: page.fetchedAt, mint: null, sector: null, liquidity: null, explainScore: false }) ?? [],
+    );
+    const tokens = pickTopCoins(coins);
+    topCoinsMemo = { at: Date.now(), tokens };
+    return tokens;
+  });
+}
+
 async function loadTicker(client: CoinGeckoClient): Promise<MarketTicker> {
   return tickerOf(await solQuote(client));
 }
@@ -1551,6 +1586,7 @@ export function createCoinGeckoProvider(
     getTicker: () => loadTicker(client),
     getTokens: () => loadUniverse(client),
     peekTokens: () => peekUniverse(),
+    getTopCoins: () => loadTopCoins(client),
     getToken: (slug) => loadTokenDetail(client, dex, chain, slug),
     getSignals: async () => signalsFrom(await loadUniverse(client)),
     // No AI provider yet (phase 5): never present templated text as research on live data.

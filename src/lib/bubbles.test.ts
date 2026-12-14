@@ -3,6 +3,8 @@ import {
   bubbleLabel,
   changeFor,
   dataWindow,
+  FIELD_MAX_GROW,
+  fieldHeight,
   layoutBubbles,
   MIN_RADIUS_SHARE,
   moveStrength,
@@ -11,6 +13,7 @@ import {
   relativeRadii,
   scaleRadii,
   sizeValue,
+  withTopCoins,
   type BubbleOptions,
 } from "@/lib/bubbles";
 import { MOVER_MIN_VOLUME } from "@/lib/selectors";
@@ -105,6 +108,72 @@ describe("pickBubbleTokens", () => {
   });
 });
 
+describe("larger counts", () => {
+  const tokens = [
+    ...Array.from({ length: 200 }, (_, i) => fake(`big${i}`, { volume24h: 100_000 + i })),
+    ...Array.from({ length: 100 }, (_, i) => fake(`mid${i}`, { volume24h: 10_000 + i })),
+    ...Array.from({ length: 100 }, (_, i) => fake(`small${i}`, { volume24h: 1_500 + i })),
+    fake("dust", { volume24h: 900 }),
+  ];
+
+  it("keeps the $50K minimum up to 150 bubbles", () => {
+    const pick = pickBubbleTokens(tokens, { ...OPTIONS, count: 150 });
+    expect(pick.minVolume).toBe(MOVER_MIN_VOLUME);
+    expect(pick.tokens).toHaveLength(150);
+    expect(pickBubbleTokens([fake("a", {}), fake("thin", { volume24h: 20_000 })], { ...OPTIONS, count: 150 }).tokens.map((t) => t.id)).toEqual(["a"]);
+  });
+
+  it("lowers the minimum only as far as needed to fill a larger count", () => {
+    const at250 = pickBubbleTokens(tokens, { ...OPTIONS, count: 250 });
+    expect(at250.minVolume).toBe(10_000);
+    expect(at250.tokens).toHaveLength(250);
+    expect(at250.eligible).toBe(300);
+    expect(at250.tokens.at(-1)?.id).toBe("mid50");
+  });
+
+  it("stops at the lowest minimum when even that cannot fill the count", () => {
+    const at1000 = pickBubbleTokens(tokens, { ...OPTIONS, count: 1000 });
+    expect(at1000.minVolume).toBe(1_000);
+    expect(at1000.tokens).toHaveLength(400);
+    expect(at1000.tokens.some((t) => t.id === "dust")).toBe(false);
+  });
+});
+
+describe("withTopCoins", () => {
+  it("adds the top coins after the pick, draws listed ones as the list's token and marks the others", () => {
+    const sol = fake("solana", { volume24h: 5e9 });
+    const bonk = fake("bonk", {});
+    const btc = fake("bitcoin", { volume24h: 2e10 });
+    const solCopy = fake("solana", { volume24h: 1 });
+    const noMove = fake("ethereum", { change24h: null });
+    const added = withTopCoins([bonk], [sol, bonk], [btc, solCopy, noMove, fake("bonk", {})], OPTIONS);
+    expect(added.tokens.map((t) => t.id)).toEqual(["bonk", "bitcoin", "solana"]);
+    expect(added.tokens[2]).toBe(sol);
+    expect([...added.extraIds]).toEqual(["bitcoin"]);
+    expect(added.unknown).toBe(1);
+  });
+
+  it("counts a top coin whose size value is unknown instead of drawing it", () => {
+    const added = withTopCoins([], [], [fake("bitcoin", { marketCap: null })], { ...OPTIONS, sizeBy: "marketCap" });
+    expect(added.tokens).toEqual([]);
+    expect(added.unknown).toBe(1);
+  });
+});
+
+describe("fieldHeight", () => {
+  it("is taller than wide on phones and wider than tall on desktop", () => {
+    expect(fieldHeight(375)).toBeGreaterThan(375);
+    expect(fieldHeight(1200)).toBeLessThan(1200);
+  });
+
+  it("grows with more than 150 bubbles, up to a limit that keeps them all in view", () => {
+    expect(fieldHeight(1000, 100)).toBe(fieldHeight(1000, 150));
+    expect(fieldHeight(1000, 250)).toBeGreaterThan(fieldHeight(1000, 150));
+    expect(Math.abs(fieldHeight(1000, 1000) - fieldHeight(1000, 150) * FIELD_MAX_GROW.wide)).toBeLessThanOrEqual(1);
+    expect(Math.abs(fieldHeight(375, 1000) - fieldHeight(375, 150) * FIELD_MAX_GROW.phone)).toBeLessThanOrEqual(1);
+  });
+});
+
 describe("sizes", () => {
   it("reads the move for the period and the size value", () => {
     const token = fake("a", { change1h: -2, change24h: -6, change7d: 12 });
@@ -178,6 +247,21 @@ describe("packBubbles", () => {
       }
     });
   }
+
+  it("keeps 1,000 bubbles apart and inside the box", () => {
+    const values = Array.from({ length: 1000 }, (_, i) => ((i * 37) % 100) + 1);
+    const width = 1100;
+    const height = fieldHeight(width, values.length);
+    const radii = scaleRadii(relativeRadii(values), width, height);
+    const bubbles = packBubbles(radii, width, height).map((p, i) => ({ ...p, r: radii[i] }));
+    expect(overlaps(bubbles, 0.5)).toBeLessThanOrEqual(0);
+    for (const b of bubbles) {
+      expect(b.x - b.r).toBeGreaterThanOrEqual(-0.01);
+      expect(b.y - b.r).toBeGreaterThanOrEqual(-0.01);
+      expect(b.x + b.r).toBeLessThanOrEqual(width + 0.01);
+      expect(b.y + b.r).toBeLessThanOrEqual(height + 0.01);
+    }
+  });
 
   it("gives the same positions for the same input", () => {
     const radii = scaleRadii(relativeRadii(sizes), 900, 500);

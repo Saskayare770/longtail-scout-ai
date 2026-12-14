@@ -68,3 +68,14 @@ export const NAV_ALL: readonly NavItem[] = Object.values(NAV_ROUTES);
 export function isNavActive(pathname: string, href: string): boolean {
   return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
 }
+
+/**
+ * Where the top bar's back arrow goes when there is no earlier page of this site to return to (the page was
+ * opened from a link, a bookmark or the installed app): one level up — a token page to the Explorer,
+ * anything else to the Overview. Null on the Overview, which has no back arrow.
+ */
+export function backFallback(pathname: string): string | null {
+  if (pathname === "/") return null;
+  if (pathname.startsWith("/token/")) return "/explorer";
+  return "/";
+}

@@ -1,7 +1,7 @@
 "use client";
 
 import { bubbleLabel, layoutBubbles, moveStrength, type BubbleOptions } from "@/lib/bubbles";
-import { bubblePct, moveTone } from "@/components/bubbles/bubble-field";
+import { bubblePct, hexToRgba, moveTone, themeColor } from "@/components/bubbles/bubble-look";
 import type { ListToken } from "@/lib/types";
 
 /**
@@ -25,20 +25,6 @@ export interface ShareMeta {
 /** A post on X with the text and link filled in; the visitor edits and sends it themselves. */
 export function xPostUrl(text: string, url: string): string {
   return `https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${encodeURIComponent(url)}`;
-}
-
-/** "#34d399" → "rgba(52, 211, 153, 0.4)"; anything that is not a 6-digit hex falls back to `fallback`. */
-export function hexToRgba(hex: string, alpha: number, fallback = "rgba(160, 160, 200, 1)"): string {
-  const match = /^#([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!match) return fallback;
-  const value = Number.parseInt(match[1], 16);
-  const a = Math.round(Math.min(1, Math.max(0, alpha)) * 1000) / 1000;
-  return `rgba(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}, ${a})`;
-}
-
-function themeColor(name: string, fallback: string): string {
-  const value = getComputedStyle(document.documentElement).getPropertyValue(`--color-${name}`).trim();
-  return /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
 }
 
 /** Draws the picture and returns it as a PNG. */

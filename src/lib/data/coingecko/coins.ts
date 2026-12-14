@@ -4,7 +4,7 @@ import { safeImageUrl } from "@/lib/data/coingecko/images";
 import { toNumber } from "@/lib/data/coingecko/normalize";
 
 export { safeImageUrl };
-import { resample } from "@/lib/selectors";
+import { isPegged, resample } from "@/lib/selectors";
 import type { ChartGranularity, MarketPoint, Sector, Token, TokenLink, TokenProfile } from "@/lib/types";
 
 /**
@@ -202,6 +202,42 @@ export function tokenFromMarketCoin(row: unknown, context: MarketCoinContext): T
     verified: true,
     listedAt: "",
   };
+}
+
+// ---------------------------------------------------------------- top coins (all chains)
+
+/** How many of the market's largest coins the Bubbles screen adds (BTC, ETH, BNB, XRP, SOL, …). */
+export const TOP_COINS = 10;
+
+/**
+ * A top coin must really trade: at least this much 24h volume (USD). Leaves out coins that are big only on
+ * paper, such as tokenized loans (Figure Heloc: $29B "market cap", $2M a day) and rarely traded exchange tokens.
+ */
+export const TOP_COIN_MIN_VOLUME = 50_000_000;
+
+/** A copy of another coin: wrapped, staked, bridged or pegged to it (WBTC, stETH, cbBTC, "Binance Bridged USDT"). */
+const DERIVATIVE_NAME = /\b(wrapped|staked|restaked|bridged|liquid staking|peg)\b/i;
+
+/**
+ * The largest coins by market cap across all chains, from one /coins/markets page ordered by market cap:
+ * stablecoins and other pegged tokens left out (`isPegged`), and so are coins trading under
+ * TOP_COIN_MIN_VOLUME a day and copies of a coin already picked or a wrapped, staked or bridged version (by
+ * name, or a symbol that contains a picked coin's symbol, such as WBTC, cbBTC, wstETH or BTCB). Keeps the
+ * input order (largest first).
+ */
+export function pickTopCoins<T extends Pick<Token, "symbol" | "name" | "metrics">>(coins: readonly T[], count = TOP_COINS): T[] {
+  const picked: T[] = [];
+  for (const coin of coins) {
+    if (picked.length >= count) break;
+    const volume = coin.metrics.volume24h;
+    if (volume === null || volume < TOP_COIN_MIN_VOLUME) continue;
+    if (isPegged(coin) || DERIVATIVE_NAME.test(coin.name)) continue;
+    const symbol = coin.symbol.toUpperCase();
+    // A copy's symbol contains the original's (WBTC, cbBTC, BTCB); one- and two-letter symbols are too short to tell.
+    if (picked.some((other) => other.symbol.length >= 3 && symbol.includes(other.symbol.toUpperCase()))) continue;
+    picked.push(coin);
+  }
+  return picked;
 }
 
 // ---------------------------------------------------------------- coin detail

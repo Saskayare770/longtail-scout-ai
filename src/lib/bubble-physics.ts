@@ -1,3 +1,5 @@
+import { forEachNearbyPair } from "@/lib/spatial-grid";
+
 /**
  * Motion for the Bubbles screen: bubbles drift, bump into each other and the
  * edges, and can be dragged and thrown. Pure (no DOM, no randomness, no clock
@@ -158,48 +160,50 @@ export function stepWorld(world: World, seconds: number, options: StepOptions): 
   }
 
   // Two passes: push overlapping bubbles apart (the lighter one moves more; a held bubble does not move)
-  // and trade speed along the line between them.
+  // and trade speed along the line between them. Only neighbours in a grid are compared (1,000 bubbles stay cheap).
+  let largest = 0;
+  for (let i = 0; i < n; i += 1) largest = Math.max(largest, bodies[i].r);
+  const readX = (index: number) => bodies[index].x;
+  const readY = (index: number) => bodies[index].y;
   for (let pass = 0; pass < 2; pass += 1) {
-    for (let i = 0; i < n; i += 1) {
+    forEachNearbyPair(n, readX, readY, 2 * largest, (i, j) => {
       const a = bodies[i];
-      for (let j = i + 1; j < n; j += 1) {
-        const b = bodies[j];
-        const need = a.r + b.r;
-        let dx = b.x - a.x;
-        let dy = b.y - a.y;
-        if (Math.abs(dx) >= need || Math.abs(dy) >= need) continue;
-        let distance = Math.hypot(dx, dy);
-        if (distance >= need) continue;
-        if (distance < 1e-6) {
-          const angle = phaseFor(i * 31 + j);
-          dx = Math.cos(angle);
-          dy = Math.sin(angle);
-          distance = 1;
-        }
-        const nx = dx / distance;
-        const ny = dy / distance;
-        const heldA = i === options.held;
-        const heldB = j === options.held;
-        const massA = heldA ? Infinity : a.r * a.r + 1;
-        const massB = heldB ? Infinity : b.r * b.r + 1;
-        const shareA = heldA ? 0 : heldB ? 1 : massB / (massA + massB);
-        const shareB = 1 - shareA;
-        const overlap = (need - distance) * 0.8;
-        a.x -= nx * overlap * shareA;
-        a.y -= ny * overlap * shareA;
-        b.x += nx * overlap * shareB;
-        b.y += ny * overlap * shareB;
-        const closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
-        if (closing > 0) {
-          const impulse = (1 + PHYSICS.bounce) * closing;
-          a.vx -= nx * impulse * shareA;
-          a.vy -= ny * impulse * shareA;
-          b.vx += nx * impulse * shareB;
-          b.vy += ny * impulse * shareB;
-        }
-        active = true;
+      const b = bodies[j];
+      const need = a.r + b.r;
+      let dx = b.x - a.x;
+      let dy = b.y - a.y;
+      if (Math.abs(dx) >= need || Math.abs(dy) >= need) return;
+      let distance = Math.hypot(dx, dy);
+      if (distance >= need) return;
+      if (distance < 1e-6) {
+        const angle = phaseFor(i * 31 + j);
+        dx = Math.cos(angle);
+        dy = Math.sin(angle);
+        distance = 1;
       }
-    }
+      const nx = dx / distance;
+      const ny = dy / distance;
+      const heldA = i === options.held;
+      const heldB = j === options.held;
+      const massA = heldA ? Infinity : a.r * a.r + 1;
+      const massB = heldB ? Infinity : b.r * b.r + 1;
+      const shareA = heldA ? 0 : heldB ? 1 : massB / (massA + massB);
+      const shareB = 1 - shareA;
+      const overlap = (need - distance) * 0.8;
+      a.x -= nx * overlap * shareA;
+      a.y -= ny * overlap * shareA;
+      b.x += nx * overlap * shareB;
+      b.y += ny * overlap * shareB;
+      const closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+      if (closing > 0) {
+        const impulse = (1 + PHYSICS.bounce) * closing;
+        a.vx -= nx * impulse * shareA;
+        a.vy -= ny * impulse * shareA;
+        b.vx += nx * impulse * shareB;
+        b.vy += ny * impulse * shareB;
+      }
+      active = true;
+    });
     for (let i = 0; i < n; i += 1) keepInside(world, bodies[i], i === options.held);
   }
   return active;

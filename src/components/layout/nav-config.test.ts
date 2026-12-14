@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  backFallback,
   MORE_ROUTES,
   NAV_ALL,
   NAV_MOBILE,
@@ -32,6 +33,13 @@ describe("nav-config", () => {
     expect(NAV_MOBILE.map((item) => item.shortLabel ?? item.label)).toEqual(["Overview", "Explorer", "AI Research", "New", "Settings"]);
     // The accessible name contains the visible label.
     for (const item of NAV_MOBILE) expect(item.label).toContain(item.shortLabel ?? item.label);
+  });
+
+  it("sends the back arrow one level up when there is no earlier page of the site", () => {
+    expect(backFallback("/")).toBeNull();
+    expect(backFallback("/token/bonk")).toBe("/explorer");
+    expect(backFallback("/bubbles")).toBe("/");
+    expect(backFallback("/settings")).toBe("/");
   });
 
   it("matches the current page and its children, with / matching only itself", () => {

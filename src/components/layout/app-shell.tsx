@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { NAV_ALL } from "@/components/layout/nav-config";
+import { backFallback, NAV_ALL } from "@/components/layout/nav-config";
 import { Sidebar } from "@/components/layout/sidebar";
 import { BottomNav, BOTTOM_NAV_SPACE } from "@/components/layout/bottom-nav";
 import { CommandPalette } from "@/components/layout/command-palette";
@@ -15,7 +15,7 @@ import { useSessionUser } from "@/components/providers/session-provider";
 import { XLinks } from "@/components/layout/x-links";
 import { formatPct, formatPrice } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const TITLES: Record<string, { title: string; sub: string }> = {
   "/": { title: "Market Overview", sub: "Long-tail intelligence across the Solana ecosystem" },
@@ -84,6 +84,35 @@ export function AppShell({
   const live = source.active === "coingecko";
   const [paletteOpen, setPaletteOpen] = useState(false);
 
+  // Pages of this site visited in this tab before the current one (back steps it may take without leaving the
+  // site). The installed app has no browser back button, so the top bar carries one.
+  const depth = useRef(0);
+  const popped = useRef(false);
+  // The path last counted: effects may run twice for one page (React's development checks), which must not count as a visit.
+  const countedPath = useRef<string | null>(null);
+  useEffect(() => {
+    const onPop = () => {
+      popped.current = true;
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  useEffect(() => {
+    if (countedPath.current === null || countedPath.current === pathname) {
+      countedPath.current = pathname;
+      return;
+    }
+    countedPath.current = pathname;
+    if (popped.current) depth.current = Math.max(0, depth.current - 1);
+    else depth.current += 1;
+    popped.current = false;
+  }, [pathname]);
+  const fallback = backFallback(pathname);
+  const goBack = () => {
+    if (depth.current > 0) router.back();
+    else if (fallback) router.push(fallback);
+  };
+
   useEffect(() => {
     // "G" then a letter jumps to a screen (the hints shown in the sidebar), like ⌘K/Ctrl+K opens the palette.
     let pendingG = 0;
@@ -134,6 +163,19 @@ export function AppShell({
       <div className={cn("flex min-w-0 flex-1 flex-col", BOTTOM_NAV_SPACE)}>
         <header className="sticky top-0 z-40 border-b border-line bg-void/80 pt-[env(safe-area-inset-top)] backdrop-blur-xl">
           <div className="flex h-14 items-center gap-3 px-4 sm:px-5 lg:px-6">
+            {fallback ? (
+              // An arrow only (no word), by the owner's choice; the name is for screen readers.
+              <button
+                type="button"
+                onClick={goBack}
+                aria-label="Go back"
+                className="-ml-1 grid size-8 shrink-0 place-items-center rounded-lg border border-line bg-panel/70 text-muted transition-colors hover:border-line-strong hover:text-ink pointer-coarse:size-9"
+              >
+                <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+                  <path d="M14.5 5.5 8 12l6.5 6.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+            ) : null}
             <div className="min-w-0">
               <div className="flex min-w-0 items-center gap-2">
                 <h1 className="truncate text-[14px] font-semibold tracking-tight text-ink">{meta.title}</h1>

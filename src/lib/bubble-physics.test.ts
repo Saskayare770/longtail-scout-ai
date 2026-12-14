@@ -51,6 +51,18 @@ describe("stepWorld", () => {
     expect(worstOverlap(world)).toBeLessThan(world.bodies.reduce((min, b) => Math.min(min, b.r), Infinity));
   });
 
+  it("keeps 1,000 drifting bubbles inside the box and mostly apart", () => {
+    const world = packedWorld(1000, 1100, 870);
+    run(world, 5);
+    for (const b of world.bodies) {
+      expect(b.x - b.r).toBeGreaterThanOrEqual(-0.01);
+      expect(b.y - b.r).toBeGreaterThanOrEqual(-0.01);
+      expect(b.x + b.r).toBeLessThanOrEqual(world.width + 0.01);
+      expect(b.y + b.r).toBeLessThanOrEqual(world.height + 0.01);
+    }
+    expect(worstOverlap(world)).toBeLessThan(world.bodies.reduce((min, b) => Math.min(min, b.r), Infinity));
+  });
+
   it("is deterministic", () => {
     const a = packedWorld(60, 700, 400);
     const b = packedWorld(60, 700, 400);

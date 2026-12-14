@@ -13,6 +13,7 @@ import { WatchStar } from "@/components/market/watch-star";
 import { IssuerChip, MintLine, SharedSymbolBadge } from "@/components/market/token-identity";
 import { BubbleField, bubblePct, moveTone } from "@/components/bubbles/bubble-field";
 import { renderShareImage, shareOrDownload, xPostUrl } from "@/components/bubbles/share-image";
+import { useTopCoins } from "@/components/bubbles/top-coins";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { useScoredTokens } from "@/components/providers/use-scored-tokens";
@@ -24,6 +25,7 @@ import {
   DEFAULT_BUBBLE_OPTIONS,
   pickBubbleTokens,
   sizeValue,
+  withTopCoins,
   type BubbleCount,
   type BubbleOptions,
   type BubblePeriod,
@@ -31,7 +33,7 @@ import {
 } from "@/lib/bubbles";
 import { symbolCounts, symbolKey, tokenizedAsset } from "@/lib/identity";
 import { formatClock, formatInt, formatMoneyCompact, formatPct, formatPrice, orDash } from "@/lib/format";
-import { MOVER_MIN_VOLUME, sectorsIn } from "@/lib/selectors";
+import { sectorsIn } from "@/lib/selectors";
 import { cn } from "@/lib/utils";
 import type { Currency, DataSourceId, ListToken, ScoreGrade, Sector } from "@/lib/types";
 
@@ -53,6 +55,7 @@ const VIEWS = [
 ] as const;
 
 const NO_TOKENS: ListToken[] = [];
+const NO_IDS: ReadonlySet<string> = new Set();
 
 /** Phones start with fewer bubbles, so each one is big enough to read and tap. */
 const PHONE_QUERY = "(max-width: 639.98px)";
@@ -119,11 +122,11 @@ function sizeText(token: ListToken, options: BubbleOptions, currency: Currency):
 }
 
 /** "BONK, up 5.2% in 24h, 24h volume $120M" — the bubble's accessible name and hover text. */
-function describeBubble(token: ListToken, change: number, options: BubbleOptions, currency: Currency): string {
+function describeBubble(token: ListToken, change: number, options: BubbleOptions, currency: Currency, topCoin: boolean): string {
   const tone = moveTone(change);
   const move = tone === "flat" ? `no change in ${options.period}` : `${tone} ${formatPct(Math.abs(change), { signed: false })} in ${options.period}`;
   const size = options.sizeBy === "move" ? "" : `, ${options.sizeBy === "volume" ? "24h volume" : "market cap"} ${sizeText(token, options, currency)}`;
-  return `${token.symbol} (${token.name}), ${move}${size}`;
+  return `${token.symbol} (${token.name}), ${move}${size}${topCoin ? ", top coin across all chains" : ""}`;
 }
 
 export function BubblesClient({ source }: { source: DataSourceId }) {
@@ -138,6 +141,8 @@ export function BubblesClient({ source }: { source: DataSourceId }) {
   const systemReducedMotion = useSystemReducedMotion();
   const reducedMotion = preferences.reducedMotion || systemReducedMotion;
   const [paused, setPaused] = useState(false);
+  // The market's largest coins (BTC, ETH, …) join the bubbles with "All sectors" on live data, unless turned off.
+  const [topCoinsOn, setTopCoinsOn] = useState(true);
   const [chosen, setChosen] = useState<Omit<BubbleOptions, "count"> & { count: BubbleCount | null }>({ ...DEFAULT_BUBBLE_OPTIONS, count: null });
   // Until the visitor picks a number, phones show PHONE_COUNT bubbles and wider screens the default.
   const options = useMemo<BubbleOptions>(
@@ -148,12 +153,21 @@ export function BubblesClient({ source }: { source: DataSourceId }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
 
+  const simulated = source === "mock";
+  const topCoinsShown = !simulated && topCoinsOn && options.sector === "all";
+  const top = useTopCoins(topCoinsShown ? source : null);
   const sectors = useMemo(() => sectorsIn(all), [all]);
   const sharedSymbols = useMemo(() => symbolCounts(all), [all]);
   const pick = useMemo(() => pickBubbleTokens(all, options), [all, options]);
-  const shown = pick.tokens;
+  const added = useMemo(
+    () => (topCoinsShown && top.coins && !loading ? withTopCoins(pick.tokens, all, top.coins, options) : null),
+    [topCoinsShown, top.coins, loading, pick.tokens, all, options],
+  );
+  const shown = added?.tokens ?? pick.tokens;
+  const extraIds = added?.extraIds ?? NO_IDS;
+  const topCoinCount = added ? added.tokens.length - pick.tokens.length : 0;
   const sizeOptions = useMemo(() => ({ period: options.period, sizeBy: options.sizeBy }), [options.period, options.sizeBy]);
-  // Scores only for the tokens on screen (at most 150), with the user's weights.
+  // Scores only for the tokens on screen (at most about 1,000), with the user's weights.
   const scored = useScoredTokens(shown);
   const selected = useMemo(() => {
     const index = shown.findIndex((token) => token.id === selectedId);
@@ -168,20 +182,21 @@ export function BubblesClient({ source }: { source: DataSourceId }) {
     return { up, down, rising };
   }, [shown, options.period]);
 
-  const simulated = source === "mock";
   const update = (patch: Partial<BubbleOptions>) => setChosen((current) => ({ ...current, ...patch }));
   const sectorOptions = useMemo(
     () => [{ value: "all", label: "All sectors" }, ...sectors.map((sector) => ({ value: sector, label: sector }))],
     [sectors],
   );
-  const describe = (token: ListToken, change: number) => describeBubble(token, change, options, currency);
+  const describe = (token: ListToken, change: number) => describeBubble(token, change, options, currency, extraIds.has(token.id));
+  const solanaCount = shown.length - extraIds.size;
+  const withTop = extraIds.size > 0 ? ` + ${formatInt(extraIds.size)} top coins from all chains` : "";
   const title = `Solana token bubbles · ${options.period}`;
-  const subtitle = `The ${formatInt(shown.length)} most traded tokens · bubble size: ${sizeWords(options.sizeBy, options.period)}${
+  const subtitle = `The ${formatInt(solanaCount)} most traded Solana tokens${withTop} · bubble size: ${sizeWords(options.sizeBy, options.period)}${
     dataTime ? ` · ${dataTime}` : ""
   }`;
-  const postText = `Solana's ${formatInt(shown.length)} most traded tokens as bubbles, coloured by their ${options.period} move${
-    simulated ? " (simulated data)" : ""
-  }.`;
+  const postText = `Solana's ${formatInt(solanaCount)} most traded tokens${extraIds.size > 0 ? " and the top coins" : ""} as bubbles, coloured by their ${
+    options.period
+  } move${simulated ? " (simulated data)" : ""}.`;
 
   const onShare = async () => {
     if (sharing || shown.length === 0) return;
@@ -208,7 +223,12 @@ export function BubblesClient({ source }: { source: DataSourceId }) {
       <PageIntro
         eyebrow="Market"
         title="Token bubbles"
-        description="Solana's most traded tokens at a glance: green bubbles moved up, red moved down. Tap a bubble for the token's details, or drag it anywhere and let go."
+        description={
+          <span className="hidden sm:inline">
+            Solana&apos;s most traded tokens, plus the top coins from all chains, at a glance: green bubbles moved up, red moved down. Tap a
+            bubble for the token&apos;s details, or drag it anywhere and let go.
+          </span>
+        }
         actions={
           <>
             {/* Live health (delayed, partial) is in the top bar's badge; only the simulated dataset is labelled here. */}
@@ -253,11 +273,32 @@ export function BubblesClient({ source }: { source: DataSourceId }) {
               ariaLabel="Sector"
               className="w-[8.5rem]"
             />
+            {!simulated && options.sector === "all" ? (
+              <Button
+                size="sm"
+                variant={topCoinsOn ? "secondary" : "ghost"}
+                onClick={() => setTopCoinsOn((value) => !value)}
+                aria-pressed={topCoinsOn}
+                title="The market's 10 largest coins across all chains (BTC, ETH, BNB, …), stablecoins and wrapped copies left out"
+              >
+                <span
+                  className={cn("size-2.5 rounded-full border border-dashed", topCoinsOn ? "border-accent bg-accent/30" : "border-dim")}
+                  aria-hidden
+                />
+                Top 10 coins
+              </Button>
+            ) : null}
             <div className="flex items-center gap-2 sm:ml-auto">
               {view === "bubbles" && !reducedMotion ? (
-                <Button size="sm" variant="ghost" onClick={() => setPaused((value) => !value)} aria-pressed={paused}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setPaused((value) => !value)}
+                  aria-pressed={paused}
+                  aria-label={paused ? "Play the motion" : "Pause the motion"}
+                >
                   <MotionIcon paused={paused} />
-                  {paused ? "Play" : "Pause"}
+                  <span className="hidden sm:inline">{paused ? "Play" : "Pause"}</span>
                 </Button>
               ) : null}
               <SegmentedControl options={VIEWS} value={view} onChange={setView} ariaLabel="View" />
@@ -269,9 +310,15 @@ export function BubblesClient({ source }: { source: DataSourceId }) {
               "Loading the token list…"
             ) : (
               <>
-                {formatInt(shown.length)} of {formatInt(pick.eligible)} tokens with at least {formatMoneyCompact(MOVER_MIN_VOLUME, "USD")} traded in 24h, by
-                volume · stablecoins left out
-                {pick.unknown > 0 ? ` · ${formatInt(pick.unknown)} left out: ${options.sizeBy === "marketCap" ? "move or market cap" : `${options.period} move`} unknown` : ""}
+                {formatInt(pick.tokens.length)} of {formatInt(pick.eligible)} Solana tokens with at least {formatMoneyCompact(pick.minVolume, "USD")} traded
+                in 24h, by volume · stablecoins left out
+                {pick.unknown + (added?.unknown ?? 0) > 0
+                  ? ` · ${formatInt(pick.unknown + (added?.unknown ?? 0))} left out: ${options.sizeBy === "marketCap" ? "move or market cap" : `${options.period} move`} unknown`
+                  : ""}
+                {topCoinCount > 0
+                  ? ` · + ${formatInt(topCoinCount)} top ${topCoinCount === 1 ? "coin" : "coins"}${extraIds.size > 0 ? ` (${formatInt(extraIds.size)} from other chains, dashed ring)` : ""}`
+                  : ""}
+                {topCoinsShown && top.failed && !top.coins ? " · the top coins could not be loaded right now" : ""}
                 {dataTime ? ` · ${dataTime}` : ""}
               </>
             )}
@@ -298,9 +345,10 @@ export function BubblesClient({ source }: { source: DataSourceId }) {
                 describe={describe}
                 drift={!paused && !reducedMotion}
                 reduced={reducedMotion}
+                markedIds={extraIds}
               />
             ) : (
-              <BubbleList tokens={shown} options={options} currency={currency} sharedSymbols={sharedSymbols} />
+              <BubbleList tokens={shown} options={options} currency={currency} sharedSymbols={sharedSymbols} extraIds={extraIds} />
             )}
           </div>
 
@@ -312,6 +360,11 @@ export function BubblesClient({ source }: { source: DataSourceId }) {
               <span className="size-2.5 rounded-full bg-rose/60 ring-1 ring-rose" aria-hidden /> moved down (−)
             </span>
             <span>Bubble area: {sizeWords(options.sizeBy, options.period)}. The largest tenth share the biggest size and the smallest get a minimum size, so every number stays readable.</span>
+            {extraIds.size > 0 ? (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="size-2.5 rounded-full border border-dashed border-accent" aria-hidden /> top coin from another chain (no token page here)
+              </span>
+            ) : null}
             {view === "bubbles" ? (
               <span>{reducedMotion ? "Drag a bubble to move it." : "Drag a bubble to move it, or flick it to throw it; they bounce off each other."}</span>
             ) : null}
@@ -320,14 +373,17 @@ export function BubblesClient({ source }: { source: DataSourceId }) {
 
         <div className="flex flex-col gap-2.5">
           {selected ? (
-            <SelectedToken
-              token={selected.token}
-              score={selected.score}
-              options={options}
-              currency={currency}
-              sharedCount={sharedSymbols.get(symbolKey(selected.token.symbol))}
-              onClose={() => setSelectedId(null)}
-            />
+            <div className="fixed inset-x-3 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 max-h-[60vh] overflow-auto rounded-2xl shadow-2xl lg:bottom-3 xl:static xl:max-h-none xl:overflow-visible xl:rounded-none xl:shadow-none">
+              <SelectedToken
+                token={selected.token}
+                score={selected.score}
+                options={options}
+                currency={currency}
+                sharedCount={sharedSymbols.get(symbolKey(selected.token.symbol))}
+                topCoin={extraIds.has(selected.token.id)}
+                onClose={() => setSelectedId(null)}
+              />
+            </div>
           ) : (
             <Card className="p-3.5">
               <CardHeader title="Pick a bubble" hint="Tap or click a bubble to see the token here, with its mint address and a link to its page." />
@@ -392,6 +448,7 @@ function SelectedToken({
   options,
   currency,
   sharedCount,
+  topCoin,
   onClose,
 }: {
   token: ListToken;
@@ -399,6 +456,8 @@ function SelectedToken({
   options: BubbleOptions;
   currency: Currency;
   sharedCount: number | undefined;
+  /** A top coin from another chain: no mint, no score, no token page or watchlist here. */
+  topCoin: boolean;
   onClose: () => void;
 }) {
   const asset = tokenizedAsset(token.name);
@@ -410,7 +469,7 @@ function SelectedToken({
     ["7d", orDash(metrics.change7d, (value) => formatPct(value)), changeTone(metrics.change7d)],
     ["24h volume", orDash(metrics.volume24h, (value) => formatMoneyCompact(value, currency))],
     [asset ? "Token market cap" : "Market cap", orDash(metrics.marketCap, (value) => formatMoneyCompact(value, currency))],
-    ["Liquidity", orDash(metrics.liquidity, (value) => formatMoneyCompact(value, currency))],
+    ...(topCoin ? [] : [["Liquidity", orDash(metrics.liquidity, (value) => formatMoneyCompact(value, currency))] as [string, string]]),
   ];
   return (
     <Card className="p-3.5" aria-live="polite">
@@ -419,11 +478,15 @@ function SelectedToken({
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-[14px] font-semibold text-ink">{token.symbol}</span>
-            <SharedSymbolBadge symbol={token.symbol} count={sharedCount} />
+            {topCoin ? null : <SharedSymbolBadge symbol={token.symbol} count={sharedCount} />}
             {asset ? <IssuerChip asset={asset} /> : null}
           </div>
           <p className="truncate text-[11px] text-muted">{asset ? asset.underlying : token.name}</p>
-          <MintLine token={token} symbol={token.symbol} className="mt-0.5" />
+          {topCoin ? (
+            <p className="mt-0.5 text-[10.5px] text-dim">Top coin across all chains · not a Solana token</p>
+          ) : (
+            <MintLine token={token} symbol={token.symbol} className="mt-0.5" />
+          )}
         </div>
         <button
           type="button"
@@ -443,16 +506,23 @@ function SelectedToken({
             <dd className={cn("num font-mono text-[11.5px] text-ink", tone)}>{value}</dd>
           </div>
         ))}
-        <div className="flex items-baseline justify-between gap-2">
-          <dt className="text-[10.5px] text-dim">Score</dt>
-          <dd>
-            <ScorePill score={score.total} grade={score.grade} size="xs" />
-          </dd>
-        </div>
+        {topCoin ? null : (
+          <div className="flex items-baseline justify-between gap-2">
+            <dt className="text-[10.5px] text-dim">Score</dt>
+            <dd>
+              <ScorePill score={score.total} grade={score.grade} size="xs" />
+            </dd>
+          </div>
+        )}
       </dl>
       <p className="mt-2 text-[10px] text-dim">
         Bubble: {options.period} move {orDash(changeFor(token, options.period), (value) => formatPct(value))}
       </p>
+      {topCoin ? (
+        <p className="mt-2 text-[10.5px] leading-snug text-dim">
+          Shown for comparison. This site follows Solana tokens, so this coin has no token page, mint address or alerts here.
+        </p>
+      ) : (
       <div className="mt-3 flex items-center gap-2">
         <Link
           href={`/token/${token.slug}`}
@@ -462,6 +532,7 @@ function SelectedToken({
         </Link>
         <WatchStar tokenId={token.id} symbol={token.symbol} name={token.name} size="md" />
       </div>
+      )}
     </Card>
   );
 }
@@ -471,11 +542,14 @@ function BubbleList({
   options,
   currency,
   sharedSymbols,
+  extraIds,
 }: {
   tokens: readonly ListToken[];
   options: BubbleOptions;
   currency: Currency;
   sharedSymbols: Map<string, number>;
+  /** Top coins from other chains: no token page to link to. */
+  extraIds: ReadonlySet<string>;
 }) {
   const sorted = useMemo(
     () => [...tokens].sort((a, b) => (changeFor(b, options.period) ?? 0) - (changeFor(a, options.period) ?? 0)),
@@ -509,12 +583,21 @@ function BubbleList({
             return (
               <tr key={token.id} className="hover:bg-glass/[0.03]">
                 <td className="px-3 py-1.5">
-                  <Link href={`/token/${token.slug}`} className="flex min-w-0 items-center gap-2">
-                    <TokenMark symbol={token.symbol} accent={token.accent} image={token.image} size={22} />
-                    <span className="truncate font-medium text-ink">{token.symbol}</span>
-                    <SharedSymbolBadge symbol={token.symbol} count={sharedSymbols.get(symbolKey(token.symbol))} />
-                    <span className="hidden truncate text-[11px] text-dim sm:inline">{token.name}</span>
-                  </Link>
+                  {extraIds.has(token.id) ? (
+                    <span className="flex min-w-0 items-center gap-2">
+                      <TokenMark symbol={token.symbol} accent={token.accent} image={token.image} size={22} />
+                      <span className="truncate font-medium text-ink">{token.symbol}</span>
+                      <span className="shrink-0 rounded border border-dashed border-accent/70 px-1 text-[9px] text-accent">all chains</span>
+                      <span className="hidden truncate text-[11px] text-dim sm:inline">{token.name}</span>
+                    </span>
+                  ) : (
+                    <Link href={`/token/${token.slug}`} className="flex min-w-0 items-center gap-2">
+                      <TokenMark symbol={token.symbol} accent={token.accent} image={token.image} size={22} />
+                      <span className="truncate font-medium text-ink">{token.symbol}</span>
+                      <SharedSymbolBadge symbol={token.symbol} count={sharedSymbols.get(symbolKey(token.symbol))} />
+                      <span className="hidden truncate text-[11px] text-dim sm:inline">{token.name}</span>
+                    </Link>
+                  )}
                 </td>
                 <td className={cn("num px-3 py-1.5 text-right font-mono", changeTone(change))}>
                   {orDash(change, (value) => formatPct(value))}

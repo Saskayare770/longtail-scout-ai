@@ -25,6 +25,7 @@ import { usePreferences } from "@/components/providers/preferences-provider";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { useScoredTokens } from "@/components/providers/use-scored-tokens";
 import { useTokenList } from "@/components/providers/token-list";
+import { BubblePreview } from "@/components/bubbles/bubble-preview";
 import { averageScore, scoreSortValue } from "@/lib/score";
 import { largestCoins, scannerPicks, sectorsIn, topMovers, unverifiedChecks } from "@/lib/selectors";
 import { cn } from "@/lib/utils";
@@ -236,6 +237,9 @@ export function OverviewClient({
           }
         />
       </div>
+
+      {/* The way into the Bubbles screen, large enough to see on a phone (the bottom bar has no room for it). */}
+      <BubblePreview tokens={baseTokens} />
 
       {/* The chart keeps its own height; "Largest coins" below it fills the column next to the two sector cards. */}
       <div className="grid gap-2.5 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">

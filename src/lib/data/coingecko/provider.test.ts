@@ -46,6 +46,8 @@ interface FakeOptions {
   detailAt?: (options?: RequestOptions) => number;
   /** The /coins/bonk request without the cache fails. */
   uncachedDetailFails?: boolean;
+  /** Rows of the all-chains /coins/markets page (the Bubbles screen's top coins). */
+  topCoinRows?: Array<Record<string, unknown>>;
 }
 
 function fakeCoinGecko(options: FakeOptions = {}) {
@@ -69,6 +71,9 @@ function fakeCoinGecko(options: FakeOptions = {}) {
             ]
           : [];
       return { data: rows, fetchedAt: at(options.marketsAt) };
+    }
+    if (path === "/coins/markets" && query?.category === undefined) {
+      return { data: options.topCoinRows ?? [], fetchedAt: at() };
     }
     if (path === "/coins/markets") {
       const key = `${String(query?.category)}:${String(query?.page)}`;
@@ -584,6 +589,55 @@ describe("id checks before work is reserved", () => {
     const checks = await provider.checkTokenIds(["bonk", "no-such-coin", "../etc", MINT_BONK, MINT_NEW]);
     expect(checks).toEqual(["known", "unknown", "unknown", "known", "unverified"]);
     expect(cg.calls.some((call) => call.path.startsWith("/coins/bonk") || call.path.includes(`/tokens/${MINT_NEW}`))).toBe(false);
+  });
+});
+
+describe("top coins for the Bubbles screen", () => {
+  const row = (id: string, symbol: string, name: string, patch: Record<string, unknown> = {}) => ({
+    id,
+    symbol,
+    name,
+    current_price: 100,
+    market_cap: 1e11,
+    total_volume: 2e9,
+    price_change_percentage_24h_in_currency: 1.5,
+    price_change_percentage_7d_in_currency: 4,
+    ...patch,
+  });
+  const rows = [
+    row("bitcoin", "btc", "Bitcoin"),
+    row("tether", "usdt", "Tether", { current_price: 1, price_change_percentage_24h_in_currency: 0.01, price_change_percentage_7d_in_currency: 0.02 }),
+    row("wrapped-bitcoin", "wbtc", "Wrapped Bitcoin"),
+    row("ethereum", "eth", "Ethereum"),
+  ];
+  const topCalls = (cg: ReturnType<typeof fakeCoinGecko>) => cg.count((call) => call.path === "/coins/markets" && call.query?.category === undefined);
+
+  it("asks one all-chains page by market cap and keeps the real coins, without building the token list", async () => {
+    const cg = fakeCoinGecko({ topCoinRows: rows });
+    const provider = await loadProvider(cg);
+    const coins = await provider.getTopCoins();
+    expect(coins.map((coin) => coin.id)).toEqual(["bitcoin", "ethereum"]);
+    expect(coins.every((coin) => coin.mint === "" && coin.metrics.liquidity === null)).toBe(true);
+    const call = cg.calls.find((item) => item.path === "/coins/markets" && item.query?.category === undefined);
+    expect(call?.query).toMatchObject({ vs_currency: "usd", order: "market_cap_desc", page: 1 });
+    expect(cg.count((item) => item.query?.category === "solana-ecosystem")).toBe(0);
+  });
+
+  it("reuses the answer for 5 minutes", async () => {
+    const cg = fakeCoinGecko({ topCoinRows: rows });
+    const provider = await loadProvider(cg);
+    await provider.getTopCoins();
+    advance(4 * 60_000);
+    await provider.getTopCoins();
+    expect(topCalls(cg)).toBe(1);
+    advance(2 * 60_000);
+    await provider.getTopCoins();
+    expect(topCalls(cg)).toBe(2);
+  });
+
+  it("has none on the simulated dataset", async () => {
+    const { mockProvider } = await import("@/lib/data/mock-provider");
+    expect(await mockProvider.getTopCoins()).toEqual([]);
   });
 });
 

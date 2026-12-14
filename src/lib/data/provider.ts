@@ -53,6 +53,12 @@ export interface DataProvider {
    * not cost a build of their own: token page peers and rank, the Settings sector list.
    */
   peekTokens(): Token[] | null;
+  /**
+   * The market's largest coins across all chains (BTC, ETH, BNB, …; stablecoins and wrapped copies left out),
+   * for the Bubbles screen only: they are not Solana tokens and never join the list. Live sources only; the
+   * simulated dataset has none.
+   */
+  getTopCoins(): Promise<Token[]>;
   getToken(slug: string): Promise<Token | null>;
   getSignals(): Promise<Signal[]>;
   getResearchRuns(): Promise<ResearchRun[]>;

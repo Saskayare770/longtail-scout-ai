@@ -1,4 +1,5 @@
 import { symbolCounts, symbolKey } from "@/lib/identity";
+import { BUBBLE_PREVIEW_OPTIONS, pickBubbleTokens } from "@/lib/bubbles";
 import { largestCoins, sectorsIn, sumKnown, topMovers } from "@/lib/selectors";
 import { compareNullable } from "@/lib/utils";
 import type { DataSourceId, Sector, Token } from "@/lib/types";
@@ -86,6 +87,8 @@ export function overviewSeed(tokens: readonly Token[], signalTokenIds: readonly 
     ...topMovers(tokens, "up", OVERVIEW_MOVERS).map((token) => token.id),
     ...topMovers(tokens, "down", OVERVIEW_LAGGARDS).map((token) => token.id),
     ...signalTokenIds.slice(0, OVERVIEW_SIGNALS),
+    // The bubble preview card: the most traded tokens (it picks the same ones from the seed as from the list).
+    ...pickBubbleTokens(tokens, BUBBLE_PREVIEW_OPTIONS).tokens.map((token) => token.id),
   ]);
   return tokens.filter((token) => ids.has(token.id));
 }

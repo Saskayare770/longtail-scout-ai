@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { BUBBLE_PREVIEW_OPTIONS, pickBubbleTokens } from "@/lib/bubbles";
 import { TOKENS } from "@/lib/mock/tokens";
 import { largestCoins, MOVER_MIN_LIQUIDITY, MOVER_MIN_VOLUME, sectorsIn, sumKnown, topMovers } from "@/lib/selectors";
 import { compareNullable } from "@/lib/utils";
@@ -37,9 +38,11 @@ describe("first-screen seeds", () => {
     expect(topMovers(seed, "up", OVERVIEW_MOVERS)).toEqual(topMovers(tokens, "up", OVERVIEW_MOVERS));
     expect(topMovers(seed, "down", OVERVIEW_LAGGARDS)).toEqual(topMovers(tokens, "down", OVERVIEW_LAGGARDS));
     expect(seed.map((token) => token.id)).toContain(signalToken.id);
-    // List order, no repeats, far fewer than the whole list.
+    // The bubble preview card draws the same tokens from the seed as from the full list.
+    expect(pickBubbleTokens(seed, BUBBLE_PREVIEW_OPTIONS).tokens).toEqual(pickBubbleTokens(tokens, BUBBLE_PREVIEW_OPTIONS).tokens);
+    // List order, no repeats, never more than the cards need.
     expect(seed).toEqual(tokens.filter((token) => seed.includes(token)));
-    expect(seed.length).toBeLessThanOrEqual(OVERVIEW_LARGEST + OVERVIEW_MOVERS + OVERVIEW_LAGGARDS + 1);
+    expect(seed.length).toBeLessThanOrEqual(OVERVIEW_LARGEST + OVERVIEW_MOVERS + OVERVIEW_LAGGARDS + 1 + BUBBLE_PREVIEW_OPTIONS.count);
   });
 
   it("summarises the whole list: count, sectors, known totals and shared symbols of the seed", () => {

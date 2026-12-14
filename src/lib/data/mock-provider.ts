@@ -26,6 +26,11 @@ export const mockProvider: DataProvider = {
     return TOKENS;
   },
 
+  // The simulated dataset has no coins outside Solana; live top coins would mix real data into the simulation.
+  async getTopCoins() {
+    return [];
+  },
+
   async getToken(slug: string) {
     return TOKEN_BY_SLUG.get(slug) ?? null;
   },

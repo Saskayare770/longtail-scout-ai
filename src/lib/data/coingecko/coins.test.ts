@@ -3,7 +3,9 @@ import {
   coinChartWindows,
   coinDetailFrom,
   isCoinId,
+  pickTopCoins,
   plainText,
+  TOP_COIN_MIN_VOLUME,
   roundSignificant,
   safeImageUrl,
   sectorMembership,
@@ -273,6 +275,33 @@ describe("roundSignificant", () => {
   it("is what a coin's sparkline carries", () => {
     const token = tokenFromMarketCoin(marketRow(), { fetchedAt: FETCHED, mint: MINT, sector: "Meme", liquidity: 900_000 });
     expect(token?.sparkline?.every((value) => value === Number(value.toPrecision(4)))).toBe(true);
+  });
+});
+
+describe("pickTopCoins", () => {
+  const coin = (id: string, symbol: string, name: string, patch: Record<string, unknown> = {}) => {
+    const token = tokenFromMarketCoin(
+      marketRow({ id, symbol, name, current_price: 100, total_volume: 2e9, price_change_percentage_24h_in_currency: 2, price_change_percentage_7d_in_currency: 6, ...patch }),
+      { fetchedAt: FETCHED, mint: null, sector: null, liquidity: null, explainScore: false },
+    );
+    if (!token) throw new Error("fixture");
+    return token;
+  };
+
+  it("keeps the largest real coins in order, without stablecoins, copies or thin trading", () => {
+    const coins = [
+      coin("bitcoin", "btc", "Bitcoin"),
+      coin("tether", "usdt", "Tether", { current_price: 1, price_change_percentage_24h_in_currency: 0.01, price_change_percentage_7d_in_currency: 0.02 }),
+      coin("ethereum", "eth", "Ethereum"),
+      coin("wrapped-bitcoin", "wbtc", "Wrapped Bitcoin"),
+      coin("lido-staked-ether", "steth", "Lido Staked Ether"),
+      coin("coinbase-btc", "cbbtc", "Coinbase BTC"),
+      coin("figure-heloc", "figr_heloc", "Figure Heloc", { total_volume: TOP_COIN_MIN_VOLUME - 1 }),
+      coin("sonic", "s", "Sonic"),
+      coin("solana", "sol", "Solana"),
+    ];
+    expect(pickTopCoins(coins).map((token) => token.id)).toEqual(["bitcoin", "ethereum", "sonic", "solana"]);
+    expect(pickTopCoins(coins, 2).map((token) => token.id)).toEqual(["bitcoin", "ethereum"]);
   });
 });
 
