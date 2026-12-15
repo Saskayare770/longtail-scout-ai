@@ -179,9 +179,14 @@ export function useBubbleMotion({
     wake.current();
   }, []);
 
-  /** Lets a held bubble go at a speed (px/s); with reduced motion it stays where it is. */
+  /**
+   * Lets a held bubble go at a speed (px/s); with reduced motion it stays where it is. A bubble that was under
+   * the mouse before the drag stops counting as hovered: otherwise the hover brake stopped a throw within a few
+   * frames whenever the mouse stayed still after the flick.
+   */
   const release = useCallback((id: string, vx: number, vy: number) => {
     control.current.heldId = null;
+    if (control.current.hoveredId === id) control.current.hoveredId = null;
     const body = world.current.bodies.find((item) => item.id === id);
     if (body && !control.current.reduced) {
       body.vx = vx;

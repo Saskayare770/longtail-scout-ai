@@ -213,7 +213,9 @@ export function BubbleField({
       current.moved = true;
       hold(current.id);
       field.current.draggingId = current.id;
-      showTip(null);
+      // Nothing is hovered while dragging, so the bubble is not braked as "under the mouse" once it is thrown;
+      // the next mouse move finds what is under it again.
+      setHovered(null);
       event.currentTarget.style.cursor = "grabbing";
     }
     if (!at) return;
