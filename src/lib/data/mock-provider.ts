@@ -70,6 +70,11 @@ export const mockProvider: DataProvider = {
     if (!token || token.metrics.price === null) return [] satisfies Trade[];
     return tradesFor(tokenId, token.metrics.price);
   },
+
+  // No simulated whale trades: the screens say whale trades need live data.
+  async getWhaleTrades() {
+    return [];
+  },
 };
 
 // Which provider serves a request is decided in `src/lib/data/resolve.ts` (getDataSource).

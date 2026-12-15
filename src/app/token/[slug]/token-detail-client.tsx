@@ -47,6 +47,8 @@ import type {
   Trade,
   TokenProfile,
 } from "@/lib/types";
+import { WHALE_NOTE, WhaleTradeList } from "@/components/whales/whale-trades";
+import type { WhaleTrade } from "@/lib/whales";
 
 const TABS = [
   { value: "overview", label: "Overview" },
@@ -87,6 +89,7 @@ export function TokenDetailClient({
   listSource,
   research,
   trades,
+  whaleTrades = [],
   holders = null,
   ai = null,
 }: {
@@ -101,6 +104,8 @@ export function TokenDetailClient({
   listSource: DataSourceId;
   research: ResearchRun | null;
   trades: Trade[];
+  /** Live data only: the token's trades of $10K+ over the last day, across all its pools. */
+  whaleTrades?: WhaleTrade[];
   /** Live data only: the largest token accounts from the Solana RPC, when it could read them. */
   /** Streams in after the page renders; null when the chain is not read for holders. */
   holders?: Promise<LargestAccounts | null> | null;
@@ -565,6 +570,31 @@ export function TokenDetailClient({
                       ))}
                     </tbody>
                   </table>
+                  <section className="mt-4 border-t border-line pt-3" aria-labelledby={`${tabsId}whales`}>
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <h3 id={`${tabsId}whales`} className="text-[12px] font-semibold text-ink">
+                        Whale trades
+                        <span className="ml-1.5 text-[10px] font-normal text-dim">$10K+ · all pools · last 24h</span>
+                      </h3>
+                      <Link href="/whales" className="text-[10.5px] text-accent hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center">
+                        All whale trades →
+                      </Link>
+                    </div>
+                    <div className="mt-1.5">
+                      {token.source === "mock" ? (
+                        <p className="py-6 text-center text-[11px] text-muted">Whale trades need live data; the simulated dataset has none.</p>
+                      ) : (
+                        <WhaleTradeList
+                          trades={whaleTrades}
+                          nowMs={nowMs}
+                          currency={preferences.currency}
+                          symbol={token.symbol}
+                          empty="No trades of $10K or more in the last 24 hours, or trade data is unavailable for this token right now."
+                        />
+                      )}
+                    </div>
+                    <p className="mt-2 text-[10px] leading-snug text-dim">{WHALE_NOTE}</p>
+                  </section>
                 </div>
               ) : null}
             </div>

@@ -1,7 +1,7 @@
 import type { MetadataRoute } from "next";
 import { siteUrl } from "@/lib/site";
 
-const SCREENS = ["/", "/explorer", "/bubbles", "/scanner", "/new", "/research", "/privacy", "/terms"];
+const SCREENS = ["/", "/explorer", "/bubbles", "/whales", "/scanner", "/new", "/research", "/privacy", "/terms"];
 
 /**
  * The public screens worth finding in search. Token pages are excluded in

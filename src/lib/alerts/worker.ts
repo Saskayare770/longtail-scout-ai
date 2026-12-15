@@ -27,6 +27,7 @@ import {
 } from "@/lib/alerts/store";
 import { CoinGeckoError, createCoinGeckoClient, type CoinGeckoClient } from "@/lib/data/coingecko/client";
 import { runScheduledFactsRefresh } from "@/lib/data/facts/scheduled";
+import { runScheduledWhaleRefresh } from "@/lib/data/whales/scheduled";
 import { coinGeckoPausedFor, guardClient } from "@/lib/data/coingecko/guard";
 import { knownLiveIds, warmKnownLiveIds } from "@/lib/data/coingecko/provider";
 import { runScheduledCleanup } from "@/lib/db/cleanup";
@@ -501,8 +502,12 @@ export function startAlertWorker(): void {
   };
   async function tick(): Promise<void> {
     try {
-      // Token facts (listing dates, holder counts for a few coins) refresh alongside; never throws.
-      const [summary] = await Promise.all([runAlertCheck(Date.now(), { budgetMs: IN_PROCESS_BUDGET_MS }), runScheduledFactsRefresh()]);
+      // Token facts (listing dates, holder counts for a few coins) and whale trades refresh alongside; neither throws.
+      const [summary] = await Promise.all([
+        runAlertCheck(Date.now(), { budgetMs: IN_PROCESS_BUDGET_MS }),
+        runScheduledFactsRefresh(),
+        runScheduledWhaleRefresh(),
+      ]);
       if (summary.fired > 0) console.info(`[alerts] ${summary.fired} alert(s) for ${summary.users} account(s); ${summary.pushed} push message(s) delivered`);
       // Expired codes, sessions, nonces and old counters (src/lib/db/cleanup.ts); never throws.
       await runScheduledCleanup();

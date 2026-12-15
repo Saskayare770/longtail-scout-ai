@@ -10,6 +10,7 @@ import { mockProvider } from "@/lib/data/mock-provider";
 import { solanaChainFromEnv } from "@/lib/data/solana/chain";
 import type { DataProvider } from "@/lib/data/provider";
 import { SOURCE_COOKIE, type SourceInfo } from "@/lib/data/source";
+import type { WhaleCandidate } from "@/lib/whales";
 
 /**
  * The single place that decides where data comes from.
@@ -66,6 +67,22 @@ export async function liveTrackedCoins(): Promise<TrackedCoin[] | null> {
   try {
     const tokens = await getLiveProvider(client).getTokens();
     return tokens.flatMap((token) => (token.coingeckoId ? [{ id: token.coingeckoId, mint: token.mint || null }] : []));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The live list's tokens for the whale refresh's pick (it keeps the most
+ * traded): the list this process built last when it is recent, else a build.
+ * Null without a live key or when the list cannot be built.
+ */
+export async function liveWhaleCandidates(): Promise<WhaleCandidate[] | null> {
+  const client = getLiveClient();
+  if (!client) return null;
+  try {
+    const provider = getLiveProvider(client);
+    return provider.peekTokens() ?? (await provider.getTokens());
   } catch {
     return null;
   }

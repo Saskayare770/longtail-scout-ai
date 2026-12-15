@@ -23,6 +23,15 @@ const PATHS: Record<NavIconName, React.ReactNode> = {
       <circle cx="16.5" cy="16.8" r="3.8" />
     </>
   ),
+  whales: (
+    <>
+      <path d="M2.8 12.3h10.6c2.6 0 4.6-1.4 5.6-3.6l.5-1.1" />
+      <path d="M2.8 12.3c0 4 3.3 6.7 8.3 6.7 4.9 0 8.1-3.2 8.4-8" />
+      <path d="M19.5 7.6l2.1-2.2M19.5 7.6l-.3-3" />
+      <path d="M6.5 9.6V6.9M5 7.7l1.5-.8 1.5.8" />
+      <circle cx="6.8" cy="14.8" r=".8" />
+    </>
+  ),
   scanner: (
     <>
       <circle cx="11" cy="11" r="7" />

@@ -1,0 +1,149 @@
+import { createClient, type Client } from "@libsql/client";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  acquireWhaleLease,
+  dueWhaleTokens,
+  lastPickedAt,
+  markWhaleChecked,
+  readWhaleFeed,
+  releaseWhaleLease,
+  saveWhaleTrades,
+  staleWhaleCleanup,
+  syncWhaleTokens,
+  WHALE_RETENTION_MS,
+  WHALE_WINDOW_MS,
+} from "@/lib/data/whales/store";
+import { migrate } from "@/lib/db/schema";
+import type { WhalePick, WhaleQuery, WhaleTrade } from "@/lib/whales";
+
+const NOW = Date.UTC(2026, 11, 15, 12);
+const MINUTE = 60_000;
+const MINT_A = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
+const MINT_B = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN";
+const MINT_C = "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm";
+
+function candidate(mint: string, symbol: string, volume: number): WhalePick {
+  return {
+    mint,
+    slug: symbol.toLowerCase(),
+    symbol,
+    name: `${symbol} token`,
+    image: "https://coin-images.coingecko.com/coins/images/1/small/x.png",
+    volume24h: volume,
+  };
+}
+
+function trade(id: string, side: "buy" | "sell", volumeUsd: number, at: number): WhaleTrade {
+  return { id, txHash: "A".repeat(88), wallet: "9".repeat(44), side, volumeUsd, tokenAmount: 10, priceUsd: 1, poolAddress: null, dex: "orca", at };
+}
+
+const QUERY: WhaleQuery = { min: 10_000, side: "all", mint: null, limit: 100 };
+
+let client: Client;
+
+beforeEach(async () => {
+  client = createClient({ url: ":memory:" });
+  await migrate(client);
+});
+
+afterEach(() => client.close());
+
+describe("whale store", () => {
+  it("records picks and serves the current ones, never read first, then the longest ago", async () => {
+    expect(await lastPickedAt(client)).toBeNull();
+    expect(await syncWhaleTokens(client, [], NOW)).toBe(0);
+    expect(await lastPickedAt(client)).toBeNull(); // an empty pick changes nothing
+    await syncWhaleTokens(client, [candidate(MINT_A, "AAA", 3e6), candidate(MINT_B, "BBB", 2e6), candidate(MINT_C, "CCC", 1e6)], NOW);
+    expect(await lastPickedAt(client)).toBe(NOW);
+    await markWhaleChecked(client, MINT_A, NOW);
+    await markWhaleChecked(client, MINT_B, NOW - MINUTE);
+    expect(await dueWhaleTokens(client, 10)).toEqual([MINT_C, MINT_B, MINT_A]);
+    expect(await dueWhaleTokens(client, 1)).toEqual([MINT_C]);
+    // A later pick without C: C keeps its row (it names older trades) but is no longer read.
+    await syncWhaleTokens(client, [candidate(MINT_A, "AAA", 3e6), candidate(MINT_B, "BBB", 2e6)], NOW + MINUTE);
+    expect(await dueWhaleTokens(client, 10)).toEqual([MINT_B, MINT_A]);
+  });
+
+  it("stores each trade once and marks the token as read", async () => {
+    await syncWhaleTokens(client, [candidate(MINT_A, "AAA", 3e6)], NOW);
+    const first = [trade(`${MINT_A}:1`, "buy", 20_000, NOW - MINUTE), trade(`${MINT_A}:2`, "sell", 60_000, NOW - 2 * MINUTE)];
+    expect(await saveWhaleTrades(client, MINT_A, first, NOW)).toBe(2);
+    expect(await saveWhaleTrades(client, MINT_A, [...first, trade(`${MINT_A}:3`, "buy", 15_000, NOW)], NOW + MINUTE)).toBe(1);
+    const feed = await readWhaleFeed(client, QUERY, NOW + MINUTE);
+    expect(feed.trades.map((item) => item.id)).toEqual([`${MINT_A}:3`, `${MINT_A}:1`, `${MINT_A}:2`]);
+    expect(feed.updatedAt).toBe(NOW + MINUTE);
+    expect(await saveWhaleTrades(client, MINT_A, [], NOW + 2 * MINUTE)).toBe(0);
+    expect((await readWhaleFeed(client, QUERY, NOW + 2 * MINUTE)).updatedAt).toBe(NOW + 2 * MINUTE);
+  });
+
+  it("filters the feed by size, side, token and window, and sums flows per token", async () => {
+    await syncWhaleTokens(client, [candidate(MINT_A, "AAA", 3e6), candidate(MINT_B, "BBB", 2e6)], NOW);
+    await saveWhaleTrades(
+      client,
+      MINT_A,
+      [
+        trade(`${MINT_A}:1`, "buy", 20_000, NOW - MINUTE),
+        trade(`${MINT_A}:2`, "sell", 60_000, NOW - 2 * MINUTE),
+        trade(`${MINT_A}:3`, "buy", 70_000, NOW - 3 * MINUTE),
+        trade(`${MINT_A}:old`, "buy", 900_000, NOW - WHALE_WINDOW_MS - 1),
+      ],
+      NOW,
+    );
+    await saveWhaleTrades(client, MINT_B, [trade(`${MINT_B}:1`, "sell", 80_000, NOW - 4 * MINUTE)], NOW);
+
+    const all = await readWhaleFeed(client, QUERY, NOW);
+    expect(all.trades.map((item) => item.id)).toEqual([`${MINT_A}:1`, `${MINT_A}:2`, `${MINT_A}:3`, `${MINT_B}:1`]);
+    expect(all.trades[0]).toMatchObject({ mint: MINT_A, side: "buy", volumeUsd: 20_000, dex: "orca", poolAddress: null });
+    expect(all.tokens.map((token) => token.symbol)).toEqual(["AAA", "BBB"]);
+    expect(all.liveOnly).toBe(false);
+
+    const big = await readWhaleFeed(client, { ...QUERY, min: 50_000 }, NOW);
+    expect(big.trades.map((item) => item.id)).toEqual([`${MINT_A}:2`, `${MINT_A}:3`, `${MINT_B}:1`]);
+    // Flows cover every token and both sides at the minimum, whatever the side or token filter.
+    const sells = await readWhaleFeed(client, { ...QUERY, min: 50_000, side: "sell", mint: MINT_A }, NOW);
+    expect(sells.trades.map((item) => item.id)).toEqual([`${MINT_A}:2`]);
+    expect(sells.flows.sort((a, b) => a.mint.localeCompare(b.mint))).toEqual([
+      { mint: MINT_A, buyUsd: 70_000, sellUsd: 60_000, buys: 1, sells: 1 },
+      { mint: MINT_B, buyUsd: 0, sellUsd: 80_000, buys: 0, sells: 1 },
+    ].sort((a, b) => a.mint.localeCompare(b.mint)));
+
+    const limited = await readWhaleFeed(client, { ...QUERY, limit: 5 }, NOW);
+    expect(limited.trades).toHaveLength(4);
+  });
+
+  it("names trades of a token that is no longer picked, after the current picks", async () => {
+    await syncWhaleTokens(client, [candidate(MINT_C, "CCC", 9e6)], NOW - MINUTE);
+    await saveWhaleTrades(client, MINT_C, [trade(`${MINT_C}:1`, "buy", 20_000, NOW - MINUTE)], NOW - MINUTE);
+    await syncWhaleTokens(client, [candidate(MINT_A, "AAA", 3e6)], NOW);
+    const feed = await readWhaleFeed(client, QUERY, NOW);
+    expect(feed.tokens.map((token) => token.symbol)).toEqual(["AAA", "CCC"]);
+    expect(feed.trades.map((item) => item.mint)).toEqual([MINT_C]);
+    expect(feed.updatedAt).toBeNull(); // the current pick was not read yet
+  });
+
+  it("keeps only allow-listed logos", async () => {
+    await syncWhaleTokens(client, [{ ...candidate(MINT_A, "AAA", 1), image: "https://evil.example/x.png" }], NOW);
+    expect((await readWhaleFeed(client, QUERY, NOW)).tokens[0].image).toBeNull();
+  });
+
+  it("deletes old trades, then tokens not picked for the retention once their trades are gone", async () => {
+    await syncWhaleTokens(client, [candidate(MINT_C, "CCC", 1)], NOW - WHALE_RETENTION_MS - 2 * MINUTE);
+    await saveWhaleTrades(client, MINT_C, [trade(`${MINT_C}:1`, "buy", 20_000, NOW - WHALE_RETENTION_MS - MINUTE)], NOW);
+    await syncWhaleTokens(client, [candidate(MINT_A, "AAA", 1)], NOW);
+    await saveWhaleTrades(client, MINT_A, [trade(`${MINT_A}:1`, "buy", 20_000, NOW - MINUTE)], NOW);
+    const count = async (table: string) => Number((await client.execute(`SELECT COUNT(*) AS n FROM ${table}`)).rows[0].n);
+
+    const [trades, tokens] = await client.batch(staleWhaleCleanup(NOW, 100), "write");
+    expect([trades.rowsAffected, tokens.rowsAffected]).toEqual([1, 1]);
+    expect(await count("whale_trades")).toBe(1);
+    expect(await count("whale_tokens")).toBe(1);
+  });
+
+  it("runs once at a time across instances", async () => {
+    expect(await acquireWhaleLease(client, NOW, 60_000)).toBe(true);
+    expect(await acquireWhaleLease(client, NOW + 1_000, 60_000)).toBe(false);
+    await releaseWhaleLease(client, NOW, 4.5 * MINUTE);
+    expect(await acquireWhaleLease(client, NOW + 2 * MINUTE, 60_000)).toBe(false);
+    expect(await acquireWhaleLease(client, NOW + 5 * MINUTE, 60_000)).toBe(true);
+  });
+});

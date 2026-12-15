@@ -26,6 +26,7 @@ import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { useScoredTokens } from "@/components/providers/use-scored-tokens";
 import { useTokenList } from "@/components/providers/token-list";
 import { BubblePreview } from "@/components/bubbles/bubble-preview";
+import { WhaleCard } from "@/components/whales/whale-card";
 import { averageScore, scoreSortValue } from "@/lib/score";
 import { largestCoins, scannerPicks, sectorsIn, topMovers, unverifiedChecks } from "@/lib/selectors";
 import { cn } from "@/lib/utils";
@@ -177,6 +178,14 @@ export function OverviewClient({
             >
               Bubbles
             </Link>
+            {isMock ? null : (
+              <Link
+                href="/whales"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-glass/[0.05] px-3 text-[12px] font-medium text-ink ring-1 ring-inset ring-line-strong transition hover:bg-glass/[0.08] pointer-coarse:h-9"
+              >
+                Whales
+              </Link>
+            )}
             <Link
               href="/scanner"
               className="inline-flex h-8 items-center gap-1.5 rounded-lg btn-brand px-3 text-[12px] font-semibold transition hover:brightness-105"
@@ -250,6 +259,9 @@ export function OverviewClient({
 
       {/* The way into the Bubbles screen, large enough to see on a phone (the bottom bar has no room for it). */}
       <BubblePreview tokens={baseTokens} />
+
+      {/* The way into the Whales screen (the bottom bar has no room for it either). Live data only. */}
+      <WhaleCard source={source} />
 
       {/* The chart keeps its own height; "Largest coins" below it fills the column next to the two sector cards. */}
       <div className="grid gap-2.5 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">

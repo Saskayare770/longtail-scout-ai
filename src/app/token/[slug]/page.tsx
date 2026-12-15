@@ -52,10 +52,11 @@ export async function generateMetadata({ params }: TokenPageProps): Promise<Meta
 export default async function TokenPage({ params }: TokenPageProps) {
   const { slug } = await params;
   const { provider, info } = await getDataSource();
-  const [token, runs, trades, ai] = await Promise.all([
+  const [token, runs, trades, whaleTrades, ai] = await Promise.all([
     provider.getToken(slug),
     provider.getResearchRuns(),
     provider.getTrades(slug),
+    provider.getWhaleTrades(slug),
     provider.live ? researchAvailability() : Promise.resolve(null),
   ]);
 
@@ -83,6 +84,7 @@ export default async function TokenPage({ params }: TokenPageProps) {
       listSource={info.active}
       research={research}
       trades={trades}
+      whaleTrades={whaleTrades}
       holders={holders}
       ai={ai ? { available: ai.available, reason: ai.reason } : null}
     />

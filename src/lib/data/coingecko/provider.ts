@@ -64,6 +64,8 @@ import { averageScore, computeScore, riskFor } from "@/lib/score";
 import { rotationOf, sumKnown } from "@/lib/selectors";
 import type { MarketSnapshot, NewListing, OnchainMint, Sector, Token, TokenLink, TokenProfile, Trade } from "@/lib/types";
 import { hashString } from "@/lib/utils";
+import { whaleTradesFrom } from "@/lib/data/whales/parse";
+import { WHALE_MIN_USD, type WhaleTrade } from "@/lib/whales";
 
 /**
  * Live data provider backed by the CoinGecko Pro API. Server-only.
@@ -114,6 +116,8 @@ const TTL = {
   ohlcvDay: 900,
   // Trades were about half of each token page's credit cost at 120s; the list is a sample, not a live tape.
   trades: 600,
+  /** A token page's whale trades (all pools, $10K+): one call per coin per 5 minutes at most. */
+  whaleTrades: 300,
   solPrice: 300,
   solChartHourly: 900,
   solChartDaily: 3_600,
@@ -1559,6 +1563,31 @@ async function loadTrades(client: CoinGeckoClient, dex: DexScreenerClient, chain
   return response ? tradesFrom(response.data, mint) : [];
 }
 
+/** Whale trades shown on a token page: the newest this many. */
+const PAGE_WHALE_TRADES = 50;
+
+/**
+ * The token's trades of at least WHALE_MIN_USD over the last day, across all its pools (one call, cached
+ * TTL.whaleTrades; a copy older than twice that is asked for again, so a coin nobody opened for hours does
+ * not show hours-old trades as the newest). Not for tokens CoinGecko has not indexed.
+ */
+async function loadWhaleTrades(client: CoinGeckoClient, dex: DexScreenerClient, chain: SolanaChain | null, slug: string): Promise<WhaleTrade[]> {
+  // Same request-scoped cache as the page's getToken, so this adds no calls; unknown slugs stop here.
+  const token = await optional(loadTokenDetail(client, dex, chain, slug));
+  if (!token || token.dataProvider === "dexscreener") return [];
+  const mint = token.mint || null;
+  if (!mint || !isSolanaAddress(mint)) return [];
+  const response = await optional(
+    recentAnswer<unknown>(
+      pageClientFor(client),
+      `/onchain/networks/${NETWORK}/tokens/${mint}/trades`,
+      { trade_volume_in_usd_greater_than: WHALE_MIN_USD },
+      TTL.whaleTrades,
+    ),
+  );
+  return response ? whaleTradesFrom(response.data, mint, WHALE_MIN_USD).slice(0, PAGE_WHALE_TRADES) : [];
+}
+
 // ---------------------------------------------------------------- market
 
 /** The SOL quote (cached TTL.solPrice); null when it could not be read. */
@@ -1686,6 +1715,7 @@ export function createCoinGeckoProvider(
     // No AI provider yet (phase 5): never present templated text as research on live data.
     getResearchRuns: async () => [],
     getTrades: (slug) => loadTrades(client, dex, chain, slug),
+    getWhaleTrades: (slug) => loadWhaleTrades(client, dex, chain, slug),
     getNewListings: () => loadNewListings(client, dex),
     getStatus: async () => universeStatus(),
     getShellStatus: (waitMs) => shellStatus(waitMs),

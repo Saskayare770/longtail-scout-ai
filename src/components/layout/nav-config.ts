@@ -2,6 +2,7 @@ export type NavIconName =
   | "overview"
   | "explorer"
   | "bubbles"
+  | "whales"
   | "scanner"
   | "launches"
   | "research"
@@ -26,6 +27,7 @@ export const NAV_ROUTES = {
   overview: { href: "/", label: "Overview", icon: "overview", shortcut: "G O" },
   explorer: { href: "/explorer", label: "Token Explorer", shortLabel: "Explorer", icon: "explorer", shortcut: "G E" },
   bubbles: { href: "/bubbles", label: "Bubbles", icon: "bubbles", shortcut: "G B" },
+  whales: { href: "/whales", label: "Whales", icon: "whales", shortcut: "G H" },
   research: { href: "/research", label: "AI Research", icon: "research", shortcut: "G R" },
   new: { href: "/new", label: "New", icon: "launches", shortcut: "G N" },
   scanner: { href: "/scanner", label: "Scanner", icon: "scanner", shortcut: "G S" },
@@ -36,11 +38,11 @@ export const NAV_ROUTES = {
 
 /** Desktop sidebar: main items, under their group headings. */
 export const NAV_GROUPS: ReadonlyArray<{ label: string; items: readonly NavItem[] }> = [
-  { label: "Market", items: [NAV_ROUTES.overview, NAV_ROUTES.explorer, NAV_ROUTES.bubbles] },
+  { label: "Market", items: [NAV_ROUTES.overview, NAV_ROUTES.explorer, NAV_ROUTES.bubbles, NAV_ROUTES.whales] },
   { label: "Discovery", items: [NAV_ROUTES.research, NAV_ROUTES.new] },
 ];
 
-/** Desktop sidebar: main items, in order (Overview, Token Explorer, Bubbles, AI Research, New). */
+/** Desktop sidebar: main items, in order (Overview, Token Explorer, Bubbles, Whales, AI Research, New). */
 export const NAV_PRIMARY: readonly NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
 
 /** Desktop sidebar: links revealed by "More" (the account entry and theme switch sit there too). */
@@ -52,7 +54,10 @@ export const MORE_ROUTES: readonly string[] = [...NAV_MORE.map((item) => item.hr
 /** Desktop sidebar: pinned to the bottom. */
 export const NAV_SECONDARY: readonly NavItem[] = [NAV_ROUTES.settings];
 
-/** Mobile bottom bar, in order. Bubbles, Scanner, Alerts, profile and theme live in Settings on mobile; Watchlist is in the top bar. */
+/**
+ * Mobile bottom bar, in order. Bubbles, Scanner, Alerts, profile and theme live in Settings on mobile; Whales is reached from the
+ * Overview (its card and the hero link); Watchlist is in the top bar.
+ */
 export const NAV_MOBILE: readonly NavItem[] = [
   NAV_ROUTES.overview,
   NAV_ROUTES.explorer,

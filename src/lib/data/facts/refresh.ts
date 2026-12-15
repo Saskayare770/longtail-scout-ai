@@ -17,6 +17,7 @@ import {
   syncTokenFacts,
   type TrackedCoin,
 } from "@/lib/data/facts/store";
+import { runJobs, withinMs, type Job } from "@/lib/data/scheduled-jobs";
 import { db } from "@/lib/db/client";
 
 /**
@@ -82,38 +83,6 @@ function factsCoinGecko(env: Record<string, string | undefined>): CoinGeckoClien
 
 function messageOf(error: unknown): string {
   return error instanceof CoinGeckoError ? `${error.kind}` : error instanceof Error ? error.name : "unknown";
-}
-
-/** The promise's value, or null when it fails or takes longer than `ms` (a cold list build must not eat the whole run). */
-function withinMs<T>(promise: Promise<T>, ms: number): Promise<T | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<null>((resolve) => {
-    timer = setTimeout(() => resolve(null), ms);
-    (timer as { unref?: () => void }).unref?.();
-  });
-  return Promise.race([promise.catch(() => null), late]).finally(() => clearTimeout(timer));
-}
-
-type Job = () => Promise<"ok" | "failed" | "stop">;
-
-/** Runs jobs a few at a time; no job starts after `deadline` or once one says stop. */
-async function runJobs(jobs: Job[], deadline: number, clock: () => number): Promise<{ done: number; failed: number }> {
-  let next = 0;
-  let done = 0;
-  let failed = 0;
-  let stopped = false;
-  async function lane(): Promise<void> {
-    while (!stopped && next < jobs.length && clock() < deadline) {
-      const job = jobs[next];
-      next += 1;
-      const outcome = await job();
-      if (outcome === "ok") done += 1;
-      else failed += 1;
-      if (outcome === "stop") stopped = true;
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, jobs.length) }, lane));
-  return { done, failed };
 }
 
 function outcomeOf(error: unknown): "failed" | "stop" {
@@ -202,7 +171,7 @@ export async function runTokenFactsRefresh(now: number = Date.now(), deps: Facts
         }
       });
     }
-    const ran = await runJobs(jobs, deadline, clock);
+    const ran = await runJobs(jobs, deadline, clock, CONCURRENCY);
     summary.failed = ran.failed;
     if (ran.failed > 0) console.warn(`[facts] ${ran.failed} token fact call(s) failed; they are retried next run`);
     return summary;

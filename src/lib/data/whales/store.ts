@@ -1,0 +1,236 @@
+import type { Client, InStatement } from "@libsql/client";
+import { safeImageUrl } from "@/lib/data/coingecko/images";
+import {
+  WHALE_WINDOW_HOURS,
+  type WhaleFeed,
+  type WhaleFeedTrade,
+  type WhaleFlow,
+  type WhalePick,
+  type WhaleQuery,
+  type WhaleSide,
+  type WhaleToken,
+  type WhaleTrade,
+} from "@/lib/whales";
+
+/**
+ * Database access for whale trades (tables whale_tokens and whale_trades,
+ * see ./schema.ts). All SQL uses bound parameters.
+ */
+
+const HOUR_MS = 3_600_000;
+
+/** Trades, and tokens no longer picked, are deleted after this (src/lib/db/cleanup.ts). */
+export const WHALE_RETENTION_MS = 72 * HOUR_MS;
+/** The feed's window. */
+export const WHALE_WINDOW_MS = WHALE_WINDOW_HOURS * HOUR_MS;
+
+const LEASE_NAME = "whale_lease";
+const PICKED_NAME = "whale_picked_at";
+
+function num(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function text(value: unknown): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+/**
+ * Records a new pick: every picked token gets `picked_at = now` (and its
+ * current name, symbol, logo and on-chain volume), and the pick time is stored, so
+ * tokens left out stop being refreshed but still name their older trades.
+ * One write round trip.
+ */
+export async function syncWhaleTokens(client: Client, tokens: readonly WhalePick[], now: number): Promise<number> {
+  if (tokens.length === 0) return 0;
+  const statements: InStatement[] = tokens.map((token) => ({
+    sql: `INSERT INTO whale_tokens (mint, slug, symbol, name, image, volume_24h, picked_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(mint) DO UPDATE SET
+            slug = excluded.slug, symbol = excluded.symbol, name = excluded.name, image = excluded.image,
+            volume_24h = excluded.volume_24h, picked_at = excluded.picked_at`,
+    args: [token.mint, token.slug, token.symbol, token.name, safeImageUrl(token.image), token.volume24h, now],
+  }));
+  statements.push({
+    sql: "INSERT INTO app_secrets (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+    args: [PICKED_NAME, String(now)],
+  });
+  await client.batch(statements, "write");
+  return tokens.length;
+}
+
+/** When the followed tokens were last picked (epoch ms), or null. */
+export async function lastPickedAt(client: Client): Promise<number | null> {
+  const result = await client.execute({ sql: "SELECT value FROM app_secrets WHERE name = ?", args: [PICKED_NAME] });
+  return num((result.rows[0] as unknown as { value?: unknown } | undefined)?.value);
+}
+
+/** The current picks whose trades are due: never read first, then the longest ago. */
+export async function dueWhaleTokens(client: Client, limit: number): Promise<string[]> {
+  const result = await client.execute({
+    sql: `SELECT mint FROM whale_tokens
+          WHERE picked_at = (SELECT CAST(value AS INTEGER) FROM app_secrets WHERE name = ?)
+          ORDER BY checked_at IS NOT NULL, checked_at, mint
+          LIMIT ?`,
+    args: [PICKED_NAME, limit],
+  });
+  return (result.rows as unknown as Array<{ mint: unknown }>).map((row) => String(row.mint));
+}
+
+/**
+ * Stores a token's trades (already-known trades are kept as they are) and
+ * marks the token as read. Returns how many trades were new.
+ */
+export async function saveWhaleTrades(client: Client, mint: string, trades: readonly WhaleTrade[], now: number): Promise<number> {
+  const statements: InStatement[] = trades.map((trade) => ({
+    sql: `INSERT INTO whale_trades (id, mint, tx_hash, wallet, side, volume_usd, token_amount, price_usd, pool_address, dex, at, saved_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO NOTHING`,
+    args: [trade.id, mint, trade.txHash, trade.wallet, trade.side, trade.volumeUsd, trade.tokenAmount, trade.priceUsd, trade.poolAddress, trade.dex, trade.at, now],
+  }));
+  statements.push({ sql: "UPDATE whale_tokens SET checked_at = ? WHERE mint = ?", args: [now, mint] });
+  const results = await client.batch(statements, "write");
+  return results.slice(0, trades.length).reduce((sum, result) => sum + result.rowsAffected, 0);
+}
+
+/** Marks a token as read without trades (the source answered that it has none here). */
+export async function markWhaleChecked(client: Client, mint: string, now: number): Promise<void> {
+  await client.execute({ sql: "UPDATE whale_tokens SET checked_at = ? WHERE mint = ?", args: [now, mint] });
+}
+
+function side(value: unknown): WhaleSide | null {
+  return value === "buy" || value === "sell" ? value : null;
+}
+
+/**
+ * The feed for a query: the newest trades of the last WHALE_WINDOW_MS at or
+ * above the minimum (side and token filters applied), each followed token's
+ * buys and sells at that minimum (all tokens, both sides), the tokens they
+ * belong to, and when the followed tokens were last read. One read round trip.
+ */
+export async function readWhaleFeed(client: Client, query: WhaleQuery, now: number): Promise<WhaleFeed> {
+  const since = now - WHALE_WINDOW_MS;
+  const sideFilter = query.side === "all" ? null : query.side;
+  const [picked, tradeRows, flowRows, tokenRows] = await client.batch(
+    [
+      { sql: "SELECT value FROM app_secrets WHERE name = ?", args: [PICKED_NAME] },
+      {
+        sql: `SELECT id, mint, tx_hash, wallet, side, volume_usd, token_amount, price_usd, pool_address, dex, at FROM whale_trades
+              WHERE at >= ? AND volume_usd >= ? AND (? IS NULL OR side = ?) AND (? IS NULL OR mint = ?)
+              ORDER BY at DESC, id
+              LIMIT ?`,
+        args: [since, query.min, sideFilter, sideFilter, query.mint, query.mint, query.limit],
+      },
+      {
+        sql: `SELECT mint, side, SUM(volume_usd) AS usd, COUNT(*) AS n FROM whale_trades
+              WHERE at >= ? AND volume_usd >= ?
+              GROUP BY mint, side`,
+        args: [since, query.min],
+      },
+      { sql: "SELECT mint, slug, symbol, name, image, volume_24h, picked_at, checked_at FROM whale_tokens", args: [] },
+    ],
+    "read",
+  );
+
+  const trades: WhaleFeedTrade[] = [];
+  for (const row of tradeRows.rows as unknown as Array<Record<string, unknown>>) {
+    const tradeSide = side(row.side);
+    const volumeUsd = num(row.volume_usd);
+    const at = num(row.at);
+    const txHash = text(row.tx_hash);
+    if (!tradeSide || volumeUsd === null || at === null || !txHash) continue;
+    trades.push({
+      id: String(row.id),
+      mint: String(row.mint),
+      txHash,
+      wallet: text(row.wallet),
+      side: tradeSide,
+      volumeUsd,
+      tokenAmount: num(row.token_amount),
+      priceUsd: num(row.price_usd),
+      poolAddress: text(row.pool_address),
+      dex: text(row.dex),
+      at,
+    });
+  }
+
+  const flows = new Map<string, WhaleFlow>();
+  for (const row of flowRows.rows as unknown as Array<Record<string, unknown>>) {
+    const mint = String(row.mint);
+    const flow = flows.get(mint) ?? { mint, buyUsd: 0, sellUsd: 0, buys: 0, sells: 0 };
+    const usd = num(row.usd) ?? 0;
+    const count = num(row.n) ?? 0;
+    if (row.side === "buy") {
+      flow.buyUsd += usd;
+      flow.buys += count;
+    } else if (row.side === "sell") {
+      flow.sellUsd += usd;
+      flow.sells += count;
+    }
+    flows.set(mint, flow);
+  }
+
+  const pickedAt = num((picked.rows[0] as unknown as { value?: unknown } | undefined)?.value);
+  const used = new Set([...trades.map((trade) => trade.mint), ...flows.keys()]);
+  const rows = (tokenRows.rows as unknown as Array<Record<string, unknown>>)
+    .map((row) => ({
+      token: {
+        mint: String(row.mint),
+        slug: String(row.slug),
+        symbol: String(row.symbol),
+        name: String(row.name),
+        image: text(row.image),
+      } satisfies WhaleToken,
+      current: pickedAt !== null && num(row.picked_at) === pickedAt,
+      volume: num(row.volume_24h) ?? 0,
+      checkedAt: num(row.checked_at),
+    }))
+    .filter((row) => row.current || used.has(row.token.mint))
+    .sort((a, b) => Number(b.current) - Number(a.current) || b.volume - a.volume || a.token.mint.localeCompare(b.token.mint));
+  const known = new Set(rows.map((row) => row.token.mint));
+  const checked = rows.filter((row) => row.current && row.checkedAt !== null).map((row) => row.checkedAt as number);
+
+  return {
+    liveOnly: false,
+    // A trade or flow whose token row is gone (cleanup) cannot be named; leave it out.
+    trades: trades.filter((trade) => known.has(trade.mint)),
+    tokens: rows.map((row) => row.token),
+    flows: [...flows.values()].filter((flow) => known.has(flow.mint)),
+    updatedAt: checked.length > 0 ? Math.max(...checked) : null,
+  };
+}
+
+/** One refresh at a time across every instance sharing the database; held until `now + holdMs`. */
+export async function acquireWhaleLease(client: Client, now: number, holdMs: number): Promise<boolean> {
+  const result = await client.execute({
+    sql: `INSERT INTO app_secrets (name, value) VALUES (?, ?)
+          ON CONFLICT(name) DO UPDATE SET value = excluded.value WHERE CAST(app_secrets.value AS INTEGER) <= ?`,
+    args: [LEASE_NAME, String(now + holdMs), now],
+  });
+  return result.rowsAffected === 1;
+}
+
+/** Frees the lease, keeping the next run from starting before `startedAt + spacingMs`. */
+export async function releaseWhaleLease(client: Client, startedAt: number, spacingMs: number): Promise<void> {
+  await client.execute({ sql: "UPDATE app_secrets SET value = ? WHERE name = ?", args: [String(startedAt + spacingMs), LEASE_NAME] });
+}
+
+/** Cleanup statements (bounded): trades older than the retention, then tokens not picked within it. */
+export function staleWhaleCleanup(now: number, limit: number): InStatement[] {
+  const before = now - WHALE_RETENTION_MS;
+  return [
+    {
+      sql: "DELETE FROM whale_trades WHERE id IN (SELECT id FROM whale_trades WHERE at < ? ORDER BY at LIMIT ?)",
+      args: [before, limit],
+    },
+    {
+      sql: `DELETE FROM whale_tokens WHERE mint IN (
+              SELECT mint FROM whale_tokens WHERE picked_at < ?
+                AND mint NOT IN (SELECT mint FROM whale_trades)
+              ORDER BY picked_at LIMIT ?
+            )`,
+      args: [before, limit],
+    },
+  ];
+}

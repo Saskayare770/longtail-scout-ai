@@ -100,7 +100,10 @@ const SECTIONS: LegalSection[] = [
           </li>
           <li>
             <strong>Database</strong> (Turso) stores the account data and the sign-in records listed above (plus public facts
-            about tokens, such as holder counts, which say nothing about you).
+            about tokens, such as holder counts, which say nothing about you). For the Whales page it also keeps, for 3 days,
+            large trades in the most traded tokens as the Solana blockchain records them for everyone: the sending wallet
+            address, the size, the price, the time and the transaction. These are public records about trades, not about you,
+            and are never linked to visitors.
           </li>
           <li>
             <strong>Email</strong> (Google Gmail) delivers sign-in codes, so it receives your email address and the code.
@@ -229,7 +232,7 @@ export default function PrivacyPage() {
     <LegalPage
       eyebrow="Legal"
       title="Privacy Policy"
-      updated="13 December 2026"
+      updated="15 December 2026"
       intro={
         <p>
           This policy explains what Longtail Scout AI (&quot;the service&quot;, &quot;we&quot;) stores when you use this site,
@@ -250,7 +253,9 @@ export default function PrivacyPage() {
           kaydinaa keyed hash oo keliya oo ah email-ka iyo network-kaaga (IP), ma aha email-ka ama IP-ga laftooda. Haddii aad account sameyso, waxaan kaydinaa
           email-kaaga ama wallet-kaaga, magaca iyo sawirka aad ku darto, iyo xogta aad doorato inay la socoto account-ka. Password,
           seed phrase ama private key weligeen ma weydiino, lacagna ma dhaqaajinno. Xayeysiis iyo raadraac ma jiraan. Account-kaaga
-          iyo dhammaan xogtiisa waad tirtiri kartaa goor kasta oo aad rabto, bogga Profile.
+          iyo dhammaan xogtiisa waad tirtiri kartaa goor kasta oo aad rabto, bogga Profile. Bogga Whales wuxuu 3 maalmood kaydiyaa
+          ganacsiyada waaweyn ee blockchain-ka Solana ay u diiwaangelisay qof walba (wallet-ka diray, cadadka, waqtiga); xog adiga kugu
+          saabsan ma aha, booqdayaashana laguma xiro.
         </p>
       }
       sections={SECTIONS}

@@ -7,6 +7,7 @@ import type {
   Trade,
 } from "@/lib/types";
 import type { SourceStatus, StaleReason } from "@/lib/data/source";
+import type { WhaleTrade } from "@/lib/whales";
 
 /**
  * The single seam between UI and data. Screens never import mock modules
@@ -67,6 +68,11 @@ export interface DataProvider {
   getSignals(): Promise<Signal[]>;
   getResearchRuns(): Promise<ResearchRun[]>;
   getTrades(tokenId: string): Promise<Trade[]>;
+  /**
+   * The token's trades of at least WHALE_MIN_USD over the last day, across all its pools, newest first (live
+   * sources only; the simulated dataset has none, so nothing simulated is shown as live).
+   */
+  getWhaleTrades(tokenId: string): Promise<WhaleTrade[]>;
   /** Newly launched tokens (live sources only; the simulated dataset has none). */
   getNewListings(): Promise<NewListing[]>;
   /** Cheap, no upstream calls: reads the state of the last build. */

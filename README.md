@@ -13,6 +13,7 @@ An AI-powered Solana token discovery and market intelligence dashboard. Built fo
 - **Market Overview** — KPI tiles, 30-day market-cap chart, the largest coins (stablecoins and pegged tokens left out), sector rotation heatmap, live-style signal feed, scanner highlights (ranked by score, the same top tokens the Scanner opens with) and an AI market brief.
 - **Token Explorer** — 3,000+ Solana coins with logos; search by name, symbol, CoinGecko id or mint address; tier, sector and risk filters, a score floor and a sortable, paginated table with 7-day sparklines.
 - **Bubbles** — up to 1,000 of the most traded Solana tokens as floating bubbles, plus the market's top 10 coins (BTC, ETH, BNB, …, marked with a dashed ring): green moved up, red moved down over 1h, 24h or 7d, sized by the move, 24h volume or market cap, filtered by sector. The Overview shows a large preview card that opens it. The bubbles drift and bump into each other; drag one anywhere or flick it to throw it, and pause the motion with one button (it stays still with reduced motion). Tap a bubble for its mint address, figures and a link to its page; a List view shows the same tokens as a table. "Share picture" makes a PNG of the bubbles in your browser (the share sheet on phones, a download elsewhere) and "Post on X" opens a ready-made post you send yourself. Stablecoins and tokens with under $50K of 24h trading are left out (for 250 bubbles and more the minimum steps down to as little as $1K, and the screen says which), and unknown moves are counted, never drawn as zero. The bubbles are drawn on a canvas, so 1,000 still move smoothly; keyboard and screen-reader users get a button per bubble.
+- **Whales** — large single trades ($10K and up) in the 16 tokens most traded on Solana, read from the blockchain's trade records every 10 minutes: buy or sell, size, price, time, the sending wallet and the transaction, with links to Solscan. Filter by size ($10K–$500K+), side and token; a flow chart shows each token's whale buys against sells over 24 hours. The Overview shows the latest large trades in a card (the way in on phones), and each token page lists its own whale trades in the Trade flow tab. The wallet is the transaction's sender (it can be a bot, a router or an exchange), and a large trade is not a signal to buy or sell. Live data only.
 - **Longtail Scanner** — persistent filters (liquidity, age, holders, score, sectors, high-risk toggle, "require verified data") with ranked candidates, an unverified count and a live score breakdown.
 - **New** — brand-new Solana pools and memecoins from CoinGecko's on-chain feed plus DexScreener's latest profiles, boosts and community takeovers, with age, 5m/1h/24h moves, liquidity, buys/sells and a link to the DexScreener chart. Paid boosts are labelled as paid.
 - **Longtail Score** — a transparent, unit-tested research score with published default weights you can change in Settings. Every factor explains itself, missing data is never counted as zero, and risk flags are shown separately (see [Architecture](#architecture)).
@@ -25,7 +26,7 @@ An AI-powered Solana token discovery and market intelligence dashboard. Built fo
 - **Settings** — currency (USD, EUR, GBP, SOL), display density, sparklines, reduced motion, scanner defaults, score weights, alert thresholds and AI research options.
 - **Dark and light themes** — navy/indigo with a purple accent, or a lavender light theme; switch with the moon/sun toggle under More in the sidebar, or in Settings on phones. Gradient charts, a glowing hero and subtle entrance animations that switch off with reduced motion.
 - **Command palette and shortcuts** — `⌘K` / `Ctrl+K` to jump to any screen or token; `G` then `O`/`E`/`B`/`S`/`N`/`R`/`W`/`,` opens a screen.
-- **Responsive** — a desktop sidebar with a More menu (Scanner, account, theme); on phones a five-item bottom bar (Overview, Explorer, AI Research, New, Settings) with Bubbles, Scanner, profile and theme inside Settings. The watchlist star stays in the top bar, and a back arrow sits left of the page title on every page except the Overview. Touch targets grow on touch devices.
+- **Responsive** — a desktop sidebar with a More menu (Scanner, account, theme); on phones a five-item bottom bar (Overview, Explorer, AI Research, New, Settings) with Bubbles, Scanner, profile and theme inside Settings, and Whales reached from its Overview card. The watchlist star stays in the top bar, and a back arrow sits left of the page title on every page except the Overview. Touch targets grow on touch devices.
 - **Deterministic** — a fixed mock clock and seeded data mean server and client render identically, every time.
 
 ## Tech stack
@@ -121,7 +122,7 @@ Before opening a pull request, `typecheck`, `lint`, `test` and `build` should al
 
 ## Testing
 
-Unit tests use [Vitest](https://vitest.dev) and live next to the code they cover (`*.test.ts` / `*.test.tsx`, 95 files and 1008 tests). They cover the Longtail Score, formatting and selectors, the CoinGecko and DexScreener clients and normalisers, the Solana RPC client and parsers, live exchange rates, AI research (Gemini, Groq, validation), accounts (sign-in, sessions, sync, wallets), alerts, the proxy (rate limit, CSP, redirects) and telemetry. They never call a real API.
+Unit tests use [Vitest](https://vitest.dev) and live next to the code they cover (`*.test.ts` / `*.test.tsx`, 100 files and 1039 tests). They cover the Longtail Score, formatting and selectors, the CoinGecko and DexScreener clients and normalisers, the Solana RPC client and parsers, live exchange rates, AI research (Gemini, Groq, validation), accounts (sign-in, sessions, sync, wallets), alerts, the proxy (rate limit, CSP, redirects) and telemetry. They never call a real API.
 
 ```bash
 bun run test          # run once
@@ -137,6 +138,7 @@ Every push and pull request to `main` runs typecheck, lint, tests and a producti
 | `/` | Market Overview — KPIs, 30-day cap chart, sector rotation, signal feed, AI brief |
 | `/explorer` | Token Explorer — search, tier/sector/risk filters, score floor, sortable table |
 | `/bubbles` | Bubbles — up to 1,000 of the most traded tokens plus the top 10 coins as bubbles by 1h/24h/7d move, share picture and post on X |
+| `/whales` | Whales — $10K+ trades in the 16 most traded Solana tokens, filters by size, side and token, 24h whale flow (live data only) |
 | `/scanner` | Longtail Scanner — persistent filters, ranked candidates, live score breakdown |
 | `/new` | New — fresh Solana pools and memecoins (live data only) |
 | `/research` | AI Research — AI runs from live data (templates, optional question, English/Somali); a labelled simulated demo on the mock dataset |
