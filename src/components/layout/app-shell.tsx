@@ -14,6 +14,7 @@ import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { useAlertsFeed } from "@/components/alerts/alerts-feed";
 import { useSessionUser } from "@/components/providers/session-provider";
 import { XLinks } from "@/components/layout/x-links";
+import { SolanaMark } from "@/components/ui/solana-mark";
 import { formatPct, formatPrice } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useEffect, useRef, useState } from "react";
@@ -202,9 +203,8 @@ export function AppShell({
             <div className="ml-auto flex items-center gap-2">
               <div className="hidden items-center gap-3 rounded-lg border border-line bg-panel/70 px-2.5 py-1 lg:flex">
                 <span className="flex items-center gap-1.5 text-[11px]">
-                  <span className="grid size-4 place-items-center rounded-full bg-[linear-gradient(145deg,#9945ff,#14f195)] text-[7px] font-bold text-black">
-                    ◎
-                  </span>
+                  <SolanaMark className="h-3.5 w-4 shrink-0" />
+                  <span className="sr-only">SOL</span>
                   <span className="num font-mono text-ink">
                     {ticker.solPrice === null ? "—" : formatPrice(ticker.solPrice, "USD")}
                   </span>
