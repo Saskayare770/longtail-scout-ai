@@ -11,8 +11,9 @@ import { canonicalRedirect } from "@/lib/site";
  *    path with percent-encoding (e.g. /%65xplorer, which Next answered with a
  *    500) is redirected to its plain form, or answered 404 when that form is
  *    not a plain path (page paths and slugs never need encoding).
- * 1. Rate limit on token pages and /research?tokens= links, the pages whose
- *    URL can trigger new upstream API calls (any Solana mint is a valid slug). Best effort: the
+ * 1. Rate limit on token pages, whale wallet pages and /research?tokens= links,
+ *    the pages whose URL can trigger new upstream API calls or database reads
+ *    (any Solana mint is a valid slug, any address a wallet page). Best effort: the
  *    counter lives in this server process, so with several instances
  *    (serverless) each counts separately; a hosted deploy should also add a
  *    platform rule (e.g. Vercel WAF) on /token/*. Only genuine Next router
@@ -114,12 +115,13 @@ export function proxy(request: NextRequest) {
 
   const prefetch = isRouterPrefetch(request);
   const { pathname, searchParams } = request.nextUrl;
-  // Token pages, and research links that prefill tokens, can trigger upstream lookups.
-  const costly = pathname.startsWith("/token/") || (pathname === "/research" && searchParams.has("tokens"));
+  // Token pages, wallet pages and research links that prefill tokens can trigger lookups.
+  const costly =
+    pathname.startsWith("/token/") || pathname.startsWith("/whales/wallet/") || (pathname === "/research" && searchParams.has("tokens"));
   if (!prefetch && costly) {
     const retryAfter = overLimit(request);
     if (retryAfter !== null) {
-      return new NextResponse("Too many token pages opened in a short time. Please wait a minute and try again.", {
+      return new NextResponse("Too many pages opened in a short time. Please wait a minute and try again.", {
         status: 429,
         headers: { "retry-after": String(retryAfter), "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
       });

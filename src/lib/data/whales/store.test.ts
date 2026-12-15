@@ -15,6 +15,7 @@ import {
   WHALE_WINDOW_MS,
   whaleSchedule,
 } from "@/lib/data/whales/store";
+import { saveTopTraders } from "@/lib/data/whales/wallets";
 import { migrate } from "@/lib/db/schema";
 import type { WhalePick, WhaleQuery, WhaleTrade } from "@/lib/whales";
 
@@ -39,7 +40,7 @@ function trade(id: string, side: "buy" | "sell", volumeUsd: number, at: number):
   return { id, txHash: "A".repeat(88), wallet: "9".repeat(44), side, volumeUsd, tokenAmount: 10, priceUsd: 1, poolAddress: null, dex: "orca", at };
 }
 
-const QUERY: WhaleQuery = { min: 10_000, side: "all", mint: null, limit: 100 };
+const QUERY: WhaleQuery = { min: 10_000, side: "all", mint: null, limit: 100, smart: false };
 
 let client: Client;
 
@@ -127,12 +128,34 @@ describe("whale store", () => {
     const sells = await readWhaleFeed(client, { ...QUERY, min: 50_000, side: "sell", mint: MINT_A }, NOW);
     expect(sells.trades.map((item) => item.id)).toEqual([`${MINT_A}:2`]);
     expect(sells.flows.sort((a, b) => a.mint.localeCompare(b.mint))).toEqual([
-      { mint: MINT_A, buyUsd: 70_000, sellUsd: 60_000, buys: 1, sells: 1 },
-      { mint: MINT_B, buyUsd: 0, sellUsd: 80_000, buys: 0, sells: 1 },
+      { mint: MINT_A, buyUsd: 70_000, sellUsd: 60_000, buys: 1, sells: 1, buyers: 1, sellers: 1, smartBuyUsd: 0, smartSellUsd: 0 },
+      { mint: MINT_B, buyUsd: 0, sellUsd: 80_000, buys: 0, sells: 1, buyers: 0, sellers: 1, smartBuyUsd: 0, smartSellUsd: 0 },
     ].sort((a, b) => a.mint.localeCompare(b.mint)));
 
     const limited = await readWhaleFeed(client, { ...QUERY, limit: 5 }, NOW);
     expect(limited.trades).toHaveLength(4);
+  });
+
+  it("counts different wallets, keeps profitable wallets apart, and labels the listed wallets", async () => {
+    const SMART = "7".repeat(44);
+    await syncWhaleTokens(client, [candidate(MINT_A, "AAA", 3e6)], NOW);
+    await saveWhaleTrades(
+      client,
+      MINT_A,
+      [
+        trade(`${MINT_A}:1`, "buy", 20_000, NOW - MINUTE),
+        trade(`${MINT_A}:2`, "buy", 30_000, NOW - 2 * MINUTE),
+        { ...trade(`${MINT_A}:3`, "buy", 150_000, NOW - 3 * MINUTE), wallet: SMART },
+      ],
+      NOW,
+    );
+    await saveTopTraders(client, MINT_A, [{ wallet: SMART, realizedPnl: 40_000, unrealizedPnl: null, buyUsd: null, sellUsd: null, buys: null, sells: null, name: null, label: null, type: null }], NOW);
+    const feed = await readWhaleFeed(client, QUERY, NOW);
+    expect(feed.flows).toEqual([{ mint: MINT_A, buyUsd: 200_000, sellUsd: 0, buys: 3, sells: 0, buyers: 2, sellers: 0, smartBuyUsd: 150_000, smartSellUsd: 0 }]);
+    expect(Object.keys(feed.labels)).toEqual([SMART]);
+    expect(feed.labels[SMART].map((label) => label.kind)).toEqual(["profitable", "whale"]);
+    const smart = await readWhaleFeed(client, { ...QUERY, smart: true }, NOW);
+    expect(smart.trades.map((item) => item.id)).toEqual([`${MINT_A}:3`]);
   });
 
   it("names trades of a token that is no longer followed, after the followed ones", async () => {

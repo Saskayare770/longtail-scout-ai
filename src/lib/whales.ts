@@ -1,3 +1,4 @@
+import type { WalletLabel } from "@/lib/whale-labels";
 import { WRAPPED_SOL_MINT } from "@/lib/identity";
 import { isPegged } from "@/lib/selectors";
 import type { DataSourceId, Token } from "@/lib/types";
@@ -71,6 +72,12 @@ export interface WhaleFlow {
   sellUsd: number;
   buys: number;
   sells: number;
+  /** Different wallets that bought and sold (several wallets buying one token is worth more than one wallet buying often). */
+  buyers: number;
+  sellers: number;
+  /** Buys and sells by profitable wallets (isProfitable in src/lib/whale-labels.ts). */
+  smartBuyUsd: number;
+  smartSellUsd: number;
 }
 
 export interface WhaleFeed {
@@ -80,6 +87,8 @@ export interface WhaleFeed {
   /** The followed tokens (most traded first), plus any older one a listed trade belongs to. */
   tokens: WhaleToken[];
   flows: WhaleFlow[];
+  /** Labels of the listed trades' wallets (only wallets that have any), with their reasons. */
+  labels: Record<string, WalletLabel[]>;
   /** When the newest check of a followed token ran (epoch ms), or null when none has yet. */
   updatedAt: number | null;
 }
@@ -89,6 +98,8 @@ export interface WhaleQuery {
   side: WhaleSideFilter;
   mint: string | null;
   limit: (typeof WHALE_LIMITS)[number];
+  /** Only trades by wallets with realized profit in a followed token's top-trader list. */
+  smart: boolean;
 }
 
 const BASE58_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -103,7 +114,7 @@ function isAddress(value: string): boolean {
  * bounds how many different answers a shared cache holds).
  */
 export function parseWhaleQuery(params: URLSearchParams): WhaleQuery | null {
-  for (const key of params.keys()) if (!["source", "min", "side", "mint", "limit"].includes(key)) return null;
+  for (const key of params.keys()) if (!["source", "min", "side", "mint", "limit", "smart"].includes(key)) return null;
   const minText = params.get("min");
   const min = minText === null ? DEFAULT_WHALE_MIN : Number(minText);
   if (!WHALE_MIN_OPTIONS.includes(min as WhaleQuery["min"])) return null;
@@ -114,7 +125,9 @@ export function parseWhaleQuery(params: URLSearchParams): WhaleQuery | null {
   const limitText = params.get("limit");
   const limit = limitText === null ? DEFAULT_WHALE_LIMIT : Number(limitText);
   if (!WHALE_LIMITS.includes(limit as WhaleQuery["limit"])) return null;
-  return { min: min as WhaleQuery["min"], side, mint, limit: limit as WhaleQuery["limit"] };
+  const smart = params.get("smart");
+  if (smart !== null && smart !== "1") return null;
+  return { min: min as WhaleQuery["min"], side, mint, limit: limit as WhaleQuery["limit"], smart: smart === "1" };
 }
 
 /** The feed URL for a source and query (defaults left out, so equal queries share one cached answer). */
@@ -124,6 +137,7 @@ export function whaleFeedUrl(source: DataSourceId, query: Partial<WhaleQuery> = 
   if (query.side && query.side !== "all") params.set("side", query.side);
   if (query.mint) params.set("mint", query.mint);
   if (query.limit !== undefined && query.limit !== DEFAULT_WHALE_LIMIT) params.set("limit", String(query.limit));
+  if (query.smart) params.set("smart", "1");
   return `/api/whales?${params.toString()}`;
 }
 
@@ -300,4 +314,50 @@ export function sortFlows(flows: readonly WhaleFlow[]): WhaleFlow[] {
 /** "$50K+" style label for a minimum size. */
 export function minLabel(min: number): string {
   return min >= 1_000_000 ? `$${min / 1_000_000}M+` : `$${min / 1_000}K+`;
+}
+
+/** One wallet in a followed token's top-trader list (CoinGecko /top_traders). Money in USD; unknown values are null. */
+export interface TopTrader {
+  wallet: string;
+  realizedPnl: number | null;
+  unrealizedPnl: number | null;
+  buyUsd: number | null;
+  sellUsd: number | null;
+  buys: number | null;
+  sells: number | null;
+  /** CoinGecko's name, label and type for the address, when it knows them. */
+  name: string | null;
+  label: string | null;
+  type: string | null;
+}
+
+/** One wallet in a followed token's top-holder list (CoinGecko /top_holders). */
+export interface TopHolder {
+  wallet: string;
+  rank: number | null;
+  /** Share of the supply (percent). */
+  percentage: number | null;
+  valueUsd: number | null;
+  label: string | null;
+}
+
+/** What the Solana blockchain says about a wallet's age (from its newest 1,000 signatures). */
+export interface WalletAge {
+  /** The first transaction (epoch ms) when every signature fit in one page, else null. */
+  firstTxAt: number | null;
+  /** The oldest transaction seen (epoch ms), or null. */
+  oldestSeenAt: number | null;
+}
+
+/** A visitor's full wallet lookup (CoinGecko wallet PnL, balances and trades on Solana). */
+export interface WalletLookup {
+  realizedPnl: number | null;
+  unrealizedPnl: number | null;
+  tokenCount: number | null;
+  pnlTokens: Array<{ mint: string; symbol: string; name: string; realizedPnl: number | null; unrealizedPnl: number | null; buyUsd: number | null; sellUsd: number | null }>;
+  totalValueUsd: number | null;
+  holdings: Array<{ mint: string; symbol: string; name: string; valueUsd: number | null; balance: number | null; priceUsd: number | null }>;
+  trades: Array<{ txHash: string; at: number; fromMint: string; toMint: string; fromAmount: number | null; toAmount: number | null; volumeUsd: number | null; dex: string | null }>;
+  /** When the lookup was made (epoch ms). */
+  fetchedAt: number;
 }

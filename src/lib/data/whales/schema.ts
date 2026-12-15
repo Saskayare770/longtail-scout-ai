@@ -16,6 +16,15 @@
  *   trade id), deleted after WHALE_RETENTION_MS.
  * - whale_budget: credits spent per UTC day and kind (./budget.ts), deleted
  *   after BUDGET_KEEP_DAYS.
+ * - whale_traders / whale_holders: each followed token's top traders
+ *   (realized profit per wallet) and top holders as CoinGecko lists them,
+ *   replaced on every read; whale_list_checks: when each list was last read.
+ *   Deleted 7 days after their last read.
+ * - whale_wallets: what the Solana blockchain says about a trading wallet's
+ *   age (first transaction when known); deleted 30 days after the check.
+ * - whale_wallet_lookups: a visitor's full wallet lookup (CoinGecko wallet
+ *   PnL, balances, trades) kept 30 minutes for reuse (deleted after a day).
+ *   It holds public data about the looked-up address, never who asked.
  */
 export const WHALE_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS whale_tokens (
@@ -51,5 +60,52 @@ export const WHALE_STATEMENTS: readonly string[] = [
     used INTEGER NOT NULL DEFAULT 0,
     last_grant INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (day, kind)
+  )`,
+  `CREATE INDEX IF NOT EXISTS whale_trades_wallet ON whale_trades(wallet, at)`,
+  `CREATE TABLE IF NOT EXISTS whale_traders (
+    mint TEXT NOT NULL,
+    wallet TEXT NOT NULL,
+    realized_pnl REAL,
+    unrealized_pnl REAL,
+    buy_usd REAL,
+    sell_usd REAL,
+    buys INTEGER,
+    sells INTEGER,
+    name TEXT,
+    label TEXT,
+    type TEXT,
+    checked_at INTEGER NOT NULL,
+    PRIMARY KEY (mint, wallet)
+  )`,
+  `CREATE INDEX IF NOT EXISTS whale_traders_wallet ON whale_traders(wallet)`,
+  `CREATE INDEX IF NOT EXISTS whale_traders_pnl ON whale_traders(realized_pnl)`,
+  `CREATE TABLE IF NOT EXISTS whale_holders (
+    mint TEXT NOT NULL,
+    wallet TEXT NOT NULL,
+    rank INTEGER,
+    percentage REAL,
+    value_usd REAL,
+    label TEXT,
+    checked_at INTEGER NOT NULL,
+    PRIMARY KEY (mint, wallet)
+  )`,
+  `CREATE INDEX IF NOT EXISTS whale_holders_wallet ON whale_holders(wallet)`,
+  `CREATE TABLE IF NOT EXISTS whale_list_checks (
+    mint TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    checked_at INTEGER NOT NULL,
+    PRIMARY KEY (mint, kind)
+  )`,
+  `CREATE TABLE IF NOT EXISTS whale_wallets (
+    wallet TEXT PRIMARY KEY,
+    first_tx_at INTEGER,
+    oldest_seen_at INTEGER,
+    checked_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS whale_wallets_checked ON whale_wallets(checked_at)`,
+  `CREATE TABLE IF NOT EXISTS whale_wallet_lookups (
+    wallet TEXT PRIMARY KEY,
+    json TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL
   )`,
 ];

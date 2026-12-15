@@ -1,5 +1,7 @@
 import type { Client, InStatement } from "@libsql/client";
 import { safeImageUrl } from "@/lib/data/coingecko/images";
+import { walletLabelsFor } from "@/lib/data/whales/wallets";
+import { PROFIT_USD } from "@/lib/whale-labels";
 import {
   WHALE_TOKEN_COUNT,
   WHALE_WINDOW_HOURS,
@@ -163,15 +165,18 @@ export async function readWhaleFeed(client: Client, query: WhaleQuery, now: numb
       {
         sql: `SELECT id, mint, tx_hash, wallet, side, volume_usd, token_amount, price_usd, pool_address, dex, at FROM whale_trades
               WHERE at >= ? AND volume_usd >= ? AND (? IS NULL OR side = ?) AND (? IS NULL OR mint = ?)
+                AND (? = 0 OR wallet IN (SELECT wallet FROM whale_traders WHERE realized_pnl >= ?))
               ORDER BY at DESC, id
               LIMIT ?`,
-        args: [since, query.min, sideFilter, sideFilter, query.mint, query.mint, query.limit],
+        args: [since, query.min, sideFilter, sideFilter, query.mint, query.mint, query.smart ? 1 : 0, PROFIT_USD, query.limit],
       },
       {
-        sql: `SELECT mint, side, SUM(volume_usd) AS usd, COUNT(*) AS n FROM whale_trades
+        sql: `SELECT mint, side, SUM(volume_usd) AS usd, COUNT(*) AS n, COUNT(DISTINCT wallet) AS wallets,
+                SUM(CASE WHEN wallet IN (SELECT wallet FROM whale_traders WHERE realized_pnl >= ?) THEN volume_usd ELSE 0 END) AS smart_usd
+              FROM whale_trades
               WHERE at >= ? AND volume_usd >= ?
               GROUP BY mint, side`,
-        args: [since, query.min],
+        args: [PROFIT_USD, since, query.min],
       },
       { sql: "SELECT mint, slug, symbol, name, image, volume_24h, picked_at, checked_at FROM whale_tokens", args: [] },
     ],
@@ -203,15 +208,21 @@ export async function readWhaleFeed(client: Client, query: WhaleQuery, now: numb
   const flows = new Map<string, WhaleFlow>();
   for (const row of flowRows.rows as unknown as Array<Record<string, unknown>>) {
     const mint = String(row.mint);
-    const flow = flows.get(mint) ?? { mint, buyUsd: 0, sellUsd: 0, buys: 0, sells: 0 };
+    const flow = flows.get(mint) ?? { mint, buyUsd: 0, sellUsd: 0, buys: 0, sells: 0, buyers: 0, sellers: 0, smartBuyUsd: 0, smartSellUsd: 0 };
     const usd = num(row.usd) ?? 0;
     const count = num(row.n) ?? 0;
+    const wallets = num(row.wallets) ?? 0;
+    const smartUsd = num(row.smart_usd) ?? 0;
     if (row.side === "buy") {
       flow.buyUsd += usd;
       flow.buys += count;
+      flow.buyers += wallets;
+      flow.smartBuyUsd += smartUsd;
     } else if (row.side === "sell") {
       flow.sellUsd += usd;
       flow.sells += count;
+      flow.sellers += wallets;
+      flow.smartSellUsd += smartUsd;
     }
     flows.set(mint, flow);
   }
@@ -240,13 +251,16 @@ export async function readWhaleFeed(client: Client, query: WhaleQuery, now: numb
     .sort((a, b) => Number(b.current) - Number(a.current) || b.volume - a.volume || a.token.mint.localeCompare(b.token.mint));
   const known = new Set(rows.map((row) => row.token.mint));
   const checked = rows.filter((row) => row.current && row.checkedAt !== null).map((row) => row.checkedAt as number);
+  // A trade or flow whose token row is gone (cleanup) cannot be named; leave it out.
+  const listed = trades.filter((trade) => known.has(trade.mint));
+  const wallets = listed.flatMap((trade) => (trade.wallet ? [trade.wallet] : []));
 
   return {
     liveOnly: false,
-    // A trade or flow whose token row is gone (cleanup) cannot be named; leave it out.
-    trades: trades.filter((trade) => known.has(trade.mint)),
+    trades: listed,
     tokens: rows.map((row) => row.token),
     flows: [...flows.values()].filter((flow) => known.has(flow.mint)),
+    labels: wallets.length > 0 ? await walletLabelsFor(client, wallets, now) : {},
     updatedAt: checked.length > 0 ? Math.max(...checked) : null,
   };
 }

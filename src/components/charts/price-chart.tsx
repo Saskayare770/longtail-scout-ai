@@ -3,7 +3,7 @@
 import { useChartAnimation } from "@/components/charts/use-chart-animation";
 
 import { useMemo } from "react";
-import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, CartesianGrid, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { convertFromUsd, convertToUsd } from "@/lib/currency";
 import { formatMoney, formatPrice } from "@/lib/format";
 import type { MarketPoint, Currency } from "@/lib/types";
@@ -175,6 +175,71 @@ function priceAxisLabels(data: MarketPoint[]): TimeAxisLabels {
 
 const NO_LEVELS: readonly PriceLevel[] = [];
 
+/** A large trade to mark on the chart (whale buys and sells). */
+export interface PriceMarker {
+  /** Epoch ms. */
+  at: number;
+  side: "buy" | "sell";
+  volumeUsd: number;
+}
+
+/** Markers grouped per chart point and side, ready to draw. */
+export interface PlacedMarker {
+  index: number;
+  /** The line's value at that point (USD): markers sit on the line, like trade marks on a price chart. */
+  value: number;
+  side: PriceMarker["side"];
+  volumeUsd: number;
+  count: number;
+}
+
+const NO_MARKERS: readonly PriceMarker[] = [];
+/** At most this many grouped markers are drawn (the largest). */
+const MAX_MARKERS = 60;
+
+function hourlyTime(date: string): number | null {
+  const match = HOURLY_POINT.exec(date);
+  return match ? Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5])) : null;
+}
+
+/**
+ * Places trades on an hourly series: each at its nearest point (half a step either side of the series at
+ * most), grouped per point and side, the largest MAX_MARKERS kept. A marker sits on the line at that point:
+ * the line is the market price once an hour, a trade's own price is one pool's at one moment, and drawn at
+ * that price the marks drifted off the line whenever the price moved within the hour. Daily and simulated
+ * series get none: a day per point cannot place a trade of the last 24 hours.
+ */
+export function placeMarkers(data: readonly MarketPoint[], markers: readonly PriceMarker[]): PlacedMarker[] {
+  if (markers.length === 0 || data.length < 2) return [];
+  const times = data.map((point) => hourlyTime(point.date));
+  if (times.some((time) => time === null)) return [];
+  const known = times as number[];
+  const step = (known[known.length - 1] - known[0]) / (known.length - 1);
+  if (!(step > 0)) return [];
+  const groups = new Map<string, PlacedMarker>();
+  for (const marker of markers) {
+    if (!(marker.volumeUsd > 0) || marker.at < known[0] - step / 2 || marker.at > known[known.length - 1] + step / 2) continue;
+    const index = Math.max(0, Math.min(known.length - 1, Math.round((marker.at - known[0]) / step)));
+    const value = data[index].marketCap;
+    if (!Number.isFinite(value) || value <= 0) continue;
+    const key = `${index}:${marker.side}`;
+    const group = groups.get(key) ?? { index, value, side: marker.side, volumeUsd: 0, count: 0 };
+    group.volumeUsd += marker.volumeUsd;
+    group.count += 1;
+    groups.set(key, group);
+  }
+  return [...groups.values()]
+    .sort((a, b) => b.volumeUsd - a.volumeUsd || a.index - b.index)
+    .slice(0, MAX_MARKERS)
+    // In one hour the larger mark is drawn first, so the smaller one stays visible on top of it.
+    .sort((a, b) => a.index - b.index || b.volumeUsd - a.volumeUsd || a.side.localeCompare(b.side));
+}
+
+/** Radius from 3 to 7 px by the square root of the size (area follows money). */
+function markerRadius(volumeUsd: number, largest: number): number {
+  return 3 + 4 * Math.sqrt(volumeUsd / Math.max(largest, 1));
+}
+
 export function PriceChart({
   data,
   color = "var(--color-brand)",
@@ -182,6 +247,7 @@ export function PriceChart({
   currency = "USD",
   label = "Price",
   levels = NO_LEVELS,
+  markers = NO_MARKERS,
 }: {
   data: MarketPoint[];
   color?: string;
@@ -191,18 +257,21 @@ export function PriceChart({
   label?: string;
   /** Horizontal price lines (liquidation, entry); the value axis widens to show them. */
   levels?: readonly PriceLevel[];
+  /** Large trades drawn as dots (buys mint, sells rose), on hourly windows only. */
+  markers?: readonly PriceMarker[];
 }) {
   const axis = useMemo(() => priceAxisLabels(data), [data]);
   // The x value is the point index; tick and tooltip text come from `axis`.
   const series = useMemo(() => data.map((point, index) => ({ index, value: point.marketCap })), [data]);
   const lines = useMemo(() => drawableLevels(levels), [levels]);
-  const summary = useMemo(
-    () =>
-      [describeSeries(label, data.map((point) => point.marketCap), (value) => formatPrice(value, currency)), ...lines.map((line) => line.description)].join(
-        "; ",
-      ),
-    [label, data, currency, lines],
-  );
+  const dots = useMemo(() => placeMarkers(data, markers), [data, markers]);
+  const summary = useMemo(() => {
+    const buys = dots.filter((dot) => dot.side === "buy").reduce((sum, dot) => sum + dot.count, 0);
+    const sells = dots.filter((dot) => dot.side === "sell").reduce((sum, dot) => sum + dot.count, 0);
+    const marked = buys + sells > 0 ? [`${buys} whale ${buys === 1 ? "buy" : "buys"} and ${sells} whale ${sells === 1 ? "sell" : "sells"} marked`] : [];
+    return [describeSeries(label, data.map((point) => point.marketCap), (value) => formatPrice(value, currency)), ...lines.map((line) => line.description), ...marked].join("; ");
+  }, [label, data, currency, lines, dots]);
+  const largestDot = dots.reduce((max, dot) => Math.max(max, dot.volumeUsd), 0);
 
   // The axis range comes from real values only (an empty series would give Infinity/−Infinity).
   const finite = useMemo(() => series.flatMap((item) => (Number.isFinite(item.value) ? [item.value] : [])), [series]);
@@ -224,7 +293,7 @@ export function PriceChart({
   return (
     // role="img" + summary is the text alternative; the SVG inside is presentational,
     // so Recharts' focusable keyboard layer is turned off.
-    <div role="img" aria-label={summary} style={{ height }} className="-ml-1 w-[calc(100%+0.25rem)]">
+    <div role="img" aria-label={summary} style={{ height }} className="relative -ml-1 w-[calc(100%+0.25rem)]">
       <ResponsiveContainer width="100%" height="100%">
         <AreaChart data={series} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} accessibilityLayer={false}>
           <defs>
@@ -279,6 +348,20 @@ export function PriceChart({
             activeDot={{ r: 3, fill: color, stroke: "var(--color-panel)", strokeWidth: 2 }}
             animationDuration={750}
           />
+          {/* Whale trades: buys in mint, sells in rose, ringed in the panel colour so overlapping dots stay apart. */}
+          {dots.map((dot) => (
+            <ReferenceDot
+              key={`${dot.index}-${dot.side}`}
+              x={dot.index}
+              y={dot.value}
+              r={markerRadius(dot.volumeUsd, largestDot)}
+              fill={dot.side === "buy" ? "var(--color-mint)" : "var(--color-rose)"}
+              fillOpacity={0.85}
+              stroke="var(--color-panel)"
+              strokeWidth={1.5}
+              ifOverflow="hidden"
+            />
+          ))}
           {/* Drawn after the area so the lines sit on top of its fill. */}
           {lines.map((line) => {
             const lineColor = line.tone === "danger" ? "var(--color-rose)" : "var(--color-muted)";
@@ -305,6 +388,17 @@ export function PriceChart({
           })}
         </AreaChart>
       </ResponsiveContainer>
+      {dots.length > 0 ? (
+        <p className="pointer-events-none absolute right-3 top-0 flex items-center gap-2.5 rounded-md bg-panel/75 px-1.5 py-0.5 text-[9.5px] text-dim" aria-hidden>
+          <span className="inline-flex items-center gap-1">
+            <span className="size-2 rounded-full bg-mint/85" /> whale buy
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="size-2 rounded-full bg-rose/85" /> whale sell
+          </span>
+          <span className="hidden sm:inline">$10K+ · size = money</span>
+        </p>
+      ) : null}
     </div>
   );
 }

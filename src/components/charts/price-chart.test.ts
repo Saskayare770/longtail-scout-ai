@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chartValueRange, describeSeries, drawableLevels, hourlyAxisLabels, isoDayLabel, priceAxis, type PriceLevel } from "@/components/charts/price-chart";
+import { chartValueRange, describeSeries, drawableLevels, hourlyAxisLabels, isoDayLabel, placeMarkers, priceAxis, type PriceLevel, type PriceMarker } from "@/components/charts/price-chart";
 
 /** Hourly "YYYY-MM-DDTHH:MM" points from a UTC start, one per hour. */
 function hourly(startIso: string, count: number): string[] {
@@ -166,4 +166,42 @@ describe("price levels", () => {
     expect(drawableLevels([level(0), level(-1), level(Number.NaN), level(5)]).map((item) => item.valueUsd)).toEqual([5]);
     expect(chartValueRange([58, 62], [level(Number.NaN), level(0)])).toEqual([58, 62]);
   });
+});
+
+describe("placeMarkers", () => {
+  const points = hourly("2026-12-15T00:00", 24).map((date, index) => ({ date, marketCap: 1 + index / 100, volume: null }));
+  const at = (iso: string) => Date.parse(`${iso}Z`);
+  const marker = (iso: string, side: PriceMarker["side"], volumeUsd: number): PriceMarker => ({ at: at(iso), side, volumeUsd });
+
+  it("puts each trade on the line at its nearest hour, grouped by hour and side, larger first", () => {
+    const placed = placeMarkers(points, [
+      marker("2026-12-15T03:20", "buy", 10_000),
+      marker("2026-12-15T02:50", "buy", 30_000),
+      marker("2026-12-15T03:05", "sell", 50_000),
+      marker("2026-12-15T10:40", "buy", 20_000),
+    ]);
+    expect(placed).toEqual([
+      { index: 3, value: 1.03, side: "sell", volumeUsd: 50_000, count: 1 },
+      { index: 3, value: 1.03, side: "buy", volumeUsd: 40_000, count: 2 },
+      { index: 11, value: 1.11, side: "buy", volumeUsd: 20_000, count: 1 },
+    ]);
+  });
+
+  it("leaves out trades outside the window and anything on a daily series", () => {
+    expect(placeMarkers(points, [marker("2026-12-14T22:00", "buy", 10_000), marker("2026-12-16T01:00", "sell", 10_000)])).toEqual([]);
+    const daily = ["2026-12-13", "2026-12-14", "2026-12-15"].map((date) => ({ date, marketCap: 1, volume: null }));
+    expect(placeMarkers(daily, [marker("2026-12-15T00:00", "buy", 10_000)])).toEqual([]);
+  });
+
+  it("keeps the 60 largest groups", () => {
+    const week = hourly("2026-12-13T00:00", 72).map((date) => ({ date, marketCap: 1, volume: null }));
+    const many = week.flatMap((point, index) =>
+      (["buy", "sell"] as const).map((side, offset) => marker(point.date, side, 10_000 + index * 2 + offset)),
+    );
+    const placed = placeMarkers(week, many);
+    expect(placed).toHaveLength(60);
+    // The smallest groups are the ones left out.
+    expect(Math.min(...placed.map((item) => item.volumeUsd))).toBe(10_000 + 84);
+  });
+
 });

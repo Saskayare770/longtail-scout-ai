@@ -71,7 +71,7 @@ describe("GET /api/whales", () => {
   it("serves nothing simulated on the simulated dataset", async () => {
     state.active = "mock";
     const response = await getWhales(get("source=mock"));
-    expect(await response.json()).toEqual({ liveOnly: true, trades: [], tokens: [], flows: [], updatedAt: null });
+    expect(await response.json()).toEqual({ liveOnly: true, trades: [], tokens: [], flows: [], labels: {}, updatedAt: null });
   });
 
   it("answers 503 when the database is unavailable", async () => {

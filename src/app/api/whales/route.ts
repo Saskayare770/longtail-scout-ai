@@ -16,10 +16,10 @@ const REQUESTS_PER_MINUTE = 60;
 const CACHE = "public, max-age=60, s-maxage=60, stale-while-revalidate=60";
 
 /** The simulated dataset has no whale trades: nothing simulated is shown as live. */
-const LIVE_ONLY: WhaleFeed = { liveOnly: true, trades: [], tokens: [], flows: [], updatedAt: null };
+const LIVE_ONLY: WhaleFeed = { liveOnly: true, trades: [], tokens: [], flows: [], labels: {}, updatedAt: null };
 
 /**
- * GET /api/whales?source=coingecko|mock[&min=&side=&mint=&limit=] → WhaleFeed
+ * GET /api/whales?source=coingecko|mock[&min=&side=&mint=&limit=&smart=1] → WhaleFeed
  *
  * The whale feed (src/lib/whales.ts) from the app database, which the scheduled refresh fills: no upstream
  * call here. Public on-chain trade data only; nothing about the visitor. Every parameter comes from a short

@@ -56,6 +56,14 @@ describe("token page rate limit", () => {
     // Pages that cannot trigger lookups are never limited.
     expect(proxy(request(ip, "none", "10.0.0.1", "/research")).status).toBe(200);
   });
+
+  it("limits whale wallet pages the same way, but not the whale page itself", () => {
+    const ip = "192.0.2.41";
+    const wallet = `/whales/wallet/${"9".repeat(44)}`;
+    for (let i = 0; i < 40; i += 1) expect(proxy(request(ip, "none", "10.0.0.1", wallet)).status).toBe(200);
+    expect(proxy(request(ip, "none", "10.0.0.1", wallet)).status).toBe(429);
+    expect(proxy(request(ip, "none", "10.0.0.1", "/whales")).status).toBe(200);
+  });
 });
 
 describe("custom domain redirect", () => {

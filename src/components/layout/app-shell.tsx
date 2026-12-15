@@ -142,10 +142,14 @@ export function AppShell({
   }, [router]);
 
   const isTokenDetail = pathname.startsWith("/token/");
-  const meta = TITLES[pathname] ?? {
-    title: isTokenDetail ? "Token Detail" : "Longtail Scout",
-    sub: isTokenDetail ? "Full profile, price chart, score breakdown and risk" : "Solana long-tail intelligence",
-  };
+  const meta =
+    TITLES[pathname] ??
+    (pathname.startsWith("/whales/wallet/")
+      ? { title: "Whale Wallet", sub: "Labels, whale trades and profit of one Solana wallet" }
+      : {
+          title: isTokenDetail ? "Token Detail" : "Longtail Scout",
+          sub: isTokenDetail ? "Full profile, price chart, score breakdown and risk" : "Solana long-tail intelligence",
+        });
 
   return (
     <div className="app-bg flex min-h-screen">

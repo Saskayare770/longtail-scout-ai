@@ -38,6 +38,7 @@ describe("nav-config", () => {
   it("sends the back arrow one level up when there is no earlier page of the site", () => {
     expect(backFallback("/")).toBeNull();
     expect(backFallback("/token/bonk")).toBe("/explorer");
+    expect(backFallback(`/whales/wallet/${"9".repeat(44)}`)).toBe("/whales");
     expect(backFallback("/bubbles")).toBe("/");
     expect(backFallback("/settings")).toBe("/");
   });

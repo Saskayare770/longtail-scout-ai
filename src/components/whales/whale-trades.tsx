@@ -2,13 +2,20 @@ import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { CopyButton } from "@/components/ui/copy-button";
 import { TokenMark } from "@/components/market/token-mark";
+import { WalletLabelChips } from "@/components/whales/wallet-labels";
 import { formatAgo, formatCompact, formatMoneyCompact, formatPrice, shortAddress } from "@/lib/format";
 import type { Currency } from "@/lib/types";
+import type { WalletLabel } from "@/lib/whale-labels";
 import type { WhaleToken, WhaleTrade } from "@/lib/whales";
 
 /** Wallets, pools and signatures come from the parser, which only accepts base58, so they are safe in a URL path. */
-const SOLSCAN_ACCOUNT = "https://solscan.io/account/";
-const SOLSCAN_TX = "https://solscan.io/tx/";
+export const SOLSCAN_ACCOUNT = "https://solscan.io/account/";
+export const SOLSCAN_TX = "https://solscan.io/tx/";
+
+/** The app's own page about a wallet (addresses come from the parser: base58 only). */
+export function walletHref(wallet: string): string {
+  return `/whales/wallet/${wallet}`;
+}
 
 /** Shown wherever whale trades are: what the wallet is and is not, and that a big trade is not a signal. */
 export const WHALE_NOTE =
@@ -16,15 +23,15 @@ export const WHALE_NOTE =
 
 type Row = WhaleTrade & { mint?: string };
 
-function minutesAgo(at: number, nowMs: number): number {
+export function minutesAgo(at: number, nowMs: number): number {
   return Math.max(0.1, (nowMs - at) / 60_000);
 }
 
-function utc(at: number): string {
+export function utc(at: number): string {
   return `${new Date(at).toISOString().replace("T", " ").slice(0, 19)} UTC`;
 }
 
-function SideBadge({ side }: { side: WhaleTrade["side"] }) {
+export function SideBadge({ side }: { side: WhaleTrade["side"] }) {
   return (
     <Badge tone={side === "buy" ? "mint" : "rose"} size="xs" mono>
       {side}
@@ -32,26 +39,29 @@ function SideBadge({ side }: { side: WhaleTrade["side"] }) {
   );
 }
 
-function WalletCell({ wallet }: { wallet: string | null }) {
+/** A wallet: its short address linking to its page here, a copy button, and its labels. */
+export function WalletCell({ wallet, labels, max = 2, align = "end" }: { wallet: string | null; labels?: readonly WalletLabel[]; max?: number; align?: "start" | "end" }) {
   if (!wallet) return <span className="text-dim">—</span>;
   return (
-    <span className="inline-flex items-center gap-1">
-      <a
-        href={`${SOLSCAN_ACCOUNT}${wallet}`}
-        target="_blank"
-        rel="noopener noreferrer nofollow"
-        aria-label={`Wallet ${wallet} on Solscan (opens in a new tab)`}
-        title={wallet}
-        className="num font-mono text-[10px] text-accent hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
-      >
-        {shortAddress(wallet)}
-      </a>
-      <CopyButton text={wallet} label="Copy wallet address" />
+    <span className={`inline-flex flex-col gap-0.5 ${align === "end" ? "items-end" : "items-start"}`}>
+      <span className="inline-flex items-center gap-1">
+        <Link
+          href={walletHref(wallet)}
+          aria-label={`Wallet ${wallet}`}
+          title={wallet}
+          prefetch={false}
+          className="num font-mono text-[10px] text-accent hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center"
+        >
+          {shortAddress(wallet)}
+        </Link>
+        <CopyButton text={wallet} label="Copy wallet address" />
+      </span>
+      <WalletLabelChips labels={labels} max={max} />
     </span>
   );
 }
 
-function TxLink({ txHash }: { txHash: string }) {
+export function TxLink({ txHash }: { txHash: string }) {
   return (
     <a
       href={`${SOLSCAN_TX}${txHash}`}
@@ -65,7 +75,7 @@ function TxLink({ txHash }: { txHash: string }) {
   );
 }
 
-function TokenCell({ token }: { token: WhaleToken | undefined }) {
+export function TokenCell({ token }: { token: WhaleToken | undefined }) {
   if (!token) return <span className="text-dim">—</span>;
   return (
     <Link href={`/token/${encodeURIComponent(token.slug)}`} className="group inline-flex min-w-0 items-center gap-1.5">
@@ -77,7 +87,8 @@ function TokenCell({ token }: { token: WhaleToken | undefined }) {
 
 /**
  * Whale trades as a table (from `sm` up) or as cards (phones), newest first. With `tokens`, each row names
- * its token and links to its page (the feed); without, the rows belong to the page's own token.
+ * its token and links to its page (the feed); without, the rows belong to the page's own token. `labels`
+ * adds each wallet's label chips (reason on hover).
  */
 export function WhaleTradeList({
   trades,
@@ -86,6 +97,7 @@ export function WhaleTradeList({
   currency,
   symbol,
   empty,
+  labels,
 }: {
   trades: readonly Row[];
   /** Token of each row by mint; omit when every row is the page's own token. */
@@ -95,6 +107,8 @@ export function WhaleTradeList({
   /** The page token's symbol, for amounts. */
   symbol?: string;
   empty: string;
+  /** Labels by wallet. */
+  labels?: Readonly<Record<string, readonly WalletLabel[]>>;
 }) {
   if (trades.length === 0) return <p className="py-6 text-center text-[11px] text-muted">{empty}</p>;
   const tokenOf = (trade: Row) => (tokens && trade.mint ? tokens.get(trade.mint) : undefined);
@@ -142,7 +156,7 @@ export function WhaleTradeList({
                   {trade.priceUsd === null ? "—" : formatPrice(trade.priceUsd, currency)}
                 </td>
                 <td className="py-1.5 text-right">
-                  <WalletCell wallet={trade.wallet} />
+                  <WalletCell wallet={trade.wallet} labels={trade.wallet ? labels?.[trade.wallet] : undefined} />
                 </td>
                 <td className="py-1.5 pl-2 text-right">
                   <TxLink txHash={trade.txHash} />
@@ -172,8 +186,8 @@ export function WhaleTradeList({
                 {formatAgo(minutesAgo(trade.at, nowMs))}
               </span>
             </div>
-            <div className="mt-0.5 flex items-center justify-between gap-2">
-              <WalletCell wallet={trade.wallet} />
+            <div className="mt-0.5 flex items-start justify-between gap-2">
+              <WalletCell wallet={trade.wallet} labels={trade.wallet ? labels?.[trade.wallet] : undefined} max={3} align="start" />
               <TxLink txHash={trade.txHash} />
             </div>
           </li>

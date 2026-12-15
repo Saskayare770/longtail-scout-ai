@@ -102,8 +102,12 @@ const SECTIONS: LegalSection[] = [
             <strong>Database</strong> (Turso) stores the account data and the sign-in records listed above (plus public facts
             about tokens, such as holder counts, which say nothing about you). For the Whales page it also keeps, for 7 days,
             large trades in the most traded tokens as the Solana blockchain records them for everyone: the sending wallet
-            address, the size, the price, the time and the transaction. These are public records about trades, not about you,
-            and are never linked to visitors.
+            address, the size, the price, the time and the transaction. It also keeps, for 7 days, those tokens&apos; lists of
+            top traders (wallet address and profit) and top holders (wallet address and share), and for 30 days the date of a
+            large trader&apos;s first transaction. When a visitor asks for a wallet&apos;s full profit and holdings, the answer is
+            kept for 30 minutes so the next visitor does not ask again. These are public records about wallets and trades, not
+            about you, and are never linked to visitors. The labels shown with them (such as &quot;Profitable&quot; or
+            &quot;Bot-like&quot;) are worked out by this site from those records.
           </li>
           <li>
             <strong>Email</strong> (Google Gmail) delivers sign-in codes, so it receives your email address and the code.
@@ -120,7 +124,7 @@ const SECTIONS: LegalSection[] = [
           <li>
             <strong>Market data</strong> comes from CoinGecko and DexScreener, and token and network facts from the Solana
             blockchain through an RPC provider (Helius or the public Solana endpoint); our server asks them for token data
-            (token addresses only) and never sends anything about you. Token logos load in your browser directly from their image servers, which therefore see
+            (token addresses only, and for the Whales pages public wallet addresses) and never sends anything about you. Token logos load in your browser directly from their image servers, which therefore see
             your IP address.
           </li>
           <li>
@@ -254,8 +258,9 @@ export default function PrivacyPage() {
           email-kaaga ama wallet-kaaga, magaca iyo sawirka aad ku darto, iyo xogta aad doorato inay la socoto account-ka. Password,
           seed phrase ama private key weligeen ma weydiino, lacagna ma dhaqaajinno. Xayeysiis iyo raadraac ma jiraan. Account-kaaga
           iyo dhammaan xogtiisa waad tirtiri kartaa goor kasta oo aad rabto, bogga Profile. Bogga Whales wuxuu 7 maalmood kaydiyaa
-          ganacsiyada waaweyn ee blockchain-ka Solana ay u diiwaangelisay qof walba (wallet-ka diray, cadadka, waqtiga); xog adiga kugu
-          saabsan ma aha, booqdayaashana laguma xiro.
+          ganacsiyada waaweyn ee blockchain-ka Solana ay u diiwaangelisay qof walba (wallet-ka diray, cadadka, waqtiga) iyo liisaska
+          top traders iyo top holders, 30 maalmoodna taariikhda transaction-ka ugu horreeyay ee wallet-yada waaweyn; xog adiga kugu
+          saabsan ma aha, booqdayaashana laguma xiro. Labels-ka (sida &quot;Profitable&quot;) bogga ayaa xisaabiya.
         </p>
       }
       sections={SECTIONS}

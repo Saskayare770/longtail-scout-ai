@@ -48,6 +48,9 @@ import type {
   TokenProfile,
 } from "@/lib/types";
 import { WHALE_NOTE, WhaleTradeList } from "@/components/whales/whale-trades";
+import { readTokenWhales, useWhaleResource } from "@/components/whales/whale-feed";
+import { TokenWhaleLists } from "@/components/whales/token-whale-lists";
+import type { PriceMarker } from "@/components/charts/price-chart";
 import type { WhaleTrade } from "@/lib/whales";
 
 const TABS = [
@@ -82,6 +85,9 @@ const METRIC_GRID = (token: Token, currency: Currency) => [
   { label: "Price", value: orDash(token.metrics.price, (price) => formatPrice(price, currency)) },
   { label: "FDV", value: orDash(token.metrics.fdv, (fdv) => formatMoneyCompact(fdv, currency)) },
 ];
+
+/** A Solana address as the whale routes accept it (they check it again). */
+const BASE58_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 export function TokenDetailClient({
   token: baseToken,
@@ -154,6 +160,19 @@ export function TokenDetailClient({
     setTab(TABS[next].value);
     event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
   };
+
+  // Whale trades of the last 24 hours, drawn on hourly chart windows.
+  const whaleMarkers = useMemo<PriceMarker[]>(
+    () =>
+      token.source === "mock"
+        ? []
+        : whaleTrades.map((trade) => ({ at: trade.at, side: trade.side, volumeUsd: trade.volumeUsd })),
+    [token.source, whaleTrades],
+  );
+  // The token's stored top traders and holders and its whale wallets' labels, once the Trade flow tab opens.
+  const whaleListsUrl =
+    tab === "flows" && token.source !== "mock" && BASE58_ADDRESS.test(token.mint) ? `/api/whales/token/${token.mint}?source=${listSource}` : null;
+  const { value: tokenWhales, failed: tokenWhalesFailed, retry: retryTokenWhales } = useWhaleResource(whaleListsUrl, readTokenWhales);
 
   // Live tokens carry real OHLCV history; the simulated dataset draws a synthetic path.
   const series = useMemo(() => {
@@ -323,6 +342,7 @@ export function TokenDetailClient({
                 height={252}
                 label={`${token.symbol} price${token.source === "mock" ? " (simulated)" : ""}, ${WINDOW_TEXT[granularity]}`}
                 levels={liquidationLevels(liquidation, token.metrics.price, preferences.currency)}
+                markers={whaleMarkers}
               />
             </div>
             <LiquidationCalculator
@@ -586,6 +606,7 @@ export function TokenDetailClient({
                       ) : (
                         <WhaleTradeList
                           trades={whaleTrades}
+                          labels={tokenWhales?.labels}
                           nowMs={nowMs}
                           currency={preferences.currency}
                           symbol={token.symbol}
@@ -593,6 +614,16 @@ export function TokenDetailClient({
                         />
                       )}
                     </div>
+                    {token.source === "mock" ? null : (
+                      <TokenWhaleLists
+                        answer={tokenWhales}
+                        failed={tokenWhalesFailed}
+                        onRetry={retryTokenWhales}
+                        symbol={token.symbol}
+                        currency={preferences.currency}
+                        nowMs={nowMs}
+                      />
+                    )}
                     <p className="mt-2 text-[10px] leading-snug text-dim">{WHALE_NOTE}</p>
                   </section>
                 </div>

@@ -2,8 +2,20 @@ import { createClient, type Client } from "@libsql/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CoinGeckoError, type CoinGeckoClient, type QueryValue, type RequestOptions } from "@/lib/data/coingecko/client";
 import { WHALE_DAILY_CAPS, whaleCreditsUsed } from "@/lib/data/whales/budget";
-import { CALLS_PER_RUN, CONCURRENCY, PICK_EVERY_MS, PICK_PAGES, PICK_PATH, runWhaleRefresh } from "@/lib/data/whales/refresh";
+import {
+  AGE_SIGNATURES,
+  CALLS_PER_RUN,
+  CONCURRENCY,
+  LIST_CALLS_PER_RUN,
+  PICK_EVERY_MS,
+  PICK_PAGES,
+  PICK_PATH,
+  runWhaleRefresh,
+  TRADERS_EVERY_MS,
+} from "@/lib/data/whales/refresh";
 import { readWhaleFeed, syncWhaleTokens } from "@/lib/data/whales/store";
+import { readTokenLists, readWalletProfile } from "@/lib/data/whales/wallets";
+import { SolanaRpcError, type SolanaRpcClient } from "@/lib/data/solana/rpc";
 import { migrate } from "@/lib/db/schema";
 import { WHALE_MIN_USD, WHALE_TOKEN_COUNT, type WhaleCandidate } from "@/lib/whales";
 
@@ -64,9 +76,19 @@ function poolsAnswer(page: number) {
   };
 }
 
-/** One $25K buy of the mint asked for (and the pool list for the pick). */
-function answers(path: string, query?: Record<string, QueryValue>) {
+const TRADER = "7".repeat(44);
+const HOLDER = "8".repeat(44);
+const SENDER = "9".repeat(44);
+
+/** One $25K buy of the mint asked for (and the pool list for the pick, one top trader and one top holder). */
+function answers(path: string, query?: Record<string, QueryValue>, volumeUsd = "25000") {
   if (path === POOLS) return poolsAnswer(Number(query?.page ?? 1));
+  if (path.endsWith("/top_traders")) {
+    return { data: { attributes: { traders: [{ address: TRADER, realized_pnl_usd: "52000.5", unrealized_pnl_usd: "-10", total_buy_usd: "90000", total_sell_usd: "142000", total_buy_count: 4, total_sell_count: 2, name: null, label: "Some Exchange", type: null }] } } };
+  }
+  if (path.endsWith("/top_holders")) {
+    return { data: { attributes: { holders: [{ rank: 1, address: HOLDER, label: null, amount: "1000", percentage: "4.5", value: "880000" }] } } };
+  }
   const mint = path.split("/")[5];
   return {
     data: [
@@ -74,12 +96,12 @@ function answers(path: string, query?: Record<string, QueryValue>) {
         id: `trade-${mint.slice(0, 4)}`,
         attributes: {
           tx_hash: "A".repeat(88),
-          tx_from_address: "9".repeat(44),
+          tx_from_address: SENDER,
           from_token_address: WSOL,
           to_token_address: mint,
           to_token_amount: "1000",
           price_to_in_usd: "25",
-          volume_in_usd: "25000",
+          volume_in_usd: volumeUsd,
           block_timestamp: new Date(NOW - MINUTE).toISOString(),
         },
       },
@@ -91,7 +113,25 @@ function pick(index: number, volume: number) {
   return { mint: mintOf(index), slug: `coin-${index}`, symbol: `C${index}`, name: `Coin ${index}`, image: null, volume24h: volume };
 }
 
-const tradeCalls = (calls: Call[]) => calls.filter((call) => call.path !== POOLS);
+const tradeCalls = (calls: Call[]) => calls.filter((call) => call.path.endsWith("/trades"));
+const listCalls = (calls: Call[]) => calls.filter((call) => call.path.endsWith("/top_traders") || call.path.endsWith("/top_holders"));
+
+/** A fake Solana RPC: every wallet has `signatures` signatures, the oldest at `oldestAt`. */
+function fakeRpc(signatures: number, oldestAt: number, fail?: SolanaRpcError): { rpc: SolanaRpcClient; calls: unknown[][] } {
+  const calls: unknown[][] = [];
+  return {
+    calls,
+    rpc: {
+      isPublic: false,
+      async call<T>(method: string, params: readonly unknown[] = []) {
+        calls.push([method, ...params]);
+        if (fail) throw fail;
+        const result = Array.from({ length: signatures }, (_, index) => ({ signature: "S".repeat(88), blockTime: Math.floor(oldestAt / 1000) + (signatures - index) * 60 }));
+        return { result: result as T, fetchedAt: new Date(NOW).toISOString() };
+      },
+    },
+  };
+}
 
 let db: Client;
 
@@ -111,7 +151,7 @@ describe("runWhaleRefresh", () => {
     const { client, calls } = fakeCoinGecko(answers);
     const summary = await runWhaleRefresh(NOW, { client: db, coingecko: client });
     // Three pages of 20 token pools: the 40 with the most volume are followed.
-    expect(summary).toEqual({ picked: WHALE_TOKEN_COUNT, checked: CALLS_PER_RUN, saved: CALLS_PER_RUN, failed: 0, capped: false, skipped: null });
+    expect(summary).toEqual({ picked: WHALE_TOKEN_COUNT, checked: CALLS_PER_RUN, saved: CALLS_PER_RUN, failed: 0, lists: LIST_CALLS_PER_RUN, ages: 0, capped: false, skipped: null });
     // PICK_PAGES pool list pages, uncached, then the trades.
     const pages = calls.filter((call) => call.path === POOLS);
     expect(pages.map((call) => call.query)).toEqual(
@@ -133,7 +173,7 @@ describe("runWhaleRefresh", () => {
     expect(trades[0].options?.deadline).toBeGreaterThan(0);
     // Wrapped SOL and USDC are never followed.
     for (const call of trades) expect([WSOL, USDC]).not.toContain(call.path.split("/")[5]);
-    expect(await whaleCreditsUsed(db, NOW)).toMatchObject({ pick: PICK_PAGES, trades: CALLS_PER_RUN });
+    expect(await whaleCreditsUsed(db, NOW)).toMatchObject({ pick: PICK_PAGES, trades: CALLS_PER_RUN, traders: LIST_CALLS_PER_RUN });
 
     // The next run reads other tokens and keeps the pick; after PICK_EVERY_MS it picks again.
     const later = await runWhaleRefresh(NOW + 5 * MINUTE, { client: db, coingecko: client });
@@ -142,7 +182,7 @@ describe("runWhaleRefresh", () => {
     const again = await runWhaleRefresh(NOW + PICK_EVERY_MS, { client: db, coingecko: client });
     expect(again.picked).toBe(WHALE_TOKEN_COUNT);
 
-    const feed = await readWhaleFeed(db, { min: 10_000, side: "all", mint: null, limit: 300 }, NOW + PICK_EVERY_MS);
+    const feed = await readWhaleFeed(db, { min: 10_000, side: "all", mint: null, limit: 300, smart: false }, NOW + PICK_EVERY_MS);
     expect(feed.tokens).toHaveLength(WHALE_TOKEN_COUNT);
     expect(feed.trades).toHaveLength(3 * CALLS_PER_RUN);
   });
@@ -159,7 +199,7 @@ describe("runWhaleRefresh", () => {
     };
     const { client } = fakeCoinGecko(answers);
     await runWhaleRefresh(NOW, { client: db, coingecko: client, candidates: async () => [listed, { ...listed, mint: mintOf(1), sector: "LST" }] });
-    const feed = await readWhaleFeed(db, { min: 10_000, side: "all", mint: null, limit: 300 }, NOW);
+    const feed = await readWhaleFeed(db, { min: 10_000, side: "all", mint: null, limit: 300, smart: false }, NOW);
     expect(feed.tokens[0]).toMatchObject({ mint: mintOf(0), slug: "coin-zero", symbol: "ZERO" });
     expect(feed.tokens.find((token) => token.mint === mintOf(1))).toBeUndefined(); // the list's LST is left out
     expect(feed.tokens.find((token) => token.mint === mintOf(2))).toMatchObject({ slug: mintOf(2), symbol: "T2" });
@@ -186,7 +226,9 @@ describe("runWhaleRefresh", () => {
     expect(summary.failed).toBe(limited.calls.length);
     expect(summary.checked).toBe(0);
     // Credits for calls that never started go back.
-    expect((await whaleCreditsUsed(db, NOW)).trades).toBe(limited.calls.length);
+    const used = await whaleCreditsUsed(db, NOW);
+    expect(used.trades).toBe(tradeCalls(limited.calls).length);
+    expect(used.traders).toBe(listCalls(limited.calls).length);
 
     const missing = fakeCoinGecko(() => new CoinGeckoError("not_found", "no trades"));
     const next = await runWhaleRefresh(NOW + 5 * MINUTE, { client: db, coingecko: missing.client });
@@ -200,30 +242,35 @@ describe("runWhaleRefresh", () => {
       [
         { sql: "INSERT INTO whale_budget (day, kind, used) VALUES ('2026-12-15', 'trades', ?)", args: [WHALE_DAILY_CAPS.trades - 2] },
         { sql: "INSERT INTO whale_budget (day, kind, used) VALUES ('2026-12-15', 'pick', ?)", args: [WHALE_DAILY_CAPS.pick] },
+        { sql: "INSERT INTO whale_budget (day, kind, used) VALUES ('2026-12-15', 'traders', ?)", args: [WHALE_DAILY_CAPS.traders] },
       ],
       "write",
     );
     const { client, calls } = fakeCoinGecko(answers);
     const capped = await runWhaleRefresh(NOW + PICK_EVERY_MS, { client: db, coingecko: client });
-    expect(capped).toMatchObject({ picked: 0, checked: 2, capped: true });
+    expect(capped).toMatchObject({ picked: 0, checked: 2, lists: 0, capped: true });
     expect(calls).toHaveLength(2);
-    expect(await whaleCreditsUsed(db, NOW)).toMatchObject({ trades: WHALE_DAILY_CAPS.trades, pick: WHALE_DAILY_CAPS.pick });
+    expect(await whaleCreditsUsed(db, NOW)).toMatchObject({ trades: WHALE_DAILY_CAPS.trades, pick: WHALE_DAILY_CAPS.pick, traders: WHALE_DAILY_CAPS.traders });
 
     const nextDay = Date.UTC(2026, 11, 16, 0, 5);
     const fresh = await runWhaleRefresh(nextDay, { client: db, coingecko: client });
     expect(fresh).toMatchObject({ picked: WHALE_TOKEN_COUNT, capped: false });
   });
 
-  it("gives back credits for calls a run had no time for", async () => {
+  it("starts the list calls first and gives back credits for calls a run had no time for", async () => {
     await syncWhaleTokens(db, Array.from({ length: 10 }, (_, index) => pick(index, 1_000 + index)), NOW);
     let ticks = 0;
-    // The deadline is read once, then each lane checks the clock before a call: only two calls start.
+    // The deadline is read once, then each lane checks the clock before a call: only two calls start, and the
+    // (slow) list calls go first.
     const clock = () => (ticks++ < 3 ? NOW : NOW + 10 * MINUTE);
     const { client, calls } = fakeCoinGecko(answers);
     const summary = await runWhaleRefresh(NOW, { client: db, coingecko: client, clock });
+    expect(listCalls(calls)).toHaveLength(2);
     expect(calls).toHaveLength(2);
-    expect(summary).toMatchObject({ checked: 2, capped: false });
-    expect((await whaleCreditsUsed(db, NOW)).trades).toBe(2);
+    expect(summary).toMatchObject({ checked: 0, lists: 2, capped: false });
+    // The trade calls that never started give their credits back.
+    expect((await whaleCreditsUsed(db, NOW)).traders).toBe(2);
+    expect((await whaleCreditsUsed(db, NOW)).trades ?? 0).toBe(0);
   });
 
   it("runs once at a time across instances and spaces extra callers", async () => {
@@ -231,7 +278,78 @@ describe("runWhaleRefresh", () => {
     const { client, calls } = fakeCoinGecko(answers);
     expect((await runWhaleRefresh(NOW, { client: db, coingecko: client })).skipped).toBeNull();
     expect((await runWhaleRefresh(NOW + MINUTE, { client: db, coingecko: client })).skipped).toBe("busy");
-    expect(calls).toHaveLength(1);
+    expect(tradeCalls(calls)).toHaveLength(1);
+    expect(calls).toHaveLength(1 + LIST_CALLS_PER_RUN);
+  });
+
+  it("reads each followed token's top traders and holders in turn, a few per run", async () => {
+    await syncWhaleTokens(db, [pick(1, 5), pick(2, 4)], NOW);
+    // An empty pool list keeps the pick: only these two tokens are followed.
+    const { client, calls } = fakeCoinGecko((path, query) => (path === POOLS ? { data: [] } : answers(path, query)));
+    const first = await runWhaleRefresh(NOW, { client: db, coingecko: client, rpc: null });
+    expect(first).toMatchObject({ lists: 2, failed: 0 });
+    // One traders list and one holders list, both of the first token, uncached.
+    expect(listCalls(calls).map((call) => [call.path.split("/")[5], call.path.split("/")[6], call.query])).toEqual([
+      [mintOf(1), "top_traders", { traders: 50, sort: "realized_pnl_usd_desc", include_address_label: true }],
+      [mintOf(1), "top_holders", { holders: 40 }],
+    ]);
+    expect(listCalls(calls)[0].options).toMatchObject({ revalidateSeconds: 0, maxRetries: 0 });
+    const lists = await readTokenLists(db, mintOf(1), 50);
+    expect(lists.traders).toMatchObject([{ wallet: TRADER, realizedPnl: 52000.5, label: "Some Exchange", buys: 4, checkedAt: NOW }]);
+    expect(lists.holders).toMatchObject([{ wallet: HOLDER, rank: 1, percentage: 4.5, valueUsd: 880000 }]);
+
+    // The next run reads the second token's; after that nothing is due until TRADERS_EVERY_MS.
+    await runWhaleRefresh(NOW + 5 * MINUTE, { client: db, coingecko: client, rpc: null });
+    expect(listCalls(calls).slice(2).map((call) => call.path.split("/")[5])).toEqual([mintOf(2), mintOf(2)]);
+    expect((await runWhaleRefresh(NOW + 10 * MINUTE, { client: db, coingecko: client, rpc: null })).lists).toBe(0);
+    const later = await runWhaleRefresh(NOW + TRADERS_EVERY_MS + 5 * MINUTE, { client: db, coingecko: client, rpc: null });
+    expect(later.lists).toBe(2);
+    // Traders lists are due again (holders only after HOLDERS_EVERY_MS).
+    expect(listCalls(calls).slice(4).map((call) => call.path.split("/").slice(5, 7).join(" "))).toEqual([`${mintOf(1)} top_traders`, `${mintOf(2)} top_traders`]);
+  });
+
+  it("marks a list the plan or the source does not cover as read, without ending the run", async () => {
+    await syncWhaleTokens(db, [pick(1, 5)], NOW);
+    const restricted = fakeCoinGecko((path, query) =>
+      path.endsWith("/top_traders") ? new CoinGeckoError("plan_restricted", "no") : path.endsWith("/top_holders") ? new CoinGeckoError("bad_request", "old token") : answers(path, query),
+    );
+    const summary = await runWhaleRefresh(NOW, { client: db, coingecko: restricted.client, rpc: null });
+    expect(summary).toMatchObject({ checked: 1, lists: 2, failed: 0 });
+    // Read: not asked again in the next run.
+    await runWhaleRefresh(NOW + 5 * MINUTE, { client: db, coingecko: restricted.client, rpc: null });
+    expect(listCalls(restricted.calls)).toHaveLength(2);
+  });
+
+  it("reads the age of wallets behind large trades from the blockchain, once", async () => {
+    await syncWhaleTokens(db, [pick(1, 5)], NOW);
+    const { client } = fakeCoinGecko((path, query) => answers(path, query, "60000"));
+    // The trades are saved in the first run; their wallet's age is read in the next.
+    await runWhaleRefresh(NOW, { client: db, coingecko: client, rpc: null });
+    const young = fakeRpc(12, NOW - 2 * 86_400_000);
+    const second = await runWhaleRefresh(NOW + 5 * MINUTE, { client: db, coingecko: client, rpc: young.rpc });
+    expect(second.ages).toBe(1);
+    expect(young.calls).toEqual([["getSignaturesForAddress", SENDER, { limit: AGE_SIGNATURES }]]);
+    const profile = await readWalletProfile(db, SENDER, NOW + 5 * MINUTE);
+    expect(profile.firstTxAt).toBe(NOW - 2 * 86_400_000 + 60_000);
+    expect(profile.labels.map((label) => label.kind)).toContain("new");
+    // Read once: not asked again.
+    await runWhaleRefresh(NOW + 10 * MINUTE, { client: db, coingecko: client, rpc: young.rpc });
+    expect(young.calls).toHaveLength(1);
+  });
+
+  it("keeps a busy wallet's age unknown, and stops age reads on a rate limit", async () => {
+    await syncWhaleTokens(db, [pick(1, 5)], NOW);
+    const { client } = fakeCoinGecko((path, query) => answers(path, query, "60000"));
+    await runWhaleRefresh(NOW, { client: db, coingecko: client, rpc: null });
+    const limited = fakeRpc(0, NOW, new SolanaRpcError("rate_limited", "slow down"));
+    expect((await runWhaleRefresh(NOW + 5 * MINUTE, { client: db, coingecko: client, rpc: limited.rpc })).ages).toBe(0);
+    // A full page of signatures does not reach the first transaction.
+    const busy = fakeRpc(AGE_SIGNATURES, NOW - 2 * 86_400_000);
+    expect((await runWhaleRefresh(NOW + 10 * MINUTE, { client: db, coingecko: client, rpc: busy.rpc })).ages).toBe(1);
+    const profile = await readWalletProfile(db, SENDER, NOW + 10 * MINUTE);
+    expect(profile).toMatchObject({ firstTxAt: null, ageCheckedAt: NOW + 10 * MINUTE });
+    expect(profile.oldestSeenAt).toBe(NOW - 2 * 86_400_000 + 60_000);
+    expect(profile.labels.map((label) => label.kind)).not.toContain("new");
   });
 
   it("never throws when the database is unavailable", async () => {

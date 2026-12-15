@@ -82,5 +82,6 @@ export function isNavActive(pathname: string, href: string): boolean {
 export function backFallback(pathname: string): string | null {
   if (pathname === "/") return null;
   if (pathname.startsWith("/token/")) return "/explorer";
+  if (pathname.startsWith("/whales/wallet/")) return "/whales";
   return "/";
 }

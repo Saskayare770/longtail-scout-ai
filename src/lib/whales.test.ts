@@ -158,25 +158,28 @@ describe("parseWhaleQuery", () => {
   const parse = (query: string) => parseWhaleQuery(new URLSearchParams(query));
 
   it("has defaults and accepts only the listed values", () => {
-    expect(parse("source=coingecko")).toEqual({ min: 50_000, side: "all", mint: null, limit: 100 });
-    expect(parse(`source=coingecko&min=500000&side=sell&mint=${MINT_A}&limit=5`)).toEqual({ min: 500_000, side: "sell", mint: MINT_A, limit: 5 });
-    for (const bad of ["min=20000", "min=abc", "side=both", "mint=0xabc", "limit=1000", "limit=-5", "extra=1", "min="]) {
+    expect(parse("source=coingecko")).toEqual({ min: 50_000, side: "all", mint: null, limit: 100, smart: false });
+    expect(parse(`source=coingecko&min=500000&side=sell&mint=${MINT_A}&limit=5`)).toEqual({ min: 500_000, side: "sell", mint: MINT_A, limit: 5, smart: false });
+    expect(parse("source=coingecko&smart=1")).toMatchObject({ smart: true });
+    for (const bad of ["min=20000", "min=abc", "side=both", "mint=0xabc", "limit=1000", "limit=-5", "extra=1", "min=", "smart=0", "smart=yes"]) {
       expect(parse(`source=coingecko&${bad}`)).toBeNull();
     }
   });
 
   it("round-trips through the feed URL, leaving defaults out", () => {
     expect(whaleFeedUrl("coingecko")).toBe("/api/whales?source=coingecko");
-    const url = whaleFeedUrl("coingecko", { min: 10_000, side: "buy", mint: MINT_B, limit: 300 });
-    expect(parseWhaleQuery(new URL(url, "https://example.com").searchParams)).toEqual({ min: 10_000, side: "buy", mint: MINT_B, limit: 300 });
+    const url = whaleFeedUrl("coingecko", { min: 10_000, side: "buy", mint: MINT_B, limit: 300, smart: true });
+    expect(url).toContain("smart=1");
+    expect(parseWhaleQuery(new URL(url, "https://example.com").searchParams)).toEqual({ min: 10_000, side: "buy", mint: MINT_B, limit: 300, smart: true });
     expect(whaleFeedUrl("mock", { min: 50_000, side: "all", mint: null, limit: 100 })).toBe("/api/whales?source=mock");
   });
 });
 
 describe("flows", () => {
   it("nets buys against sells and orders by the total moved", () => {
-    const a = { mint: MINT_A, buyUsd: 100, sellUsd: 300, buys: 1, sells: 2 };
-    const b = { mint: MINT_B, buyUsd: 900, sellUsd: 0, buys: 3, sells: 0 };
+    const counts = { buyers: 1, sellers: 1, smartBuyUsd: 0, smartSellUsd: 0 };
+    const a = { mint: MINT_A, buyUsd: 100, sellUsd: 300, buys: 1, sells: 2, ...counts };
+    const b = { mint: MINT_B, buyUsd: 900, sellUsd: 0, buys: 3, sells: 0, ...counts };
     expect(netFlow(a)).toBe(-200);
     expect(sortFlows([a, b]).map((flow) => flow.mint)).toEqual([MINT_B, MINT_A]);
   });

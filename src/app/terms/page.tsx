@@ -52,6 +52,11 @@ const SECTIONS: LegalSection[] = [
         <li>The simulated demo dataset is always labelled as simulated and is never real market data.</li>
         <li>AI answers may contain mistakes. Every statement must cite the data it used, but check the facts before acting.</li>
         <li>
+          Whale trades and wallet labels (such as &quot;Smart money&quot;, &quot;Whale&quot; or &quot;Bot-like&quot;) are worked
+          out by this site from public records and are estimates, not facts about who owns a wallet. A wallet can be a bot, a
+          router or an exchange, and a large trade or a profitable wallet is not a signal to buy or sell.
+        </li>
+        <li>
           Alerts are checked every few minutes, not in real time, and depend on your device, browser and push service. A
           missed, late or wrong alert is possible; don&apos;t rely on alerts for time-critical decisions.
         </li>
@@ -149,7 +154,7 @@ export default function TermsPage() {
     <LegalPage
       eyebrow="Legal"
       title="Terms of Use"
-      updated="8 December 2026"
+      updated="15 December 2026"
       intro={
         <p>
           These terms apply to the Longtail Scout AI website and its optional accounts, run by the maintainers of the open-source
@@ -159,7 +164,7 @@ export default function TermsPage() {
       somaliSummary={
         <p>
           Bogani waa qalab cilmi-baaris oo bilaash ah. Waxa ku jira <strong>talo maaliyadeed ma aha</strong>, mana ganacsado, lacagna
-          ma hayo. Xogta, dhibcaha, jawaabaha AI-da iyo alerts-ku way khaldami karaan ama dib u dhici karaan. Crypto-gu khatar weyn
+          ma hayo. Xogta, dhibcaha, jawaabaha AI-da, labels-ka whale-ka iyo alerts-ku way khaldami karaan ama dib u dhici karaan; ganacsi weyn ama wallet faa&apos;iido sameeyay ma aha calaamad iibsi ama iib. Crypto-gu khatar weyn
           buu leeyahay. Wallet-kaaga waxaa laga codsadaa oo keliya inuu saxiixo fariin qoraal ah; haddii wax isku sheegaya bogan
           ay kaa codsadaan transaction ama seed phrase, annaga ma aha.
         </p>

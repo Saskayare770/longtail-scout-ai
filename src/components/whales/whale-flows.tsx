@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 import type { Currency } from "@/lib/types";
 import { netFlow, sortFlows, type WhaleFlow, type WhaleToken } from "@/lib/whales";
 
-function signedMoney(value: number, currency: Currency): string {
+export function signedMoney(value: number, currency: Currency): string {
   if (value === 0) return formatMoneyCompact(0, currency);
   return `${value > 0 ? "+" : "−"}${formatMoneyCompact(Math.abs(value), currency)}`;
 }

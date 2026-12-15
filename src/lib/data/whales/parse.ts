@@ -1,5 +1,5 @@
 import { isSolanaAddress } from "@/lib/data/coingecko/derive";
-import type { PoolToken, TopPool, WhaleSide, WhaleTrade } from "@/lib/whales";
+import type { PoolToken, TopHolder, TopPool, TopTrader, WalletAge, WalletLookup, WhaleSide, WhaleTrade } from "@/lib/whales";
 
 /**
  * Pure parsers for CoinGecko's on-chain answers used by the whale feed: the
@@ -139,4 +139,129 @@ export function whaleTradesFrom(body: unknown, mint: string, minUsd: number): Wh
     });
   }
   return [...trades.values()].sort((a, b) => b.at - a.at || a.id.localeCompare(b.id));
+}
+
+function count(value: unknown): number | null {
+  const parsed = toNumber(value);
+  return parsed !== null && parsed >= 0 ? Math.round(parsed) : null;
+}
+
+/** `data.attributes.<key>` as an array of records, or []. */
+function attributeList(body: unknown, key: string): Array<Record<string, unknown>> {
+  const attributes = (body as { data?: { attributes?: Record<string, unknown> } } | null)?.data?.attributes;
+  const items = attributes?.[key];
+  return Array.isArray(items) ? items.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null) : [];
+}
+
+/**
+ * A followed token's top traders (/onchain/networks/solana/tokens/{mint}/top_traders?include_address_label=true:
+ * `data.attributes.traders[]`, money as strings). Rows without a valid Solana address are dropped; a wallet
+ * listed twice counts once.
+ */
+export function topTradersFrom(body: unknown): TopTrader[] {
+  const traders = new Map<string, TopTrader>();
+  for (const item of attributeList(body, "traders")) {
+    const wallet = address(item.address);
+    if (!wallet || traders.has(wallet)) continue;
+    traders.set(wallet, {
+      wallet,
+      realizedPnl: toNumber(item.realized_pnl_usd),
+      unrealizedPnl: toNumber(item.unrealized_pnl_usd),
+      buyUsd: nonNegativeNumber(item.total_buy_usd),
+      sellUsd: nonNegativeNumber(item.total_sell_usd),
+      buys: count(item.total_buy_count),
+      sells: count(item.total_sell_count),
+      name: label(item.name, MAX_NAME),
+      label: label(item.label, MAX_NAME),
+      type: label(item.type, MAX_SYMBOL),
+    });
+  }
+  return [...traders.values()];
+}
+
+/** A followed token's top holders (/onchain/networks/solana/tokens/{mint}/top_holders: `data.attributes.holders[]`). */
+export function topHoldersFrom(body: unknown): TopHolder[] {
+  const holders = new Map<string, TopHolder>();
+  for (const item of attributeList(body, "holders")) {
+    const wallet = address(item.address);
+    if (!wallet || holders.has(wallet)) continue;
+    const percentage = nonNegativeNumber(item.percentage);
+    holders.set(wallet, {
+      wallet,
+      rank: count(item.rank),
+      percentage: percentage !== null && percentage <= 100 ? percentage : null,
+      valueUsd: nonNegativeNumber(item.value),
+      label: label(item.label, MAX_NAME),
+    });
+  }
+  return [...holders.values()];
+}
+
+function nonNegativeNumber(value: unknown): number | null {
+  const parsed = toNumber(value);
+  return parsed !== null && parsed >= 0 ? parsed : null;
+}
+
+/** The RPC answer to getSignaturesForAddress(wallet, { limit }), newest first: the wallet's age when it can be told. */
+export function walletAgeFrom(result: unknown, limit: number): WalletAge {
+  if (!Array.isArray(result) || result.length === 0) return { firstTxAt: null, oldestSeenAt: null };
+  const times = result
+    .map((item) => (item as { blockTime?: unknown } | null)?.blockTime)
+    .filter((time): time is number => typeof time === "number" && Number.isFinite(time) && time > 0)
+    .map((time) => time * 1000);
+  if (times.length === 0) return { firstTxAt: null, oldestSeenAt: null };
+  const oldest = Math.min(...times);
+  // Fewer signatures than asked for: the page reaches back to the wallet's first transaction.
+  return { firstTxAt: result.length < limit ? oldest : null, oldestSeenAt: oldest };
+}
+
+/** A visitor's wallet lookup from CoinGecko's wallet PnL, balances and trades answers (any may be null: not loaded). */
+export function walletLookupFrom(pnlBody: unknown, balancesBody: unknown, tradesBody: unknown, fetchedAt: number): WalletLookup {
+  const pnl = (pnlBody as { data?: { attributes?: Record<string, unknown> } } | null)?.data?.attributes;
+  const balances = (balancesBody as { data?: { attributes?: Record<string, unknown> } } | null)?.data?.attributes;
+  const tokenText = (item: Record<string, unknown>) => {
+    const symbol = label(item.symbol, MAX_SYMBOL) ?? "?";
+    return { symbol, name: label(item.name, MAX_NAME) ?? symbol };
+  };
+  const pnlTokens = attributeList(pnlBody, "token_stats")
+    .filter((item) => item.network === undefined || item.network === "solana")
+    .flatMap((item) => {
+      const mint = address(item.address);
+      if (!mint) return [];
+      return [{ mint, ...tokenText(item), realizedPnl: toNumber(item.realized_pnl_usd), unrealizedPnl: toNumber(item.unrealized_pnl_usd), buyUsd: nonNegativeNumber(item.total_buy_usd), sellUsd: nonNegativeNumber(item.total_sell_usd) }];
+    })
+    .slice(0, 25);
+  const holdings = attributeList(balancesBody, "balances")
+    .filter((item) => item.network === undefined || item.network === "solana")
+    .flatMap((item) => {
+      const mint = address(item.address) ?? (item.token_type === "native" ? "So11111111111111111111111111111111111111112" : null);
+      if (!mint) return [];
+      return [{ mint, ...tokenText(item), valueUsd: nonNegativeNumber(item.value_usd), balance: nonNegativeNumber(item.balance), priceUsd: nonNegativeNumber(item.price_usd) }];
+    })
+    .slice(0, 25);
+  const tradeData = (tradesBody as { data?: unknown } | null)?.data;
+  const trades = (Array.isArray(tradeData) ? tradeData : [])
+    .flatMap((item) => {
+      const attributes = (item as { attributes?: Record<string, unknown> } | null)?.attributes;
+      if (!attributes || attributes.is_anomalous === true) return [];
+      const txHash = typeof attributes.tx_hash === "string" && SIGNATURE.test(attributes.tx_hash) ? attributes.tx_hash : null;
+      const at = typeof attributes.block_timestamp === "string" ? Date.parse(attributes.block_timestamp) : Number.NaN;
+      const fromMint = address(attributes.from_token_address);
+      const toMint = address(attributes.to_token_address);
+      if (!txHash || !Number.isFinite(at) || !fromMint || !toMint) return [];
+      const dex = typeof attributes.pool_dex === "string" && DEX_NAME.test(attributes.pool_dex) ? attributes.pool_dex.toLowerCase() : null;
+      return [{ txHash, at, fromMint, toMint, fromAmount: positive(attributes.from_token_amount), toAmount: positive(attributes.to_token_amount), volumeUsd: positive(attributes.volume_in_usd), dex }];
+    })
+    .sort((a, b) => b.at - a.at)
+    .slice(0, 50);
+  return {
+    realizedPnl: toNumber(pnl?.total_realized_pnl_usd),
+    unrealizedPnl: toNumber(pnl?.total_unrealized_pnl_usd),
+    tokenCount: count(pnl?.total_tokens),
+    pnlTokens,
+    totalValueUsd: nonNegativeNumber(balances?.total_value_usd),
+    holdings,
+    trades,
+    fetchedAt,
+  };
 }
