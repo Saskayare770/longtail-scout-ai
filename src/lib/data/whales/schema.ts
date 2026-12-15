@@ -20,7 +20,15 @@
  *   pick (they take places among WHALE_TOKEN_COUNT); a token in it is never
  *   deleted by the cleanup. Holds token mints and counts, nothing about who.
  * - whale_trades: one row per token and trade (id = mint + the source's
- *   trade id), deleted after WHALE_RETENTION_MS.
+ *   trade id), deleted after WHALE_RETENTION_MS. A trade a followed wallet
+ *   made that arrived in real time (./realtime.ts) has id mint + ":rt:" +
+ *   signature until the regular reads of a followed token store their own
+ *   row for it (which keeps its saved_at, so it never alerts twice); such
+ *   rows stay out of the public feed and the leaderboards (they exist only
+ *   for followed wallets) but show on the wallet's page and alert.
+ * - whale_realtime: the wallets the Helius webhook watches (accounts follow
+ *   them for whale alerts), how many accounts follow each (never which),
+ *   the day's delivery count and when a too-active wallet may come back.
  * - whale_budget: credits spent per UTC day and kind (./budget.ts), deleted
  *   after BUDGET_KEEP_DAYS.
  * - whale_traders / whale_holders: each followed token's top traders
@@ -113,6 +121,14 @@ export const WHALE_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS whale_watch (
     mint TEXT PRIMARY KEY,
     users INTEGER NOT NULL,
+    synced_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS whale_realtime (
+    wallet TEXT PRIMARY KEY,
+    users INTEGER NOT NULL,
+    events_day TEXT,
+    events INTEGER NOT NULL DEFAULT 0,
+    muted_until INTEGER NOT NULL DEFAULT 0,
     synced_at INTEGER NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS whale_wallet_lookups (

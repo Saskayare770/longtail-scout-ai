@@ -27,7 +27,10 @@ import { walletLabelsFor } from "@/lib/data/whales/wallets";
  * matches every account with whale alerts on (pure rules in whale-rules.ts),
  * stores the events in each account's alert list (with the accumulation
  * state, one batch per account) and pushes at most MAX_PUSHES_PER_USER
- * notifications per account, or one summary.
+ * notifications per account, or one summary. The real-time deliveries of
+ * followed wallets (src/lib/data/whales/realtime.ts) call it too; a lease
+ * keeps two runs from reading the same window at once (a run that finds it
+ * taken leaves the trades to the next one).
  */
 
 const CURSOR = "whale_alert_cursor";
@@ -35,6 +38,9 @@ const MAX_FRESH_TRADES = 2_000;
 const MAX_RECENT_TRADES = 5_000;
 const PUSH_CONCURRENCY = 4;
 const PUSH_BUDGET_MS = 20_000;
+const LEASE_NAME = "whale_alert_lease";
+/** Longer than a run can take (the push budget plus a few database round trips). */
+const LEASE_MS = 60_000;
 
 export interface WhaleAlertSummary {
   /** Accounts with whale alerts on. */
@@ -43,6 +49,8 @@ export interface WhaleAlertSummary {
   trades: number;
   fired: number;
   pushed: number;
+  /** Another run held the lease: nothing was read. */
+  busy?: boolean;
 }
 
 export interface WhaleAlertDeps {
@@ -123,6 +131,20 @@ function labelText(labels: Record<string, Array<{ text: string }>>, wallet: stri
 }
 
 export async function runWhaleAlerts(client: Client, now: number, deps: WhaleAlertDeps = {}): Promise<WhaleAlertSummary> {
+  const taken = await client.execute({
+    sql: `INSERT INTO app_secrets (name, value) VALUES (?, ?)
+          ON CONFLICT(name) DO UPDATE SET value = excluded.value WHERE CAST(app_secrets.value AS INTEGER) <= ?`,
+    args: [LEASE_NAME, String(now + LEASE_MS), now],
+  });
+  if (taken.rowsAffected !== 1) return { users: 0, trades: 0, fired: 0, pushed: 0, busy: true };
+  try {
+    return await runLocked(client, now, deps);
+  } finally {
+    await client.execute({ sql: "UPDATE app_secrets SET value = '0' WHERE name = ?", args: [LEASE_NAME] }).catch(() => undefined);
+  }
+}
+
+async function runLocked(client: Client, now: number, deps: WhaleAlertDeps): Promise<WhaleAlertSummary> {
   const summary: WhaleAlertSummary = { users: 0, trades: 0, fired: 0, pushed: 0 };
   // Claim the window first: whatever happens next, these trades are never looked at again.
   const stored = Number(await getAppSecret(client, CURSOR));

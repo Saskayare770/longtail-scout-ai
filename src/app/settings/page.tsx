@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { SettingsClient } from "@/app/settings/settings-client";
+import { WhaleRealtimeProvider } from "@/components/alerts/whale-follow";
 import { getDataSource } from "@/lib/data/resolve";
+import { realtimeOn } from "@/lib/data/whales/realtime";
 import { SECTOR_ACCENT } from "@/lib/score";
 import { sectorsIn } from "@/lib/selectors";
 import type { Sector } from "@/lib/types";
@@ -17,5 +19,9 @@ export default async function SettingsPage() {
   // (every page's menu prefetches it). Without one (or during an outage) every known sector is offered.
   const tokens = provider.peekTokens();
   const sectors: Sector[] = tokens && tokens.length > 0 ? sectorsIn(tokens) : (Object.keys(SECTOR_ACCENT) as Sector[]);
-  return <SettingsClient sectors={sectors} />;
+  return (
+    <WhaleRealtimeProvider value={realtimeOn()}>
+      <SettingsClient sectors={sectors} />
+    </WhaleRealtimeProvider>
+  );
 }

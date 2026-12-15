@@ -247,7 +247,7 @@ describe("GET /api/cron/alerts", () => {
     // No live data: the check cannot run, which the scheduler must see as a failure.
     const notLive = await cronAlerts(request("GET", "/api/cron/alerts", undefined, { authorization: `Bearer ${secret}` }));
     expect(notLive.status).toBe(503);
-    expect(await notLive.json()).toEqual({ ...IDLE, skipped: "not_live", facts: { ...FACTS_IDLE, skipped: "not_live" }, whales: { ...WHALES_IDLE, skipped: "not_live" } });
+    expect(await notLive.json()).toEqual({ ...IDLE, skipped: "not_live", facts: { ...FACTS_IDLE, skipped: "not_live" }, whales: { ...WHALES_IDLE, skipped: "not_live" }, realtime: null });
   });
 
   it("accepts Vercel Cron's request (Bearer CRON_SECRET, vercel-cron user agent); busy is a normal 200", async () => {
@@ -262,7 +262,7 @@ describe("GET /api/cron/alerts", () => {
       request("GET", "/api/cron/alerts", undefined, { authorization: `Bearer ${secret}`, "user-agent": "vercel-cron/1.0" }),
     );
     expect(vercel.status).toBe(200);
-    expect(await vercel.json()).toEqual({ ...IDLE, skipped: "busy", facts: { ...FACTS_IDLE, skipped: "busy" }, whales: { ...WHALES_IDLE, skipped: "busy" } });
+    expect(await vercel.json()).toEqual({ ...IDLE, skipped: "busy", facts: { ...FACTS_IDLE, skipped: "busy" }, whales: { ...WHALES_IDLE, skipped: "busy" }, realtime: null });
     // Scheme case and surrounding spaces do not matter.
     expect((await cronAlerts(request("GET", "/api/cron/alerts", undefined, { authorization: ` bearer  ${secret} ` }))).status).toBe(200);
   });

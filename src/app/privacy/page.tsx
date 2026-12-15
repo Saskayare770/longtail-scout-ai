@@ -107,8 +107,10 @@ const SECTIONS: LegalSection[] = [
             tokens the site keeps only how many accounts watch each one, never which accounts. It also keeps, for 7 days, those tokens&apos; lists of
             top traders (wallet address and profit) and top holders (wallet address and share), and for 30 days the date of a
             large trader&apos;s first transaction. When a visitor asks for a wallet&apos;s full profit and holdings, the answer is
-            kept for 30 minutes so the next visitor does not ask again. These are public records about wallets and trades, not
-            about you, and are never linked to visitors. The labels shown with them (such as &quot;Profitable&quot; or
+            kept for 30 minutes so the next visitor does not ask again. When followed wallets are watched in real time (below),
+            it also keeps their large swaps in any token for 7 days (shown on the wallet&apos;s page and used for alerts, not in
+            the public feed) and, for each watched wallet, how many accounts follow it and how many swaps arrived that day, never
+            which accounts. These are public records about wallets and trades, not about you, and are never linked to visitors. The labels shown with them (such as &quot;Profitable&quot; or
             &quot;Bot-like&quot;) are worked out by this site from those records.
           </li>
           <li>
@@ -126,8 +128,10 @@ const SECTIONS: LegalSection[] = [
           <li>
             <strong>Market data</strong> comes from CoinGecko and DexScreener, and token and network facts from the Solana
             blockchain through an RPC provider (Helius or the public Solana endpoint); our server asks them for token data
-            (token addresses only, and for the Whales pages public wallet addresses) and never sends anything about you. Token logos load in your browser directly from their image servers, which therefore see
-            your IP address.
+            (token addresses only, and for the Whales pages public wallet addresses) and never sends anything about you. When
+            real-time whale alerts are on, the site gives Helius the addresses of up to 200 wallets that accounts follow, so Helius
+            can report their swaps to our server as they happen; that list carries no account and nothing about you. Token logos
+            load in your browser directly from their image servers, which therefore see your IP address.
           </li>
           <li>
             <strong>Your wallet</strong> (Phantom, Solflare, Backpack or another) only signs a one-time text message on your
@@ -269,6 +273,8 @@ export default function PrivacyPage() {
           saabsan ma aha, booqdayaashana laguma xiro. Labels-ka (sida &quot;Profitable&quot;) bogga ayaa xisaabiya. Haddii aad whale alerts
           daarto, wallet-yada aad raacdo iyo tokens-ka aad dooratay waxay ku jiraan preferences-ka account-kaaga. Token-ka aad whale alerts
           u daarto wuxuu ka soo muuqan karaa bogga Whales; waxaa la kaydiyaa oo keliya inta account ee daawata, ma aha account-yada ay yihiin.
+          Marka wallet-yada la raaco si real-time ah loo daawado, Helius waxaa la siiyaa address-yada wallet-yadaas oo keliya (ugu
+          badnaan 200) si uu server-keenna ugu sheego swaps-kooda; liiskaas kuma jiro account ama xog adiga kugu saabsan.
         </p>
       }
       sections={SECTIONS}

@@ -1,16 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { FollowedRow, useWhaleAlerts } from "@/components/alerts/whale-follow";
+import { FollowedRow, followedWalletReach, useWhaleAlerts, useWhaleRealtime } from "@/components/alerts/whale-follow";
 import { Field, Switch } from "@/components/ui/controls";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { MAX_FOLLOWED_WALLETS, MAX_WHALE_ALERT_TOKENS, usdShort, WHALE_ALERT_MINS, type WhaleAlertMin } from "@/lib/alerts/whale-prefs";
+import { REALTIME_MAX_WALLETS, REALTIME_WALLET_DAY_EVENTS } from "@/lib/whale-realtime";
 
 const SIZE_OPTIONS = WHALE_ALERT_MINS.map((value) => ({ value: String(value) as `${WhaleAlertMin}`, label: `${usdShort(value)}+` }));
 
 /** Settings → Alerts: whale alert switches, trade size and the followed wallets and tokens. */
 export function WhaleAlertSettings() {
   const { whales, set, toggle } = useWhaleAlerts();
+  const realtime = useWhaleRealtime();
   const size = usdShort(whales.minUsd);
 
   return (
@@ -23,7 +25,11 @@ export function WhaleAlertSettings() {
         </Link>{" "}
         follows: about 40 tokens, the most traded on Solana plus up to 20 that people turn whale alerts on for (the most watched
         first). Each token is read every 10 to 60 minutes (tokens with alerts at least every 20), so an alert can arrive some minutes
-        after the trade. A large trade is not a signal, and a wallet can be a bot, a router or an exchange.
+        after the trade.{" "}
+        {realtime
+          ? `Wallets you follow are watched in real time instead: their swaps of $10K or more in any token alert within about a minute (up to ${REALTIME_MAX_WALLETS} wallets across the site, the most followed first; a wallet with more than ${REALTIME_WALLET_DAY_EVENTS} swaps in a day goes back to the regular reads for a week). `
+          : ""}
+        A large trade is not a signal, and a wallet can be a bot, a router or an exchange.
       </p>
       <Switch
         checked={whales.enabled}
@@ -63,7 +69,7 @@ export function WhaleAlertSettings() {
               <Link href="/whales" className="text-accent hover:underline">
                 Whales
               </Link>{" "}
-              leaderboards or on a wallet&apos;s page: you get an alert for each of its whale trades ($10K+) in a followed token.
+              leaderboards or on a wallet&apos;s page: you get an alert for each of its whale trades ($10K+) {followedWalletReach(realtime)}.
             </p>
           ) : (
             <ul className="mt-1 divide-y divide-line/60">

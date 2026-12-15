@@ -28,7 +28,7 @@ import {
 } from "@/lib/alerts/store";
 import { CoinGeckoError, createCoinGeckoClient, type CoinGeckoClient } from "@/lib/data/coingecko/client";
 import { runScheduledFactsRefresh } from "@/lib/data/facts/scheduled";
-import { runScheduledWhaleRefresh } from "@/lib/data/whales/scheduled";
+import { runScheduledRealtimeSync, runScheduledWhaleRefresh } from "@/lib/data/whales/scheduled";
 import { coinGeckoPausedFor, guardClient } from "@/lib/data/coingecko/guard";
 import { knownLiveIds, warmKnownLiveIds } from "@/lib/data/coingecko/provider";
 import { runScheduledCleanup } from "@/lib/db/cleanup";
@@ -498,6 +498,7 @@ export function startAlertWorker(): void {
         runAlertCheck(Date.now(), { budgetMs: IN_PROCESS_BUDGET_MS }),
         runScheduledFactsRefresh(),
         runScheduledWhaleRefresh(),
+        runScheduledRealtimeSync(),
       ]);
       if (summary.fired > 0) console.info(`[alerts] ${summary.fired} alert(s) for ${summary.users} account(s); ${summary.pushed} push message(s) delivered`);
       // Expired codes, sessions, nonces and old counters (src/lib/db/cleanup.ts); never throws.

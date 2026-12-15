@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback } from "react";
+import { createContext, useCallback, useContext, type ReactNode } from "react";
 import { preferencesStore, usePreferences } from "@/components/providers/preferences-provider";
 import { useSessionUser } from "@/components/providers/session-provider";
 import { useToast } from "@/components/providers/toast-provider";
@@ -13,6 +13,27 @@ import { cn } from "@/lib/utils";
 import { WHALE_WATCH_MAX } from "@/lib/whales";
 
 type ListName = "wallets" | "tokens";
+
+const RealtimeContext = createContext(false);
+
+/**
+ * Tells the follow controls below it whether followed wallets are watched in
+ * real time on this site (a Helius webhook; src/lib/data/whales/realtime.ts),
+ * so their words say what really happens. Rendered by the server pages.
+ */
+export function WhaleRealtimeProvider({ value, children }: { value: boolean; children: ReactNode }) {
+  return <RealtimeContext.Provider value={value}>{children}</RealtimeContext.Provider>;
+}
+
+/** Whether followed wallets are watched in real time here. */
+export function useWhaleRealtime(): boolean {
+  return useContext(RealtimeContext);
+}
+
+/** What following a wallet gets (for toasts and the settings list). */
+export function followedWalletReach(realtime: boolean): string {
+  return realtime ? "in any token, usually within a minute" : "in a token the tracker follows";
+}
 
 /**
  * Whale alert settings plus follow / unfollow helpers. Changes are read from
@@ -71,6 +92,7 @@ function deliveryNote(signedIn: boolean, alertsOn: boolean): string {
 export function FollowWalletButton({ address, compact = false, className }: { address: string; compact?: boolean; className?: string }) {
   const { whales, alertsOn, toggle } = useWhaleAlerts();
   const user = useSessionUser();
+  const realtime = useWhaleRealtime();
   const { push } = useToast();
   const following = whales.wallets.includes(address);
   const label = `${following ? "Unfollow" : "Follow"} wallet ${shortAddress(address)}`;
@@ -84,7 +106,7 @@ export function FollowWalletButton({ address, compact = false, className }: { ad
     } else if (result === "added") {
       push({
         title: `Following ${shortAddress(address)}`,
-        description: `You get an alert when it makes a whale trade ($10K or more) in a token the tracker follows. ${deliveryNote(Boolean(user), alertsOn)}`,
+        description: `You get an alert when it makes a whale trade ($10K or more) ${followedWalletReach(realtime)}. ${deliveryNote(Boolean(user), alertsOn)}`,
         tone: "success",
       });
     } else {

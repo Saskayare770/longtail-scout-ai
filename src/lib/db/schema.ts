@@ -21,12 +21,13 @@ import { TELEMETRY_STATEMENTS } from "@/lib/telemetry/schema";
  * Version 6 (2026-12-15): whale alert kinds (alert_events rebuilt with the
  * wider kind CHECK) and whale_alert_state.
  * Version 7 (2026-12-16): whale_watch (tokens followed for whale alerts).
+ * Version 8 (2026-12-16): whale_realtime (wallets watched in real time).
  *
  * Cleanups (expired codes, sessions, nonces, old counters, telemetry
  * retention) never run here: see src/lib/db/cleanup.ts, called by the
  * scheduled alert run.
  */
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 const CORE_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS users (

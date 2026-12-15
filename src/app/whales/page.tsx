@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { WhalesClient } from "@/app/whales/whales-client";
+import { WhaleRealtimeProvider } from "@/components/alerts/whale-follow";
 import { getDataSource } from "@/lib/data/resolve";
+import { realtimeOn } from "@/lib/data/whales/realtime";
 import { pageMetadata } from "@/lib/seo";
 
 export const metadata: Metadata = pageMetadata({
@@ -14,5 +16,9 @@ export default async function WhalesPage() {
   const { info } = await getDataSource();
   // The feed comes from the app database (GET /api/whales), which the scheduled refresh fills: the page
   // itself makes no upstream call and builds no list.
-  return <WhalesClient source={info.active} />;
+  return (
+    <WhaleRealtimeProvider value={realtimeOn()}>
+      <WhalesClient source={info.active} />
+    </WhaleRealtimeProvider>
+  );
 }

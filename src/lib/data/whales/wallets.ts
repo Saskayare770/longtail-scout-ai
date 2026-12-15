@@ -8,6 +8,7 @@ import {
   type WalletLabel,
   type WalletTraderFact,
 } from "@/lib/whale-labels";
+import { REALTIME_ID_PATTERN } from "@/lib/whale-realtime";
 import { WHALE_WINDOW_HOURS, type TopHolder, type TopTrader, type WalletAge, type WalletLookup, type WhaleFeedTrade, type WhaleSide, type WhaleToken } from "@/lib/whales";
 
 /**
@@ -245,9 +246,9 @@ export async function readWalletBoard(client: Client, now: number, limit: number
       {
         sql: `SELECT wallet, SUM(volume_usd) AS volume, SUM(CASE WHEN side = 'buy' THEN volume_usd ELSE 0 END) AS buy_usd,
                 SUM(CASE WHEN side = 'sell' THEN volume_usd ELSE 0 END) AS sell_usd, COUNT(*) AS n, MAX(at) AS last_at
-              FROM whale_trades WHERE at >= ? AND wallet IS NOT NULL
+              FROM whale_trades WHERE at >= ? AND wallet IS NOT NULL AND id NOT LIKE ?
               GROUP BY wallet ORDER BY volume DESC, wallet LIMIT ?`,
-        args: [since, limit],
+        args: [since, REALTIME_ID_PATTERN, limit],
       },
       {
         sql: `SELECT wallet, SUM(realized_pnl) AS pnl FROM whale_traders WHERE realized_pnl >= ?
@@ -274,8 +275,8 @@ async function walletSummaries(client: Client, wallets: readonly string[], since
       {
         sql: `SELECT wallet, mint, SUM(volume_usd) AS volume, SUM(CASE WHEN side = 'buy' THEN volume_usd ELSE 0 END) AS buy_usd,
                 SUM(CASE WHEN side = 'sell' THEN volume_usd ELSE 0 END) AS sell_usd, COUNT(*) AS n, MAX(at) AS last_at
-              FROM whale_trades WHERE at >= ? AND wallet IN (${list}) GROUP BY wallet, mint`,
-        args: [since, ...wallets],
+              FROM whale_trades WHERE at >= ? AND wallet IN (${list}) AND id NOT LIKE ? GROUP BY wallet, mint`,
+        args: [since, ...wallets, REALTIME_ID_PATTERN],
       },
       { sql: `SELECT wallet, mint, realized_pnl FROM whale_traders WHERE wallet IN (${list}) AND realized_pnl IS NOT NULL`, args: [...wallets] },
     ],

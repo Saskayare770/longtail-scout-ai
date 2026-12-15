@@ -2,6 +2,7 @@ import type { Client, InStatement } from "@libsql/client";
 import { safeImageUrl } from "@/lib/data/coingecko/images";
 import { walletLabelsFor } from "@/lib/data/whales/wallets";
 import { PROFIT_USD } from "@/lib/whale-labels";
+import { REALTIME_ID_PATTERN } from "@/lib/whale-realtime";
 import {
   WHALE_TOKEN_COUNT,
   WHALE_WATCH_MAX,
@@ -203,18 +204,26 @@ export async function syncWhaleWatch(client: Client, watched: readonly WatchedMi
 
 /**
  * Stores a token's trades (already-known trades are kept as they are) and
- * marks the token as read. Returns how many trades were new.
+ * marks the token as read. A trade that arrived in real time first is
+ * replaced by this row, which keeps that row's saved_at (so it does not
+ * alert again). Returns how many rows were written.
  */
 export async function saveWhaleTrades(client: Client, mint: string, trades: readonly WhaleTrade[], now: number): Promise<number> {
-  const statements: InStatement[] = trades.map((trade) => ({
-    sql: `INSERT INTO whale_trades (id, mint, tx_hash, wallet, side, volume_usd, token_amount, price_usd, pool_address, dex, at, saved_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(id) DO NOTHING`,
-    args: [trade.id, mint, trade.txHash, trade.wallet, trade.side, trade.volumeUsd, trade.tokenAmount, trade.priceUsd, trade.poolAddress, trade.dex, trade.at, now],
-  }));
+  const statements: InStatement[] = trades.flatMap((trade) => {
+    const realtimeId = `${mint}:rt:${trade.txHash}`;
+    return [
+      {
+        sql: `INSERT INTO whale_trades (id, mint, tx_hash, wallet, side, volume_usd, token_amount, price_usd, pool_address, dex, at, saved_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT saved_at FROM whale_trades WHERE id = ?), ?))
+              ON CONFLICT(id) DO NOTHING`,
+        args: [trade.id, mint, trade.txHash, trade.wallet, trade.side, trade.volumeUsd, trade.tokenAmount, trade.priceUsd, trade.poolAddress, trade.dex, trade.at, realtimeId, now],
+      },
+      { sql: "DELETE FROM whale_trades WHERE id = ?", args: [realtimeId] },
+    ];
+  });
   statements.push({ sql: "UPDATE whale_tokens SET checked_at = ? WHERE mint = ?", args: [now, mint] });
   const results = await client.batch(statements, "write");
-  return results.slice(0, trades.length).reduce((sum, result) => sum + result.rowsAffected, 0);
+  return results.filter((_, index) => index < trades.length * 2 && index % 2 === 0).reduce((sum, result) => sum + result.rowsAffected, 0);
 }
 
 /** Marks a token as read without trades (the source answered that it has none here). */
@@ -242,17 +251,18 @@ export async function readWhaleFeed(client: Client, query: WhaleQuery, now: numb
         sql: `SELECT id, mint, tx_hash, wallet, side, volume_usd, token_amount, price_usd, pool_address, dex, at FROM whale_trades
               WHERE at >= ? AND volume_usd >= ? AND (? IS NULL OR side = ?) AND (? IS NULL OR mint = ?)
                 AND (? = 0 OR wallet IN (SELECT wallet FROM whale_traders WHERE realized_pnl >= ?))
+                AND id NOT LIKE ?
               ORDER BY at DESC, id
               LIMIT ?`,
-        args: [since, query.min, sideFilter, sideFilter, query.mint, query.mint, query.smart ? 1 : 0, PROFIT_USD, query.limit],
+        args: [since, query.min, sideFilter, sideFilter, query.mint, query.mint, query.smart ? 1 : 0, PROFIT_USD, REALTIME_ID_PATTERN, query.limit],
       },
       {
         sql: `SELECT mint, side, SUM(volume_usd) AS usd, COUNT(*) AS n, COUNT(DISTINCT wallet) AS wallets,
                 SUM(CASE WHEN wallet IN (SELECT wallet FROM whale_traders WHERE realized_pnl >= ?) THEN volume_usd ELSE 0 END) AS smart_usd
               FROM whale_trades
-              WHERE at >= ? AND volume_usd >= ?
+              WHERE at >= ? AND volume_usd >= ? AND id NOT LIKE ?
               GROUP BY mint, side`,
-        args: [PROFIT_USD, since, query.min],
+        args: [PROFIT_USD, since, query.min, REALTIME_ID_PATTERN],
       },
       { sql: "SELECT mint, slug, symbol, name, image, volume_24h, picked_at, checked_at FROM whale_tokens", args: [] },
       { sql: "SELECT mint, users FROM whale_watch", args: [] },
