@@ -306,7 +306,6 @@ export function AppShell({
               <Link href="/terms" className="hover:text-muted pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center">
                 Terms
               </Link>
-              <span>Not financial advice</span>
             </span>
           </div>
         </footer>
