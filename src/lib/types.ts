@@ -460,6 +460,26 @@ export interface AlertPreferences {
   priceMovePct: number;
   liquidityDropPct: number;
   channel: "in-app" | "email" | "webhook";
+  /** Whale trade alerts (validated by whaleAlertPrefsFrom in src/lib/alerts/whale-prefs.ts). */
+  whales: WhaleAlertPreferences;
+}
+
+/**
+ * Whale trade alerts: single trades of at least `minUsd` in the tokens the
+ * whale tracker follows, for the account's own tokens (`tokens`, and the
+ * watchlist when `watchlist` is on), every whale trade of a followed wallet,
+ * and (`accumulation`) several wallets buying one token within an hour.
+ */
+export interface WhaleAlertPreferences {
+  enabled: boolean;
+  /** One of WHALE_ALERT_MINS. */
+  minUsd: number;
+  watchlist: boolean;
+  accumulation: boolean;
+  /** Followed wallet addresses (base58), at most MAX_FOLLOWED_WALLETS. */
+  wallets: string[];
+  /** Token mints the account asked whale alerts for on their token pages, at most MAX_WHALE_ALERT_TOKENS. */
+  tokens: string[];
 }
 
 /**

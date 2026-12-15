@@ -32,7 +32,7 @@ const TITLES: Record<string, { title: string; sub: string }> = {
   "/settings": { title: "Settings", sub: "Display, scanner, score and research preferences" },
   "/login": { title: "Sign in", sub: "Sign in to your Longtail Scout account" },
   "/profile": { title: "Profile", sub: "Your account and personal details" },
-  "/alerts": { title: "Alerts", sub: "Price alerts for your watchlist, on this device and your phone" },
+  "/alerts": { title: "Alerts", sub: "Price and whale alerts, on this device and your phone" },
   "/privacy": { title: "Privacy Policy", sub: "What is stored, why, and how to delete it" },
   "/terms": { title: "Terms of Use", sub: "Research only: not financial advice, no trading" },
 };

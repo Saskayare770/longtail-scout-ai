@@ -54,7 +54,7 @@ const SECTIONS: LegalSection[] = [
         <ul>
           <li>your email address and/or Solana wallet address (whichever you sign in with);</li>
           <li>the display name and profile photo you add (photos are resized in your browser and stripped of location and camera data before upload);</li>
-          <li>your synced preferences, watchlist (including notes and price levels) and the last 10 AI research runs, including any question you typed;</li>
+          <li>your synced preferences, watchlist (including notes and price levels) and the last 10 AI research runs, including any question you typed; the preferences include the whale alert settings, the wallets you follow and the tokens you turned whale alerts on for;</li>
           <li>alerts the service sent you (the last 100) and the devices where you turned on notifications (a push address issued by your browser&apos;s push service, its encryption keys and a short label such as &quot;Chrome on Android&quot;);</li>
           <li>sign-in sessions (only a one-way hash of the session token).</li>
         </ul>
@@ -169,7 +169,11 @@ const SECTIONS: LegalSection[] = [
           Expired ones are deleted automatically, normally within minutes and at most a day later. Sign-in and AI research
           limit records (keyed hashes of the email and network address): 24 hours, then deleted by the same automatic cleanup.
         </li>
-        <li>Alerts: the last 100 per account. Notification devices: until you turn them off, sign out on that device, or the push service rejects them.</li>
+        <li>
+          Alerts: the last 100 per account (price and whale alerts together); for whale alerts that fire at most every 6 hours, the
+          time one last fired for a token: 7 days. Notification devices: until you turn them off, sign out on that device, or
+          the push service rejects them.
+        </li>
         <li>Error counts: 30 days after they last occur. Page-view counts: 180 days.</li>
       </ul>
     ),
@@ -236,7 +240,7 @@ export default function PrivacyPage() {
     <LegalPage
       eyebrow="Legal"
       title="Privacy Policy"
-      updated="15 December 2026"
+      updated="16 December 2026"
       intro={
         <p>
           This policy explains what Longtail Scout AI (&quot;the service&quot;, &quot;we&quot;) stores when you use this site,
@@ -260,7 +264,8 @@ export default function PrivacyPage() {
           iyo dhammaan xogtiisa waad tirtiri kartaa goor kasta oo aad rabto, bogga Profile. Bogga Whales wuxuu 7 maalmood kaydiyaa
           ganacsiyada waaweyn ee blockchain-ka Solana ay u diiwaangelisay qof walba (wallet-ka diray, cadadka, waqtiga) iyo liisaska
           top traders iyo top holders, 30 maalmoodna taariikhda transaction-ka ugu horreeyay ee wallet-yada waaweyn; xog adiga kugu
-          saabsan ma aha, booqdayaashana laguma xiro. Labels-ka (sida &quot;Profitable&quot;) bogga ayaa xisaabiya.
+          saabsan ma aha, booqdayaashana laguma xiro. Labels-ka (sida &quot;Profitable&quot;) bogga ayaa xisaabiya. Haddii aad whale alerts
+          daarto, wallet-yada aad raacdo iyo tokens-ka aad dooratay waxay ku jiraan preferences-ka account-kaaga, mana la wadaago.
         </p>
       }
       sections={SECTIONS}

@@ -15,6 +15,7 @@ import { NavIcon } from "@/components/layout/nav-icon";
 import { ThemeToggle } from "@/components/layout/sidebar";
 import { FxRatesNote } from "@/components/providers/fx-rates-provider";
 import { PushToggle } from "@/components/alerts/push-toggle";
+import { WhaleAlertSettings } from "@/components/alerts/whale-alert-settings";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useSessionUser } from "@/components/providers/session-provider";
 import { useSyncStatus } from "@/components/account/sync-control";
@@ -383,6 +384,7 @@ export function SettingsClient({ sectors }: { sectors: Sector[] }) {
                   </Link>
                   .
                 </p>
+                <WhaleAlertSettings />
                 <PushToggle className="mb-2" />
               </div>
             ) : null}

@@ -1,4 +1,5 @@
 import { DEFAULT_WEIGHTS } from "@/lib/score";
+import { DEFAULT_WHALE_ALERTS } from "@/lib/alerts/whale-prefs";
 import type { Preferences } from "@/lib/types";
 
 export const DEFAULT_PREFERENCES: Preferences = {
@@ -24,6 +25,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
     priceMovePct: 15,
     liquidityDropPct: 20,
     channel: "in-app",
+    whales: DEFAULT_WHALE_ALERTS,
   },
   ai: {
     language: "en",

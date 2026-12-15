@@ -50,6 +50,7 @@ import type {
 import { WHALE_NOTE, WhaleTradeList } from "@/components/whales/whale-trades";
 import { readTokenWhales, useWhaleResource } from "@/components/whales/whale-feed";
 import { TokenWhaleLists } from "@/components/whales/token-whale-lists";
+import { WhaleNotifyToggle } from "@/components/alerts/whale-follow";
 import type { PriceMarker } from "@/components/charts/price-chart";
 import type { WhaleTrade } from "@/lib/whales";
 
@@ -600,6 +601,11 @@ export function TokenDetailClient({
                         All whale trades →
                       </Link>
                     </div>
+                    {token.source !== "mock" && BASE58_ADDRESS.test(token.mint) ? (
+                      <div className="mt-1.5">
+                        <WhaleNotifyToggle mint={token.mint} symbol={token.symbol} onWatchlist={has(token.id)} followed={tokenWhales ? tokenWhales.followed : null} />
+                      </div>
+                    ) : null}
                     <div className="mt-1.5">
                       {token.source === "mock" ? (
                         <p className="py-6 text-center text-[11px] text-muted">Whale trades need live data; the simulated dataset has none.</p>

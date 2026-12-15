@@ -230,7 +230,7 @@ describe("/api/me/alerts", () => {
 describe("GET /api/cron/alerts", () => {
   const IDLE = { users: 0, tokens: 0, fired: 0, pushed: 0, unconfirmed: 0, capped: 0, failedBatches: 0, deferred: 0 };
   const FACTS_IDLE = { synced: 0, listed: 0, holders: 0, failed: 0 };
-  const WHALES_IDLE = { picked: 0, checked: 0, saved: 0, failed: 0, lists: 0, ages: 0, capped: false };
+  const WHALES_IDLE = { picked: 0, checked: 0, saved: 0, failed: 0, lists: 0, ages: 0, capped: false, alerts: 0 };
 
   it("is hidden without CRON_SECRET, needs the bearer secret, and answers 503 when the check could not run", async () => {
     vi.stubEnv("CRON_SECRET", "");

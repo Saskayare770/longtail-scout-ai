@@ -4,6 +4,7 @@ import { newPushRun, pushManyToUser, type PushPayload, type PushRun, type PushSe
 import { fetchDexQuotes, fetchQuotes, MAX_DEX_MINTS_PER_RUN, planQuotes, type QuoteFetch } from "@/lib/alerts/prices";
 import { createDexScreenerClient, type DexScreenerClient } from "@/lib/data/dexscreener/client";
 import {
+  alertPayloads,
   alertSettingsFrom,
   alertTargetsFrom,
   evaluateAlerts,
@@ -129,7 +130,6 @@ const MIN_LEASE_SPACING_MS = 30_000;
 /** Most ids one account can have priced per run. */
 export const MAX_IDS_PER_USER = 100;
 /** At most this many separate notifications per user per run; more are summed up in one. */
-const MAX_PUSHES_PER_USER = 3;
 const CURSOR_NAME = "alerts_run_cursor";
 const PAUSE_MS: Partial<Record<CoinGeckoError["kind"], number>> = {
   unauthorized: 5 * 60_000,
@@ -274,16 +274,7 @@ function rotate(plans: readonly UserPlan[], cursor: string | null): UserPlan[] {
 }
 
 function payloadsFor(fired: readonly FiredAlert[]): PushPayload[] {
-  if (fired.length <= MAX_PUSHES_PER_USER) return fired.map(({ title, body, url, tag }) => ({ title, body, url, tag }));
-  const titles = fired.map((alert) => alert.title);
-  return [
-    {
-      title: `${fired.length} price alerts`,
-      body: `${titles.slice(0, 3).join(" · ")}${titles.length > 3 ? ` and ${titles.length - 3} more` : ""}`,
-      url: "/alerts",
-      tag: "alerts:summary",
-    },
-  ];
+  return alertPayloads(fired, "price alerts", "alerts:summary");
 }
 
 async function evaluateUser(

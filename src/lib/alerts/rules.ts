@@ -80,6 +80,31 @@ export interface FiredAlert {
   tag: string;
 }
 
+/** Most notifications one account gets from one run; more become one summary. */
+export const MAX_PUSHES_PER_USER = 3;
+
+/**
+ * Notifications for one account's new alerts: each on its own up to
+ * MAX_PUSHES_PER_USER, otherwise one summary ("5 price alerts") naming the
+ * first three, opening the Alerts list.
+ */
+export function alertPayloads(
+  fired: ReadonlyArray<{ title: string; body: string; url: string; tag: string }>,
+  noun: string,
+  summaryTag: string,
+): Array<{ title: string; body: string; url: string; tag: string }> {
+  if (fired.length <= MAX_PUSHES_PER_USER) return fired.map(({ title, body, url, tag }) => ({ title, body, url, tag }));
+  const titles = fired.map((alert) => alert.title);
+  return [
+    {
+      title: `${fired.length} ${noun}`,
+      body: `${titles.slice(0, 3).join(" · ")}${titles.length > 3 ? ` and ${titles.length - 3} more` : ""}`,
+      url: "/alerts",
+      tag: summaryTag,
+    },
+  ];
+}
+
 export interface StateChange {
   tokenId: string;
   kind: AlertKind;

@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useMemo, useSyncExternalStore } from "react";
+import { whaleAlertPrefsFrom } from "@/lib/alerts/whale-prefs";
 import { DEFAULT_PREFERENCES } from "@/lib/mock/defaults";
 import { resolveWeights } from "@/lib/score";
 import type { Preferences, Sector } from "@/lib/types";
@@ -67,6 +68,7 @@ export function mergePreferences(saved: unknown): Preferences {
       priceMovePct: bounded(alerts.priceMovePct, d.alerts.priceMovePct, 0, 10_000),
       liquidityDropPct: bounded(alerts.liquidityDropPct, d.alerts.liquidityDropPct, 0, 100),
       channel: oneOf(alerts.channel, ["in-app", "email", "webhook"] as const, d.alerts.channel),
+      whales: whaleAlertPrefsFrom(alerts.whales),
     },
     ai: { language: oneOf(ai.language, ["en", "so"] as const, d.ai.language) },
     // Never trust stored weights: an edited or corrupted set falls back to defaults.

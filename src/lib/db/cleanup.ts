@@ -21,7 +21,8 @@ import { dayKey, ERROR_RETENTION_MS, VIEW_RETENTION_DAYS } from "@/lib/telemetry
  * - whale trades older than 7 days, whale tokens not picked for 7 days once
  *   none of their trades is left, and whale credit counts older than 7 days;
  *   top-trader and top-holder lists not read for 7 days, wallet ages read
- *   over 30 days ago and wallet lookups over a day old.
+ *   over 30 days ago and wallet lookups over a day old;
+ * - whale alert state (when an accumulation alert last fired) older than 7 days.
  *
  * Every delete is bounded (CLEANUP_LIMIT rows per table per run, picked
  * through an index) and all of them go in one write batch: one round trip,
@@ -45,11 +46,12 @@ export interface CleanupCounts {
   whaleTokens: number;
   whaleBudget: number;
   whaleWallets: number;
+  whaleAlertState: number;
 }
 
 export async function runCleanup(client: Client, now = Date.now(), limit = CLEANUP_LIMIT): Promise<CleanupCounts> {
   const kinds = AUTH_EVENT_KINDS.map(() => "?").join(", ");
-  const [codes, sessionDevices, sessions, unboundDevices, nonces, authEvents, errors, views, tokenFacts, whaleTrades, whaleTokens, whaleBudget, ...whaleWallets] = await client.batch(
+  const [codes, sessionDevices, sessions, unboundDevices, nonces, authEvents, errors, views, tokenFacts, whaleTrades, whaleTokens, whaleBudget, whaleAlertState, ...whaleWallets] = await client.batch(
     [
       {
         sql: "DELETE FROM email_codes WHERE email IN (SELECT email FROM email_codes WHERE expires_at <= ? ORDER BY expires_at LIMIT ?)",
@@ -95,6 +97,10 @@ export async function runCleanup(client: Client, now = Date.now(), limit = CLEAN
       // Trades first, so a token whose last trades go now can go in a later run.
       ...staleWhaleCleanup(now, limit),
       staleBudgetCleanup(now, limit),
+      {
+        sql: "DELETE FROM whale_alert_state WHERE rowid IN (SELECT rowid FROM whale_alert_state WHERE last_fired_at < ? ORDER BY last_fired_at LIMIT ?)",
+        args: [now - 7 * DAY_MS, limit],
+      },
       ...staleWalletCleanup(now, limit),
     ],
     "write",
@@ -112,6 +118,7 @@ export async function runCleanup(client: Client, now = Date.now(), limit = CLEAN
     whaleTokens: whaleTokens.rowsAffected,
     whaleBudget: whaleBudget.rowsAffected,
     whaleWallets: whaleWallets.reduce((sum, result) => sum + result.rowsAffected, 0),
+    whaleAlertState: whaleAlertState.rowsAffected,
   };
 }
 

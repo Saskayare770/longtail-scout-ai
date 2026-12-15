@@ -101,6 +101,8 @@ export interface WhaleRunSummary {
   ages: number;
   /** True when a daily credit cap held back calls this run. */
   capped: boolean;
+  /** Whale alerts the run's new trades fired (afterSave). */
+  alerts: number;
   skipped: WhaleRunSkip | null;
 }
 
@@ -114,9 +116,14 @@ export interface WhaleRunDeps {
   budgetMs?: number;
   clock?: () => number;
   env?: Record<string, string | undefined>;
+  /**
+   * Called inside the lease once the run saved new trades (whale alerts);
+   * returns how many alerts it fired. Its failure is logged, never the run's.
+   */
+  afterSave?: (client: Client, now: number) => Promise<number>;
 }
 
-const EMPTY: WhaleRunSummary = { picked: 0, checked: 0, saved: 0, failed: 0, lists: 0, ages: 0, capped: false, skipped: null };
+const EMPTY: WhaleRunSummary = { picked: 0, checked: 0, saved: 0, failed: 0, lists: 0, ages: 0, capped: false, alerts: 0, skipped: null };
 
 /** The guarded CoinGecko client for whale calls (no retries), or null without a key. */
 export function whaleCoinGecko(env: Record<string, string | undefined>): CoinGeckoClient | null {
@@ -301,6 +308,13 @@ export async function runWhaleRefresh(now: number = Date.now(), deps: WhaleRunDe
     if (credits && granted > attempted) await returnWhaleCredits(client, "trades", granted - attempted, credits.day);
     if (listCredits && listGranted > listsAttempted) await returnWhaleCredits(client, "traders", listGranted - listsAttempted, listCredits.day);
     if (summary.capped) console.warn("[whales] daily credit cap reached; some whale calls wait for the next UTC day");
+    if (deps.afterSave && summary.saved > 0) {
+      try {
+        summary.alerts = await deps.afterSave(client, now);
+      } catch (error) {
+        console.warn("[whales] whale alerts failed:", error instanceof Error ? error.name : "unknown");
+      }
+    }
     return summary;
   } catch (error) {
     console.warn("[whales] whale refresh failed:", messageOf(error));

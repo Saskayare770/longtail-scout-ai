@@ -54,7 +54,7 @@ const SECTIONS: LegalSection[] = [
         <li>
           Whale trades and wallet labels (such as &quot;Smart money&quot;, &quot;Whale&quot; or &quot;Bot-like&quot;) are worked
           out by this site from public records and are estimates, not facts about who owns a wallet. A wallet can be a bot, a
-          router or an exchange, and a large trade or a profitable wallet is not a signal to buy or sell.
+          router or an exchange, and a large trade or a profitable wallet is not a signal to buy or sell. Whale alerts come from the same records, only for the tokens the whale tracker follows, and can arrive many minutes after the trade.
         </li>
         <li>
           Alerts are checked every few minutes, not in real time, and depend on your device, browser and push service. A
@@ -154,7 +154,7 @@ export default function TermsPage() {
     <LegalPage
       eyebrow="Legal"
       title="Terms of Use"
-      updated="15 December 2026"
+      updated="16 December 2026"
       intro={
         <p>
           These terms apply to the Longtail Scout AI website and its optional accounts, run by the maintainers of the open-source

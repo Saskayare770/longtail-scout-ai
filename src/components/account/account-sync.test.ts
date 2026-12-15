@@ -78,4 +78,11 @@ describe("synced preferences validation", () => {
     expect(mergePreferences({ scanner: { sectors: ["DeFi", "Nope", "DeFi"] } }).scanner.sectors).toEqual(["DeFi"]);
     expect(mergePreferences("junk")).toEqual(DEFAULT_PREFERENCES);
   });
+
+  it("validates whale alert settings field by field", () => {
+    const wallet = "9PCDdqnKsWzHvbbYgRjnyR9Jj1iE5pS9xh7LpRHnXnyG";
+    const merged = mergePreferences({ alerts: { enabled: true, whales: { enabled: true, minUsd: 7, wallets: [wallet, wallet, "<script>"], tokens: "x", accumulation: true } } });
+    expect(merged.alerts.whales).toEqual({ ...DEFAULT_PREFERENCES.alerts.whales, enabled: true, accumulation: true, wallets: [wallet] });
+    expect(mergePreferences({}).alerts.whales).toEqual(DEFAULT_PREFERENCES.alerts.whales);
+  });
 });

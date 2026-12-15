@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Client, InStatement } from "@libsql/client";
 import { sha256Hex } from "@/lib/auth/crypto";
 import { alertDirection, ALERT_KINDS, stateKey, type AlertDirection, type AlertKind, type AlertState, type FiredAlert, type StateChange } from "@/lib/alerts/rules";
+import type { AlertEventKind } from "@/lib/alerts/schema";
 import type { PushSubscriptionInput } from "@/lib/alerts/subscription";
 
 /**
@@ -210,27 +211,35 @@ export async function recordPushFailure(client: Client, id: string): Promise<boo
 export interface AlertEvent {
   id: string;
   tokenId: string;
-  kind: AlertKind;
+  kind: AlertEventKind;
   title: string;
   body: string;
   url: string;
   price: number | null;
   threshold: number | null;
-  /** "up" (price_above, upward move) or "down" (price_below, downward move). */
+  /** "up" (price_above, upward move, whale buy) or "down" (price_below, downward move, whale sell). */
   direction: AlertDirection;
   /** ISO time. */
   createdAt: string;
   read: boolean;
 }
 
-/** Stored direction, or (rows written before the column existed) derived from the kind and, for moves, the title's sign. */
-function directionOf(kind: AlertKind, stored: unknown, title: string): AlertDirection {
+/** Stored direction, or (rows written before the column existed, all price alerts) derived from the kind and, for moves, the title's sign. */
+function directionOf(kind: AlertEventKind, stored: unknown, title: string): AlertDirection {
   if (stored === "up" || stored === "down") return stored;
-  if (kind !== "move_24h") return alertDirection(kind, null);
+  if (kind === "price_above" || kind === "price_below") return alertDirection(kind, null);
   return /moved\s*[-−]/.test(title) ? "down" : "up";
 }
 
-function eventStatements(userId: string, fired: readonly FiredAlert[], now: number): InStatement[] {
+/** What an alert event row is written from: a price alert (FiredAlert) or a whale alert. */
+export type EventInput = Pick<FiredAlert, "tokenId" | "title" | "body" | "url" | "direction"> & { kind: AlertEventKind; price: number | null; threshold: number | null };
+
+/** Inserts the account's new events and prunes its list to MAX_EVENTS_PER_USER (one write batch with whatever else the caller adds). */
+export function alertEventStatements(userId: string, fired: readonly EventInput[], now: number): InStatement[] {
+  return eventStatements(userId, fired, now);
+}
+
+function eventStatements(userId: string, fired: readonly EventInput[], now: number): InStatement[] {
   if (fired.length === 0) return [];
   return [
     ...fired.map((alert) => ({
@@ -267,7 +276,7 @@ export async function listAlertEvents(client: Client, userId: string, limit: num
     read_at: number | null;
   };
   return (result.rows as unknown as Row[]).map((row) => {
-    const kind = row.kind as AlertKind;
+    const kind = row.kind as AlertEventKind;
     const title = String(row.title);
     return {
       id: String(row.id),

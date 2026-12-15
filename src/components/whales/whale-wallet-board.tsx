@@ -1,5 +1,6 @@
 "use client";
 
+import { FollowWalletButton } from "@/components/alerts/whale-follow";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { signedMoney } from "@/components/whales/whale-flows";
@@ -40,16 +41,16 @@ function BoardTable({
   }
   return (
     <div className="overflow-x-auto scroll-thin">
-      <table className="w-full min-w-[520px] text-left">
+      <table className="w-full min-w-[560px] text-left">
         <thead>
           <tr className="border-b border-line text-[9px] uppercase tracking-[0.1em] text-dim">
             <th className="pb-1.5 font-semibold">#</th>
             <th className="pb-1.5 font-semibold">Wallet</th>
-            <th className="pb-1.5 text-right font-semibold">{mode === "active" ? "Whale volume" : "Realized profit"}</th>
-            <th className="pb-1.5 text-right font-semibold">{mode === "active" ? "Net" : "Tokens"}</th>
-            <th className="pb-1.5 text-right font-semibold">{mode === "active" ? "Trades" : "Whale volume"}</th>
+            <th className="pb-1.5 pl-3 text-right font-semibold">{mode === "active" ? "Whale volume" : "Realized profit"}</th>
+            <th className="pb-1.5 pl-3 text-right font-semibold">{mode === "active" ? "Net" : "Tokens"}</th>
+            <th className="pb-1.5 pl-3 text-right font-semibold">{mode === "active" ? "Trades" : "Whale volume"}</th>
             <th className="pb-1.5 pl-3 font-semibold">{mode === "active" ? "Traded most" : "Profit in"}</th>
-            <th className="pb-1.5 text-right font-semibold">Last</th>
+            <th className="pb-1.5 pl-3 text-right font-semibold">Last</th>
           </tr>
         </thead>
         <tbody>
@@ -57,21 +58,24 @@ function BoardTable({
             <tr key={row.wallet} className="border-b border-line/50 align-top last:border-0">
               <td className="num py-1.5 font-mono text-[10px] text-dim">{index + 1}</td>
               <td className="py-1.5">
-                <WalletCell wallet={row.wallet} labels={labels[row.wallet]} max={3} align="start" />
+                <div className="flex items-start gap-1">
+                  <FollowWalletButton address={row.wallet} compact className="-ml-1 -mt-0.5" />
+                  <WalletCell wallet={row.wallet} labels={labels[row.wallet]} max={3} align="start" />
+                </div>
               </td>
-              <td className="num py-1.5 text-right font-mono text-[11px] font-semibold text-ink">
+              <td className="num py-1.5 pl-3 text-right font-mono text-[11px] font-semibold text-ink">
                 {mode === "active" ? formatMoneyCompact(row.volumeUsd, currency) : row.realizedPnl === null ? "—" : signedMoney(row.realizedPnl, currency)}
               </td>
-              <td className="num py-1.5 text-right font-mono text-[10.5px] text-muted">
+              <td className="num py-1.5 pl-3 text-right font-mono text-[10.5px] text-muted">
                 {mode === "active" ? signedMoney(row.buyUsd - row.sellUsd, currency) : formatInt(row.profitableTokens)}
               </td>
-              <td className="num py-1.5 text-right font-mono text-[10.5px] text-muted">
+              <td className="num py-1.5 pl-3 text-right font-mono text-[10.5px] text-muted">
                 {mode === "active" ? formatInt(row.trades) : row.volumeUsd > 0 ? formatMoneyCompact(row.volumeUsd, currency) : "—"}
               </td>
               <td className="py-1.5 pl-3">
                 <Symbols mints={mode === "active" ? row.topMints : row.profitMints} tokens={tokens} />
               </td>
-              <td className="num py-1.5 text-right font-mono text-[10px] text-dim" title={row.lastAt === null ? undefined : utc(row.lastAt)}>
+              <td className="num py-1.5 pl-3 text-right font-mono text-[10px] text-dim" title={row.lastAt === null ? undefined : utc(row.lastAt)}>
                 {row.lastAt === null ? "—" : formatAgo(minutesAgo(row.lastAt, nowMs))}
               </td>
             </tr>

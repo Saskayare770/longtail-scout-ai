@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { markAlertsRead, useAlertsFeed, type AlertEvent } from "@/components/alerts/alerts-feed";
+import { isWhaleAlert, markAlertsRead, useAlertsFeed, type AlertEvent } from "@/components/alerts/alerts-feed";
 import { PushToggle } from "@/components/alerts/push-toggle";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useSessionUser } from "@/components/providers/session-provider";
@@ -10,11 +10,30 @@ import { useWatchlist } from "@/components/providers/watchlist-provider";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { PageIntro } from "@/components/ui/page-intro";
+import { usdShort } from "@/lib/alerts/whale-prefs";
 import { formatRelativeTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 function KindIcon({ event }: { event: AlertEvent }) {
   const down = event.direction === "down";
+  if (isWhaleAlert(event.kind)) {
+    // A wave with a drop: a large trade, buy (mint) or sell (rose).
+    return (
+      <span
+        aria-hidden
+        className={cn(
+          "grid size-8 shrink-0 place-items-center rounded-lg ring-1 ring-inset",
+          down ? "bg-rose/10 text-rose ring-rose/25" : "bg-mint/10 text-mint ring-mint/25",
+        )}
+      >
+        <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M2 10.5c1.2 0 1.8-1 3-1s1.8 1 3 1 1.8-1 3-1 1.8 1 3 1" />
+          <path d="M2 13.5c1.2 0 1.8-1 3-1s1.8 1 3 1 1.8-1 3-1 1.8 1 3 1" />
+          <path d="M8 2.5c1.4 1.6 2 2.7 2 3.6a2 2 0 0 1-4 0c0-.9.6-2 2-3.6z" />
+        </svg>
+      </span>
+    );
+  }
   return (
     <span
       aria-hidden
@@ -47,8 +66,8 @@ export function AlertsClient({ liveAvailable, viewingDemo }: { liveAvailable: bo
     <div className="flex flex-col gap-4">
       <PageIntro
         eyebrow="Alerts"
-        title="Price alerts"
-        description="Get a notification when a token on your watchlist crosses a price you set, or moves sharply in 24 hours. Alerts are checked on the server every few minutes, so they reach your phone and laptop even when the app is closed."
+        title="Price and whale alerts"
+        description="Get a notification when a token on your watchlist crosses a price you set or moves sharply in 24 hours, and, if you turn them on, when a whale trades a token you follow or a wallet you follow trades. Alerts are checked on the server every few minutes, so they reach your phone and laptop even when the app is closed."
         actions={
           user && feed.unread > 0 ? (
             <Button size="sm" variant="secondary" onClick={() => void markAlertsRead("all")}>
@@ -146,6 +165,12 @@ export function AlertsClient({ liveAvailable, viewingDemo }: { liveAvailable: bo
               <dd className="num text-right font-mono text-ink">
                 {preferences.alerts.priceMovePct > 0 ? `±${preferences.alerts.priceMovePct}%` : "Off"}
               </dd>
+              <dt className="text-muted">Whale alerts</dt>
+              <dd className={cn("text-right font-medium", preferences.alerts.whales.enabled ? "text-mint" : "text-dim")}>
+                {preferences.alerts.whales.enabled ? `On · ${usdShort(preferences.alerts.whales.minUsd)}+` : "Off"}
+              </dd>
+              <dt className="text-muted">Followed wallets</dt>
+              <dd className="num text-right font-mono text-ink">{preferences.alerts.whales.wallets.length}</dd>
             </dl>
             <div className="flex flex-wrap gap-2 pt-1">
               {/* inline-flex so pointer-coarse:min-h-9 actually gives touch screens a 36px target. */}

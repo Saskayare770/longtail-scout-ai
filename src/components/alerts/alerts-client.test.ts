@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseAlertEvents, safeAlertPath } from "@/components/alerts/alerts-feed";
+import { isWhaleAlert, parseAlertEvents, safeAlertPath } from "@/components/alerts/alerts-feed";
 import { deviceLabel } from "@/components/alerts/push-client";
 
 describe("alert feed parsing", () => {
@@ -68,6 +68,15 @@ describe("alert direction", () => {
     expect(parse({ kind: "move_24h", title: "BONK moved +12.3% in 24h" }).direction).toBe("up");
     // A hyphen inside a token name is not a minus sign.
     expect(parse({ kind: "move_24h", title: "X-2 moved +8.0% in 24h" }).direction).toBe("up");
+  });
+
+  it("keeps whale alerts: a sell is down, and the title is never read for a sign", () => {
+    const sell = parse({ kind: "whale_wallet", title: "Followed wallet sold BEE · $12K", direction: "down", url: "/whales/wallet/abc" });
+    expect(sell).toMatchObject({ kind: "whale_wallet", direction: "down", url: "/whales/wallet/abc" });
+    expect(isWhaleAlert(sell.kind)).toBe(true);
+    expect(parse({ kind: "whale_token", title: "Whale buy · -$1 of X" }).direction).toBe("up");
+    expect(parse({ kind: "whale_accumulation", title: "" })).toMatchObject({ title: "Whale alert", url: "/token/bonk" });
+    expect(isWhaleAlert(parse({ kind: "price_above" }).kind)).toBe(false);
   });
 });
 

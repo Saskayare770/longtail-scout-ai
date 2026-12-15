@@ -368,6 +368,7 @@ export async function deleteUser(client: Client, userId: string): Promise<void> 
       { sql: "DELETE FROM user_data WHERE user_id = ?", args: [userId] },
       { sql: "DELETE FROM alert_events WHERE user_id = ?", args: [userId] },
       { sql: "DELETE FROM alert_state WHERE user_id = ?", args: [userId] },
+      { sql: "DELETE FROM whale_alert_state WHERE user_id = ?", args: [userId] },
       { sql: "DELETE FROM users WHERE id = ?", args: [userId] },
     ],
     "write",

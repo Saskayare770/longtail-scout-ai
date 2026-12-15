@@ -1,8 +1,7 @@
 import type { Client, InStatement } from "@libsql/client";
-import { ALERT_INSPECTED_TABLES, alertSchemaStatements } from "@/lib/alerts/schema";
+import { alertSchemaStatements, readAlertSchemaInputs, type AlertSchemaInputs } from "@/lib/alerts/schema";
 import { TOKEN_FACT_STATEMENTS } from "@/lib/data/facts/schema";
 import { WHALE_STATEMENTS } from "@/lib/data/whales/schema";
-import { tableColumns } from "@/lib/db/columns";
 import { TELEMETRY_STATEMENTS } from "@/lib/telemetry/schema";
 
 /**
@@ -19,12 +18,14 @@ import { TELEMETRY_STATEMENTS } from "@/lib/telemetry/schema";
  * changes. Version 2 (2026-12-12): token_facts. Version 3 (2026-12-15):
  * whale_tokens and whale_trades. Version 4 (2026-12-15): whale_budget.
  * Version 5 (2026-12-15): whale traders, holders, wallets and lookups.
+ * Version 6 (2026-12-15): whale alert kinds (alert_events rebuilt with the
+ * wider kind CHECK) and whale_alert_state.
  *
  * Cleanups (expired codes, sessions, nonces, old counters, telemetry
  * retention) never run here: see src/lib/db/cleanup.ts, called by the
  * scheduled alert run.
  */
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 const CORE_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS users (
@@ -98,11 +99,11 @@ export async function storedSchemaVersion(client: Client): Promise<number> {
   }
 }
 
-/** Every DDL statement plus the version stamp, given the columns of ALERT_INSPECTED_TABLES. */
-export function schemaStatements(columns: ReadonlyMap<string, ReadonlySet<string>>): InStatement[] {
+/** Every DDL statement plus the version stamp, given what the alert schema reads first (columns, alert_events' DDL). */
+export function schemaStatements(alerts: AlertSchemaInputs): InStatement[] {
   return [
     ...CORE_STATEMENTS,
-    ...alertSchemaStatements(columns),
+    ...alertSchemaStatements(alerts),
     ...TELEMETRY_STATEMENTS,
     ...TOKEN_FACT_STATEMENTS,
     ...WHALE_STATEMENTS,
@@ -114,7 +115,7 @@ export function schemaStatements(columns: ReadonlyMap<string, ReadonlySet<string
 }
 
 async function applySchema(client: Client): Promise<void> {
-  await client.batch(schemaStatements(await tableColumns(client, ALERT_INSPECTED_TABLES)), "write");
+  await client.batch(schemaStatements(await readAlertSchemaInputs(client)), "write");
 }
 
 /**

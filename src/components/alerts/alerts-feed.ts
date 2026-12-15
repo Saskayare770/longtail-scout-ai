@@ -8,8 +8,8 @@ import { useSessionUser } from "@/components/providers/session-provider";
 export interface AlertEvent {
   id: string;
   tokenId: string;
-  kind: "price_above" | "price_below" | "move_24h";
-  /** Which way the price went (from the server; older events derive it from kind and title). */
+  kind: "price_above" | "price_below" | "move_24h" | "whale_token" | "whale_wallet" | "whale_accumulation";
+  /** Which way the price went, or a whale buy (up) / sell (down) (from the server; older events derive it from kind and title). */
   direction: "up" | "down";
   title: string;
   body: string;
@@ -32,7 +32,12 @@ interface FeedState extends AlertsFeed {
   user: string | null;
 }
 
-const KINDS = new Set(["price_above", "price_below", "move_24h"]);
+const KINDS = new Set(["price_above", "price_below", "move_24h", "whale_token", "whale_wallet", "whale_accumulation"]);
+
+/** Whale alerts (a large trade, a followed wallet, several wallets buying) rather than price alerts. */
+export function isWhaleAlert(kind: AlertEvent["kind"]): boolean {
+  return kind === "whale_token" || kind === "whale_wallet" || kind === "whale_accumulation";
+}
 const EMPTY: AlertsFeed = { events: null, unread: 0, error: false };
 const POLL_MS = 60_000;
 
@@ -87,6 +92,7 @@ function directionOf(item: Record<string, unknown>, kind: AlertEvent["kind"], ti
   if (item.direction === "up" || item.direction === "down") return item.direction;
   if (kind === "price_above") return "up";
   if (kind === "price_below") return "down";
+  if (kind !== "move_24h") return "up";
   return /(?:^|\s)[−-]\s?\d/.test(title) ? "down" : "up";
 }
 
@@ -98,7 +104,7 @@ export function parseAlertEvents(value: unknown): AlertEvent[] {
     const item = raw as Record<string, unknown>;
     if (typeof item.id !== "string" || typeof item.tokenId !== "string" || !KINDS.has(item.kind as string)) return [];
     const kind = item.kind as AlertEvent["kind"];
-    const title = text(item.title, 160) || "Price alert";
+    const title = text(item.title, 160) || (isWhaleAlert(kind) ? "Whale alert" : "Price alert");
     return [
       {
         id: item.id,

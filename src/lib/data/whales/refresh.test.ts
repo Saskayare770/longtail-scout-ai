@@ -143,6 +143,33 @@ beforeEach(async () => {
 afterEach(() => db.close());
 
 describe("runWhaleRefresh", () => {
+  it("runs the whale alerts after saving new trades, and a failing alert step never fails the run", async () => {
+    const seen: Array<[Client, number]> = [];
+    const { client } = fakeCoinGecko(answers);
+    const summary = await runWhaleRefresh(NOW, {
+      client: db,
+      coingecko: client,
+      afterSave: async (given, at) => {
+        seen.push([given, at]);
+        return 3;
+      },
+    });
+    expect(summary).toMatchObject({ saved: CALLS_PER_RUN, alerts: 3, skipped: null });
+    expect(seen).toEqual([[db, NOW]]);
+
+    const other = createClient({ url: ":memory:" });
+    await migrate(other);
+    const failing = await runWhaleRefresh(NOW, {
+      client: other,
+      coingecko: fakeCoinGecko(answers).client,
+      afterSave: async () => {
+        throw new Error("push service down");
+      },
+    });
+    expect(failing).toMatchObject({ saved: CALLS_PER_RUN, alerts: 0, skipped: null });
+    other.close();
+  });
+
   it("is skipped without live data", async () => {
     expect(await runWhaleRefresh(NOW, { client: db, coingecko: null })).toMatchObject({ skipped: "not_live" });
   });
@@ -151,7 +178,7 @@ describe("runWhaleRefresh", () => {
     const { client, calls } = fakeCoinGecko(answers);
     const summary = await runWhaleRefresh(NOW, { client: db, coingecko: client });
     // Three pages of 20 token pools: the 40 with the most volume are followed.
-    expect(summary).toEqual({ picked: WHALE_TOKEN_COUNT, checked: CALLS_PER_RUN, saved: CALLS_PER_RUN, failed: 0, lists: LIST_CALLS_PER_RUN, ages: 0, capped: false, skipped: null });
+    expect(summary).toEqual({ picked: WHALE_TOKEN_COUNT, checked: CALLS_PER_RUN, saved: CALLS_PER_RUN, failed: 0, lists: LIST_CALLS_PER_RUN, ages: 0, capped: false, alerts: 0, skipped: null });
     // PICK_PAGES pool list pages, uncached, then the trades.
     const pages = calls.filter((call) => call.path === POOLS);
     expect(pages.map((call) => call.query)).toEqual(

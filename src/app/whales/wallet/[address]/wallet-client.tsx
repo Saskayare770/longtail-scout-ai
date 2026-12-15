@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
+import { FollowWalletButton } from "@/components/alerts/whale-follow";
 import { CopyButton } from "@/components/ui/copy-button";
 import { PageIntro } from "@/components/ui/page-intro";
 import { usePreferences } from "@/components/providers/preferences-provider";
@@ -196,6 +197,7 @@ export function WalletClient({ address, source }: { address: string; source: Dat
         eyebrow="Whales"
         title={`Wallet ${shortAddress(address)}`}
         description={<span className="hidden sm:inline">What this site knows about one Solana wallet from its whale trades and the followed tokens&apos; lists.</span>}
+        actions={<FollowWalletButton address={address} />}
       />
 
       <Card className="p-3 sm:p-3.5">
