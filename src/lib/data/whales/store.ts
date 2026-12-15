@@ -4,7 +4,9 @@ import { walletLabelsFor } from "@/lib/data/whales/wallets";
 import { PROFIT_USD } from "@/lib/whale-labels";
 import {
   WHALE_TOKEN_COUNT,
+  WHALE_WATCH_MAX,
   WHALE_WINDOW_HOURS,
+  type WatchedMint,
   type WhaleFeed,
   type WhaleFeedTrade,
   type WhaleFlow,
@@ -96,18 +98,54 @@ export function followedMints(rows: readonly PickRow[], latest: number | null, c
   );
 }
 
+/**
+ * The followed tokens with the watched ones: tokens accounts get whale alerts for come first (the most
+ * watched first, at most WHALE_WATCH_MAX, only those with a stored row), then followedMints fills the
+ * remaining places up to `count` from the picks. `watched` is the part that is followed because of alerts.
+ */
+export function followedTokens(
+  rows: readonly PickRow[],
+  latest: number | null,
+  watch: readonly WatchedMint[],
+  count: number = WHALE_TOKEN_COUNT,
+): { followed: Set<string>; watched: Set<string> } {
+  const stored = new Set(rows.map((row) => row.mint));
+  const watched = new Set(
+    watch
+      .filter((entry) => stored.has(entry.mint))
+      .sort((a, b) => b.users - a.users || a.mint.localeCompare(b.mint))
+      .slice(0, Math.max(0, Math.min(WHALE_WATCH_MAX, count)))
+      .map((entry) => entry.mint),
+  );
+  const picked = followedMints(
+    rows.filter((row) => !watched.has(row.mint)),
+    latest,
+    count - watched.size,
+  );
+  return { followed: new Set([...watched, ...picked]), watched };
+}
+
+function watchFrom(rows: unknown): WatchedMint[] {
+  return (rows as Array<Record<string, unknown>>).flatMap((row) => {
+    const users = num(row.users);
+    return typeof row.mint === "string" && users !== null && users > 0 ? [{ mint: row.mint, users }] : [];
+  });
+}
+
 /** Each followed token's reading state: when it was last read and its whale trades of the last 24 hours. One read round trip. */
 export async function whaleSchedule(client: Client, now: number): Promise<WhaleSchedule[]> {
-  const [picked, rows] = await client.batch(
+  const [picked, rows, watch] = await client.batch(
     [
       { sql: "SELECT value FROM app_secrets WHERE name = ?", args: [PICKED_NAME] },
       {
         sql: `SELECT t.mint, t.picked_at, t.volume_24h, t.checked_at,
                 (SELECT COUNT(*) FROM whale_trades w WHERE w.mint = t.mint AND w.at >= ?) AS trades
               FROM whale_tokens t
-              WHERE t.picked_at >= (SELECT CAST(value AS INTEGER) FROM app_secrets WHERE name = ?) - ?`,
+              WHERE t.picked_at >= (SELECT CAST(value AS INTEGER) FROM app_secrets WHERE name = ?) - ?
+                 OR t.mint IN (SELECT mint FROM whale_watch)`,
         args: [now - WHALE_WINDOW_MS, PICKED_NAME, WHALE_KEEP_MS],
       },
+      { sql: "SELECT mint, users FROM whale_watch", args: [] },
     ],
     "read",
   );
@@ -119,10 +157,48 @@ export async function whaleSchedule(client: Client, now: number): Promise<WhaleS
     checkedAt: num(row.checked_at),
     trades: num(row.trades) ?? 0,
   }));
-  const followed = followedMints(records, latest);
+  const { followed, watched } = followedTokens(records, latest, watchFrom(watch.rows));
   return records
     .filter((row) => followed.has(row.mint))
-    .map((row) => ({ mint: row.mint, checkedAt: row.checkedAt, trades24h: row.trades, watched: false }));
+    .map((row) => ({ mint: row.mint, checkedAt: row.checkedAt, trades24h: row.trades, watched: watched.has(row.mint) }));
+}
+
+/** What the watch sync starts from: the stored watch set, and every stored token's mint by its slug. One read round trip. */
+export async function readWhaleWatch(client: Client): Promise<{ watched: WatchedMint[]; mintBySlug: Map<string, string> }> {
+  const [watch, tokens] = await client.batch(
+    [
+      { sql: "SELECT mint, users FROM whale_watch", args: [] },
+      { sql: "SELECT mint, slug FROM whale_tokens", args: [] },
+    ],
+    "read",
+  );
+  const mintBySlug = new Map<string, string>();
+  for (const row of tokens.rows as unknown as Array<Record<string, unknown>>) mintBySlug.set(String(row.slug), String(row.mint));
+  return { watched: watchFrom(watch.rows), mintBySlug };
+}
+
+/** Whether two watch sets hold the same tokens with the same counts. */
+export function sameWatch(a: readonly WatchedMint[], b: readonly WatchedMint[]): boolean {
+  if (a.length !== b.length) return false;
+  const counts = new Map(a.map((entry) => [entry.mint, entry.users]));
+  return b.every((entry) => counts.get(entry.mint) === entry.users);
+}
+
+/**
+ * Replaces the watch set, and stores the tokens it adds (named, picked_at 0: followed because of alerts,
+ * not picked) unless they are stored already. One write round trip.
+ */
+export async function syncWhaleWatch(client: Client, watched: readonly WatchedMint[], added: readonly WhaleToken[], now: number): Promise<void> {
+  const statements: InStatement[] = added.map((token) => ({
+    sql: `INSERT INTO whale_tokens (mint, slug, symbol, name, image, volume_24h, picked_at) VALUES (?, ?, ?, ?, ?, NULL, 0)
+          ON CONFLICT(mint) DO NOTHING`,
+    args: [token.mint, token.slug, token.symbol, token.name, safeImageUrl(token.image)],
+  }));
+  statements.push({ sql: "DELETE FROM whale_watch", args: [] });
+  for (const entry of watched) {
+    statements.push({ sql: "INSERT INTO whale_watch (mint, users, synced_at) VALUES (?, ?, ?)", args: [entry.mint, entry.users, now] });
+  }
+  await client.batch(statements, "write");
 }
 
 /**
@@ -159,7 +235,7 @@ function side(value: unknown): WhaleSide | null {
 export async function readWhaleFeed(client: Client, query: WhaleQuery, now: number): Promise<WhaleFeed> {
   const since = now - WHALE_WINDOW_MS;
   const sideFilter = query.side === "all" ? null : query.side;
-  const [picked, tradeRows, flowRows, tokenRows] = await client.batch(
+  const [picked, tradeRows, flowRows, tokenRows, watchRows] = await client.batch(
     [
       { sql: "SELECT value FROM app_secrets WHERE name = ?", args: [PICKED_NAME] },
       {
@@ -179,6 +255,7 @@ export async function readWhaleFeed(client: Client, query: WhaleQuery, now: numb
         args: [PROFIT_USD, since, query.min],
       },
       { sql: "SELECT mint, slug, symbol, name, image, volume_24h, picked_at, checked_at FROM whale_tokens", args: [] },
+      { sql: "SELECT mint, users FROM whale_watch", args: [] },
     ],
     "read",
   );
@@ -230,9 +307,10 @@ export async function readWhaleFeed(client: Client, query: WhaleQuery, now: numb
   const pickedAt = num((picked.rows[0] as unknown as { value?: unknown } | undefined)?.value);
   const used = new Set([...trades.map((trade) => trade.mint), ...flows.keys()]);
   const records = tokenRows.rows as unknown as Array<Record<string, unknown>>;
-  const followed = followedMints(
+  const { followed } = followedTokens(
     records.map((row) => ({ mint: String(row.mint), pickedAt: num(row.picked_at) ?? 0, volume: num(row.volume_24h) })),
     pickedAt,
+    watchFrom(watchRows.rows),
   );
   const rows = records
     .map((row) => ({
@@ -280,7 +358,7 @@ export async function releaseWhaleLease(client: Client, startedAt: number, spaci
   await client.execute({ sql: "UPDATE app_secrets SET value = ? WHERE name = ?", args: [String(startedAt + spacingMs), LEASE_NAME] });
 }
 
-/** Cleanup statements (bounded): trades older than the retention, then tokens not picked within it. */
+/** Cleanup statements (bounded): trades older than the retention, then tokens not picked within it (never a watched one). */
 export function staleWhaleCleanup(now: number, limit: number): InStatement[] {
   const before = now - WHALE_RETENTION_MS;
   return [
@@ -292,6 +370,7 @@ export function staleWhaleCleanup(now: number, limit: number): InStatement[] {
       sql: `DELETE FROM whale_tokens WHERE mint IN (
               SELECT mint FROM whale_tokens WHERE picked_at < ?
                 AND mint NOT IN (SELECT mint FROM whale_trades)
+                AND mint NOT IN (SELECT mint FROM whale_watch)
               ORDER BY picked_at LIMIT ?
             )`,
       args: [before, limit],

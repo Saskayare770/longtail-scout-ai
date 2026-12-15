@@ -2,7 +2,7 @@ import "server-only";
 
 import { cookies } from "next/headers";
 import { coinGeckoFromEnv, type CoinGeckoClient } from "@/lib/data/coingecko/client";
-import { createCoinGeckoProvider } from "@/lib/data/coingecko/provider";
+import { createCoinGeckoProvider, knownMintOf, warmKnownLiveIds } from "@/lib/data/coingecko/provider";
 import { createDexScreenerClient, type DexScreenerClient } from "@/lib/data/dexscreener/client";
 import { storedTokenFacts } from "@/lib/data/facts/reader";
 import type { TrackedCoin } from "@/lib/data/facts/store";
@@ -69,6 +69,27 @@ export async function liveTrackedCoins(): Promise<TrackedCoin[] | null> {
     return tokens.flatMap((token) => (token.coingeckoId ? [{ id: token.coingeckoId, mint: token.mint || null }] : []));
   } catch {
     return null;
+  }
+}
+
+/**
+ * The Solana mints of coin ids (watchlist ids of accounts with whale alerts),
+ * for the whale refresh: from memory, loading the daily coin→mint map first
+ * (one /coins/list call a day, shared with the pages) when some id is not
+ * known yet, waiting at most `waitMs`. Ids without a known mint are left out.
+ * Never throws.
+ */
+export async function liveMintsFor(coinIds: readonly string[], waitMs: number): Promise<Map<string, string>> {
+  const client = getLiveClient();
+  if (!client || coinIds.length === 0) return new Map();
+  try {
+    if (coinIds.some((id) => knownMintOf(id) === null)) await warmKnownLiveIds(client, waitMs);
+    return new Map(coinIds.flatMap((id) => {
+      const mint = knownMintOf(id);
+      return mint ? [[id, mint] as const] : [];
+    }));
+  } catch {
+    return new Map();
   }
 }
 

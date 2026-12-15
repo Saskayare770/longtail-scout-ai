@@ -221,6 +221,11 @@ export function isRoutingToken(token: PoolToken, solPrice: number | null): boole
   return solPrice !== null && symbol !== "SOL" && symbol.endsWith("SOL") && price >= 0.95 * solPrice && price <= 2 * solPrice;
 }
 
+/** A token on the live list that is never followed: a stablecoin or staked SOL (by sector), or anything pegged. */
+export function isSkippedListed(token: WhaleCandidate): boolean {
+  return SKIPPED_SECTORS.has(token.sector) || isPegged(token);
+}
+
 /**
  * The tokens the feed follows: the `count` with the most 24h volume across the given Solana pools (a pool's
  * volume counts for each side that is not a quote or routing asset; pools failing isTradablePool count for nothing).
@@ -239,7 +244,7 @@ export function pickFromPools(
   const skipped = (token: PoolToken): boolean => {
     if (!isAddress(token.mint) || WHALE_SKIPPED_MINTS.has(token.mint)) return true;
     const listed = known.get(token.mint);
-    return listed ? SKIPPED_SECTORS.has(listed.sector) || isPegged(listed) : token.coinId === null || isRoutingToken(token, solPrice);
+    return listed ? isSkippedListed(listed) : token.coinId === null || isRoutingToken(token, solPrice);
   };
   const totals = new Map<string, { token: PoolToken; volume: number }>();
   for (const pool of pools) {
@@ -263,9 +268,59 @@ export function pickFromPools(
     });
 }
 
+/**
+ * Tokens followed because accounts get whale alerts for them (switched on from a token page, or on the
+ * watchlist of an account with "Tokens on my watchlist" on): at most this many, the most watched first.
+ * They take their places among the WHALE_TOKEN_COUNT followed tokens before the pick does, so the
+ * number of tokens read, and the credits spent, stay the same.
+ */
+export const WHALE_WATCH_MAX = 20;
+
+/** What one account with whale alerts on asks to watch: token mints, and its watchlist ids (none when it left the watchlist out). */
+export interface WhaleWatcher {
+  tokens: Iterable<string>;
+  watchIds: Iterable<string>;
+}
+
+/** A watched token and how many accounts watch it. */
+export interface WatchedMint {
+  mint: string;
+  users: number;
+}
+
+/**
+ * The tokens accounts get whale alerts for, the most watched first (then by mint), at most `max`. A
+ * watchlist id is a mint or a coin id (`mintOf` gives a coin id's Solana mint, or null when unknown); each
+ * account counts once per token. Quote, stable and staked-SOL mints (WHALE_SKIPPED_MINTS) and whatever
+ * `skip` refuses are left out: their large trades are routing, not interest in the token.
+ */
+export function watchedWhaleMints(
+  watchers: readonly WhaleWatcher[],
+  mintOf: (coinId: string) => string | null,
+  skip: (mint: string) => boolean = () => false,
+  max: number = WHALE_WATCH_MAX,
+): WatchedMint[] {
+  const counts = new Map<string, number>();
+  for (const watcher of watchers) {
+    const mints = new Set<string>();
+    for (const mint of watcher.tokens) if (isAddress(mint)) mints.add(mint);
+    for (const id of watcher.watchIds) {
+      const mint = isAddress(id) ? id : mintOf(id);
+      if (mint !== null && isAddress(mint)) mints.add(mint);
+    }
+    for (const mint of mints) {
+      if (!WHALE_SKIPPED_MINTS.has(mint) && !skip(mint)) counts.set(mint, (counts.get(mint) ?? 0) + 1);
+    }
+  }
+  return [...counts]
+    .map(([mint, users]) => ({ mint, users }))
+    .sort((a, b) => b.users - a.users || a.mint.localeCompare(b.mint))
+    .slice(0, Math.max(0, max));
+}
+
 const MINUTE_MS = 60_000;
 
-/** How often a followed token's trades are read: busy tokens (and, later, tokens someone gets alerts for) most often. */
+/** How often a followed token's trades are read: busy tokens and tokens someone gets whale alerts for most often. */
 export const WHALE_INTERVAL_MS = { hot: 10 * MINUTE_MS, warm: 20 * MINUTE_MS, quiet: 60 * MINUTE_MS } as const;
 /** Whale trades in the last 24 hours that make a token hot or warm. */
 export const HOT_TRADES = 12;
@@ -273,9 +328,14 @@ export const WARM_TRADES = 3;
 /** Runs come every ~5 minutes: a token due within this much of a run is read in it, not left for the next. */
 export const DUE_GRACE_MS = 90_000;
 
+/**
+ * A token's reading interval: busy tokens every 10 minutes, warm ones and tokens someone gets whale alerts
+ * for (`watched`) at least every 20, quiet ones every 60. Watched tokens are not all made hot: 20 of them
+ * every 10 minutes would take more reads than a run's share of the daily cap.
+ */
 export function whaleInterval(trades24h: number, watched = false): number {
-  if (watched || trades24h >= HOT_TRADES) return WHALE_INTERVAL_MS.hot;
-  return trades24h >= WARM_TRADES ? WHALE_INTERVAL_MS.warm : WHALE_INTERVAL_MS.quiet;
+  if (trades24h >= HOT_TRADES) return WHALE_INTERVAL_MS.hot;
+  return watched || trades24h >= WARM_TRADES ? WHALE_INTERVAL_MS.warm : WHALE_INTERVAL_MS.quiet;
 }
 
 /** A followed token's reading state. */
@@ -288,15 +348,16 @@ export interface WhaleSchedule {
   watched: boolean;
 }
 
-/** The tokens to read now: never read first, then the most overdue for their interval (at most `limit`). */
+/** The tokens to read now: never read first, then the most overdue for their interval, watched ones first on a tie (at most `limit`). */
 export function dueWhaleMints(tokens: readonly WhaleSchedule[], now: number, limit: number): string[] {
   return tokens
     .map((token) => ({
       mint: token.mint,
+      watched: token.watched,
       overdue: token.checkedAt === null ? Infinity : (now - token.checkedAt + DUE_GRACE_MS) / whaleInterval(token.trades24h, token.watched),
     }))
     .filter((token) => token.overdue >= 1)
-    .sort((a, b) => (a.overdue === b.overdue ? 0 : b.overdue - a.overdue) || a.mint.localeCompare(b.mint))
+    .sort((a, b) => (a.overdue === b.overdue ? 0 : b.overdue - a.overdue) || Number(b.watched) - Number(a.watched) || a.mint.localeCompare(b.mint))
     .slice(0, Math.max(0, limit))
     .map((token) => token.mint);
 }

@@ -52,6 +52,21 @@ function relationship(pool: Record<string, unknown>, name: string): unknown {
   return relationships?.[name]?.data?.id;
 }
 
+/** A token as the on-chain answers describe it (its attributes, or only the mint from its id), or null without a mint. */
+function poolTokenFrom(attributes: Record<string, unknown> | undefined, id: unknown, price: unknown): PoolToken | null {
+  const mint = address(attributes?.address) ?? mintFromId(id);
+  if (!mint) return null;
+  const symbol = label(attributes?.symbol, MAX_SYMBOL) ?? mint.slice(0, 4);
+  return {
+    mint,
+    symbol,
+    name: label(attributes?.name, MAX_NAME) ?? symbol,
+    image: typeof attributes?.image_url === "string" && attributes.image_url.startsWith("https://") ? attributes.image_url : null,
+    priceUsd: positive(price),
+    coinId: typeof attributes?.coingecko_coin_id === "string" && COIN_ID.test(attributes.coingecko_coin_id) ? attributes.coingecko_coin_id : null,
+  };
+}
+
 /**
  * Solana pools from CoinGecko's on-chain pool lists (/onchain/pools/megafilter or
  * /onchain/networks/solana/pools, with include=base_token,quote_token): each pool's 24h volume, liquidity
@@ -66,20 +81,7 @@ export function topPoolsFrom(body: unknown): TopPool[] {
     const resource = item as { id?: unknown; type?: unknown; attributes?: Record<string, unknown> } | null;
     if (resource?.type === "token" && typeof resource.id === "string" && resource.attributes) tokens.set(resource.id, resource.attributes);
   }
-  const side = (id: unknown, price: unknown): PoolToken | null => {
-    const attributes = typeof id === "string" ? tokens.get(id) : undefined;
-    const mint = address(attributes?.address) ?? mintFromId(id);
-    if (!mint) return null;
-    const symbol = label(attributes?.symbol, MAX_SYMBOL) ?? mint.slice(0, 4);
-    return {
-      mint,
-      symbol,
-      name: label(attributes?.name, MAX_NAME) ?? symbol,
-      image: typeof attributes?.image_url === "string" && attributes.image_url.startsWith("https://") ? attributes.image_url : null,
-      priceUsd: positive(price),
-      coinId: typeof attributes?.coingecko_coin_id === "string" && COIN_ID.test(attributes.coingecko_coin_id) ? attributes.coingecko_coin_id : null,
-    };
-  };
+  const side = (id: unknown, price: unknown): PoolToken | null => poolTokenFrom(typeof id === "string" ? tokens.get(id) : undefined, id, price);
   const pools: TopPool[] = [];
   for (const item of root.data) {
     const pool = item as Record<string, unknown> | null;
@@ -93,6 +95,24 @@ export function topPoolsFrom(body: unknown): TopPool[] {
     pools.push({ volume24h: volume !== null && volume >= 0 ? volume : null, liquidityUsd: liquidity !== null && liquidity >= 0 ? liquidity : null, base, quote });
   }
   return pools;
+}
+
+/**
+ * Solana tokens from /onchain/networks/solana/tokens/multi/{mints} (`data[].attributes`: address,
+ * symbol, name, image_url, coingecko_coin_id, price_usd), used to name tokens followed for whale alerts.
+ * Malformed entries are left out; a token the answer does not hold is simply absent.
+ */
+export function tokenInfosFrom(body: unknown): PoolToken[] {
+  const root = body as { data?: unknown } | null;
+  if (!Array.isArray(root?.data)) return [];
+  const out: PoolToken[] = [];
+  for (const item of root.data) {
+    const resource = item as { id?: unknown; attributes?: Record<string, unknown> } | null;
+    if (!resource?.attributes) continue;
+    const token = poolTokenFrom(resource.attributes, resource.id, resource.attributes.price_usd);
+    if (token && !out.some((known) => known.mint === token.mint)) out.push(token);
+  }
+  return out;
 }
 
 /**

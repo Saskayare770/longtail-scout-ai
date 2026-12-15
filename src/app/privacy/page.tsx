@@ -101,8 +101,10 @@ const SECTIONS: LegalSection[] = [
           <li>
             <strong>Database</strong> (Turso) stores the account data and the sign-in records listed above (plus public facts
             about tokens, such as holder counts, which say nothing about you). For the Whales page it also keeps, for 7 days,
-            large trades in the most traded tokens as the Solana blockchain records them for everyone: the sending wallet
-            address, the size, the price, the time and the transaction. It also keeps, for 7 days, those tokens&apos; lists of
+            large trades in the most traded tokens, and in tokens accounts turned whale alerts on for, as the Solana blockchain
+            records them for everyone: the sending wallet address, the size, the price, the time and the transaction. A token you
+            turn whale alerts on for (from its page or your watchlist) can therefore appear on the public Whales page; for those
+            tokens the site keeps only how many accounts watch each one, never which accounts. It also keeps, for 7 days, those tokens&apos; lists of
             top traders (wallet address and profit) and top holders (wallet address and share), and for 30 days the date of a
             large trader&apos;s first transaction. When a visitor asks for a wallet&apos;s full profit and holdings, the answer is
             kept for 30 minutes so the next visitor does not ask again. These are public records about wallets and trades, not
@@ -265,7 +267,8 @@ export default function PrivacyPage() {
           ganacsiyada waaweyn ee blockchain-ka Solana ay u diiwaangelisay qof walba (wallet-ka diray, cadadka, waqtiga) iyo liisaska
           top traders iyo top holders, 30 maalmoodna taariikhda transaction-ka ugu horreeyay ee wallet-yada waaweyn; xog adiga kugu
           saabsan ma aha, booqdayaashana laguma xiro. Labels-ka (sida &quot;Profitable&quot;) bogga ayaa xisaabiya. Haddii aad whale alerts
-          daarto, wallet-yada aad raacdo iyo tokens-ka aad dooratay waxay ku jiraan preferences-ka account-kaaga, mana la wadaago.
+          daarto, wallet-yada aad raacdo iyo tokens-ka aad dooratay waxay ku jiraan preferences-ka account-kaaga. Token-ka aad whale alerts
+          u daarto wuxuu ka soo muuqan karaa bogga Whales; waxaa la kaydiyaa oo keliya inta account ee daawata, ma aha account-yada ay yihiin.
         </p>
       }
       sections={SECTIONS}

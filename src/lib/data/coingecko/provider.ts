@@ -630,6 +630,19 @@ export async function warmKnownLiveIds(client: CoinGeckoClient, waitMs = 20_000)
   await dailyMintMap(client, waitMs).catch(() => null);
 }
 
+/**
+ * For background jobs (whale alerts): the Solana mint of a coin id the live
+ * data knows (daily mint map, then the tracked universe), from memory only;
+ * null when unknown. Never calls upstream.
+ */
+export function knownMintOf(coinId: string): string | null {
+  const sources = knownSources();
+  const mapped = sources.mintMap?.[coinId];
+  if (typeof mapped === "string" && isSolanaAddress(mapped)) return mapped;
+  const token = sources.universe?.find((entry) => entry.id === coinId || entry.coingeckoId === coinId);
+  return token?.mint && isSolanaAddress(token.mint) ? token.mint : null;
+}
+
 export function knownLiveIds(): ((id: string) => boolean) | null {
   const sources = knownSources();
   if (!sources.universe && !sources.listings && !sources.mintMap) return null;

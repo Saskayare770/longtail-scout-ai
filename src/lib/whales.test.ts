@@ -4,12 +4,15 @@ import {
   dueWhaleMints,
   HOT_TRADES,
   isRoutingToken,
+  isSkippedListed,
   minLabel,
   netFlow,
   parseWhaleQuery,
   pickFromPools,
   sortFlows,
   WARM_TRADES,
+  watchedWhaleMints,
+  WHALE_WATCH_MAX,
   WHALE_INTERVAL_MS,
   whaleFeedUrl,
   whaleInterval,
@@ -110,6 +113,44 @@ describe("pickFromPools", () => {
   });
 });
 
+describe("watchedWhaleMints", () => {
+  const mintOf = (id: string) => (id === "bonk" ? MINT_C : null);
+
+  it("counts each account once per token, places watchlist coin ids, and puts the most watched first", () => {
+    const watched = watchedWhaleMints(
+      [
+        { tokens: [MINT_A, MINT_B], watchIds: [MINT_A, "bonk"] }, // MINT_A twice for one account: once
+        { tokens: [], watchIds: ["bonk", "unknown-coin", MINT_B] },
+        { tokens: [MINT_C], watchIds: [] },
+      ],
+      mintOf,
+    );
+    expect(watched).toEqual([
+      { mint: MINT_C, users: 3 },
+      { mint: MINT_B, users: 2 },
+      { mint: MINT_A, users: 1 },
+    ]);
+  });
+
+  it("leaves out routing mints, malformed ids, refused tokens and anything past the limit", () => {
+    const watched = watchedWhaleMints(
+      [{ tokens: [USDC, WSOL, "not a mint", MINT_A, MINT_B], watchIds: ["solana"] }],
+      (id) => (id === "solana" ? WSOL : null),
+      (mint) => mint === MINT_B,
+    );
+    expect(watched).toEqual([{ mint: MINT_A, users: 1 }]);
+    const many = Array.from({ length: WHALE_WATCH_MAX + 5 }, (_, index) => "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"[index] + MINT_A.slice(1));
+    expect(watchedWhaleMints([{ tokens: many, watchIds: [] }], () => null)).toHaveLength(WHALE_WATCH_MAX);
+    expect(watchedWhaleMints([], mintOf)).toEqual([]);
+  });
+
+  it("never follows a listed stablecoin, staked SOL or pegged token", () => {
+    expect(isSkippedListed(token(MINT_A, 1, {}, "Payments"))).toBe(true);
+    expect(isSkippedListed(token(MINT_A, 1, {}, "LST"))).toBe(true);
+    expect(isSkippedListed(token(MINT_A, 1))).toBe(false);
+  });
+});
+
 describe("isRoutingToken", () => {
   it("knows the main routing mints and spots stablecoins and staked SOL by price and name", () => {
     expect(isRoutingToken(USD, 200)).toBe(true);
@@ -133,7 +174,8 @@ describe("whale schedule", () => {
     expect(whaleInterval(HOT_TRADES - 1)).toBe(WHALE_INTERVAL_MS.warm);
     expect(whaleInterval(WARM_TRADES)).toBe(WHALE_INTERVAL_MS.warm);
     expect(whaleInterval(0)).toBe(WHALE_INTERVAL_MS.quiet);
-    expect(whaleInterval(0, true)).toBe(WHALE_INTERVAL_MS.hot);
+    expect(whaleInterval(0, true)).toBe(WHALE_INTERVAL_MS.warm);
+    expect(whaleInterval(HOT_TRADES, true)).toBe(WHALE_INTERVAL_MS.hot);
   });
 
   it("takes never-read tokens first, then the most overdue, within the limit", () => {
@@ -151,6 +193,14 @@ describe("whale schedule", () => {
     expect(dueWhaleMints(schedule, NOW, 3)).toEqual(["new", "new-2", "hot-due"]);
     expect(dueWhaleMints(schedule, NOW, 0)).toEqual([]);
     expect(DUE_GRACE_MS).toBeLessThan(5 * MIN);
+    // A watched token goes first on a tie, and a quiet watched one is read every 20 minutes, not 60.
+    const watched: WhaleSchedule[] = [
+      { mint: "a-new", checkedAt: null, trades24h: 0, watched: false },
+      { mint: "z-new-watched", checkedAt: null, trades24h: 0, watched: true },
+      { mint: "quiet-watched", checkedAt: NOW - 21 * MIN, trades24h: 0, watched: true },
+      { mint: "quiet", checkedAt: NOW - 21 * MIN, trades24h: 0, watched: false },
+    ];
+    expect(dueWhaleMints(watched, NOW, 10)).toEqual(["z-new-watched", "a-new", "quiet-watched"]);
   });
 });
 

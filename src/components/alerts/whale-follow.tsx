@@ -10,6 +10,7 @@ import { MAX_FOLLOWED_WALLETS, MAX_WHALE_ALERT_TOKENS, usdShort } from "@/lib/al
 import { shortAddress } from "@/lib/format";
 import type { WhaleAlertPreferences } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { WHALE_WATCH_MAX } from "@/lib/whales";
 
 type ListName = "wallets" | "tokens";
 
@@ -130,7 +131,9 @@ export function FollowWalletButton({ address, compact = false, className }: { ad
 /**
  * "Notify me about whale trades" for one token (its mint). `followed` says
  * whether the whale tracker follows the token now (null while unknown):
- * alerts only come from the tokens it reads.
+ * alerts only come from the tokens it reads, and turning this on asks it to
+ * follow the token (src/lib/data/whales/refresh.ts, at most WHALE_WATCH_MAX
+ * such tokens across the site, the most watched first).
  */
 export function WhaleNotifyToggle({ mint, symbol, onWatchlist, followed }: { mint: string; symbol: string; onWatchlist: boolean; followed: boolean | null }) {
   const { whales, alertsOn, set, toggle } = useWhaleAlerts();
@@ -143,7 +146,13 @@ export function WhaleNotifyToggle({ mint, symbol, onWatchlist, followed }: { min
   const notes: string[] = [];
   if (checked && !listed) notes.push("On through your watchlist.");
   notes.push(`Single trades of ${usdShort(whales.minUsd)} or more (change it in Settings → Alerts).`);
-  if (followed === false) notes.push(`The whale tracker does not follow ${symbol} right now; alerts start when it does.`);
+  if (followed === false) {
+    notes.push(
+      checked
+        ? `The whale tracker starts following ${symbol} within minutes (up to ${WHALE_WATCH_MAX} tokens with alerts across the site, the most watched first; never stablecoins or staked SOL).`
+        : `The whale tracker does not follow ${symbol} right now; turning this on asks it to.`,
+    );
+  }
   if (!user) notes.push("Sign in to get them.");
   else if (!alertsOn) notes.push("Alerts are switched off in Settings.");
 

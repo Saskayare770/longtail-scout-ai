@@ -21,8 +21,9 @@ export function WhaleAlertSettings() {
         <Link href="/whales" className="text-accent hover:underline">
           whale tracker
         </Link>{" "}
-        follows (about 40 of the most traded on Solana). Each token is read every 10 to 60 minutes, so an alert can arrive some
-        minutes after the trade. A large trade is not a signal, and a wallet can be a bot, a router or an exchange.
+        follows: about 40 tokens, the most traded on Solana plus up to 20 that people turn whale alerts on for (the most watched
+        first). Each token is read every 10 to 60 minutes (tokens with alerts at least every 20), so an alert can arrive some minutes
+        after the trade. A large trade is not a signal, and a wallet can be a bot, a router or an exchange.
       </p>
       <Switch
         checked={whales.enabled}
@@ -42,7 +43,7 @@ export function WhaleAlertSettings() {
         checked={whales.watchlist}
         onChange={(value) => set({ watchlist: value })}
         label="Tokens on my watchlist"
-        description={`A trade of ${size} or more in a watchlist token the tracker follows. Single tokens can also be turned on from their page (Trade flow tab).`}
+        description={`A trade of ${size} or more in a token on your watchlist. The tracker adds watchlist tokens within minutes, up to 20 across the site (the most watched first; stablecoins and staked SOL are left out). Single tokens can also be turned on from their page (Trade flow tab).`}
       />
       <Switch
         checked={whales.accumulation}

@@ -12,6 +12,13 @@
  *   those picked within WHALE_KEEP_MS of the newest pick (app_secrets
  *   "whale_picked_at"), newest pick first, at most WHALE_TOKEN_COUNT.
  *   checked_at: when the refresh last read the token's trades.
+ *   A token followed only because accounts get whale alerts for it has
+ *   picked_at 0 until a pick chooses it.
+ * - whale_watch: the tokens accounts get whale alerts for (a token page
+ *   switch or their watchlist) and how many accounts, at most
+ *   WHALE_WATCH_MAX, replaced whenever the set changes. Followed before the
+ *   pick (they take places among WHALE_TOKEN_COUNT); a token in it is never
+ *   deleted by the cleanup. Holds token mints and counts, nothing about who.
  * - whale_trades: one row per token and trade (id = mint + the source's
  *   trade id), deleted after WHALE_RETENTION_MS.
  * - whale_budget: credits spent per UTC day and kind (./budget.ts), deleted
@@ -103,6 +110,11 @@ export const WHALE_STATEMENTS: readonly string[] = [
     checked_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS whale_wallets_checked ON whale_wallets(checked_at)`,
+  `CREATE TABLE IF NOT EXISTS whale_watch (
+    mint TEXT PRIMARY KEY,
+    users INTEGER NOT NULL,
+    synced_at INTEGER NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS whale_wallet_lookups (
     wallet TEXT PRIMARY KEY,
     json TEXT NOT NULL,

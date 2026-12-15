@@ -3,13 +3,17 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   acquireWhaleLease,
   followedMints,
+  followedTokens,
   lastPickedAt,
   markWhaleChecked,
   readWhaleFeed,
+  readWhaleWatch,
   releaseWhaleLease,
+  sameWatch,
   saveWhaleTrades,
   staleWhaleCleanup,
   syncWhaleTokens,
+  syncWhaleWatch,
   WHALE_KEEP_MS,
   WHALE_RETENTION_MS,
   WHALE_WINDOW_MS,
@@ -184,6 +188,55 @@ describe("whale store", () => {
     expect([trades.rowsAffected, tokens.rowsAffected]).toEqual([1, 1]);
     expect(await count("whale_trades")).toBe(1);
     expect(await count("whale_tokens")).toBe(1);
+  });
+
+  it("follows watched tokens first, in places taken from the pick, and only with a stored row", () => {
+    const rows: Array<{ mint: string; pickedAt: number; volume: number | null }> = Array.from({ length: 6 }, (_, index) => ({ mint: `M${index}`, pickedAt: NOW, volume: 100 - index }));
+    rows.push({ mint: "W1", pickedAt: 0, volume: null }, { mint: "W2", pickedAt: 0, volume: null });
+    const watch = [
+      { mint: "W2", users: 1 },
+      { mint: "W1", users: 3 },
+      { mint: "M5", users: 1 }, // also picked: counts once, as watched
+      { mint: "NOPE", users: 9 }, // no stored row yet: not followed
+    ];
+    const { followed, watched } = followedTokens(rows, NOW, watch, 5);
+    expect([...watched].sort()).toEqual(["M5", "W1", "W2"]);
+    expect([...followed].sort()).toEqual(["M0", "M1", "M5", "W1", "W2"]);
+    // Without a pick yet, the watched tokens are still followed.
+    expect([...followedTokens(rows, null, watch, 40).followed].sort()).toEqual(["M5", "W1", "W2"]);
+    expect(followedTokens(rows, NOW, [], 5).followed).toEqual(followedMints(rows, NOW, 5));
+  });
+
+  it("stores the watch set, reads tokens followed only because of alerts, and keeps them through the cleanup", async () => {
+    await syncWhaleTokens(client, [candidate(MINT_A, "AAA", 3e6)], NOW);
+    const watched = { mint: MINT_C, slug: "ccc-coin", symbol: "CCC", name: "CCC token", image: "https://evil.example/x.png" };
+    await syncWhaleWatch(client, [{ mint: MINT_C, users: 2 }, { mint: MINT_A, users: 1 }], [watched], NOW);
+    const stored = await readWhaleWatch(client);
+    expect(sameWatch(stored.watched, [{ mint: MINT_A, users: 1 }, { mint: MINT_C, users: 2 }])).toBe(true);
+    expect(sameWatch(stored.watched, [{ mint: MINT_C, users: 3 }, { mint: MINT_A, users: 1 }])).toBe(false);
+    expect(stored.mintBySlug.get("ccc-coin")).toBe(MINT_C);
+    expect(stored.mintBySlug.get("aaa")).toBe(MINT_A);
+    const image = await client.execute({ sql: "SELECT image, picked_at FROM whale_tokens WHERE mint = ?", args: [MINT_C] });
+    expect(image.rows[0]).toMatchObject({ image: null, picked_at: 0 });
+
+    const schedule = await whaleSchedule(client, NOW);
+    expect(schedule.map((token) => [token.mint, token.watched]).sort()).toEqual([
+      [MINT_A, true],
+      [MINT_C, true],
+    ]);
+    // The feed names the watched token as a current one.
+    await saveWhaleTrades(client, MINT_C, [trade(`${MINT_C}:1`, "buy", 20_000, NOW - MINUTE)], NOW);
+    const feed = await readWhaleFeed(client, QUERY, NOW);
+    expect(feed.tokens.map((token) => token.symbol)).toContain("CCC");
+
+    // A watched token without trades survives the cleanup; once unwatched it goes.
+    await client.execute({ sql: "DELETE FROM whale_trades", args: [] });
+    await client.batch(staleWhaleCleanup(NOW, 100), "write");
+    expect((await readWhaleWatch(client)).mintBySlug.has("ccc-coin")).toBe(true);
+    await syncWhaleWatch(client, [], [], NOW);
+    await client.batch(staleWhaleCleanup(NOW, 100), "write");
+    expect((await readWhaleWatch(client)).mintBySlug.has("ccc-coin")).toBe(false);
+    expect(await whaleSchedule(client, NOW)).toEqual([{ mint: MINT_A, checkedAt: null, trades24h: 0, watched: false }]);
   });
 
   it("runs once at a time across instances", async () => {

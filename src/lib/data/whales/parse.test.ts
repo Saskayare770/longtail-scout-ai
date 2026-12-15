@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { topHoldersFrom, topPoolsFrom, topTradersFrom, walletAgeFrom, walletLookupFrom, whaleTradesFrom } from "@/lib/data/whales/parse";
+import { tokenInfosFrom, topHoldersFrom, topPoolsFrom, topTradersFrom, walletAgeFrom, walletLookupFrom, whaleTradesFrom } from "@/lib/data/whales/parse";
 
 /** Invented fixtures only; never a real API answer. */
 
@@ -104,6 +104,27 @@ describe("whaleTradesFrom", () => {
     const noId = { ...buy("x"), id: undefined };
     const trades = whaleTradesFrom({ data: [noId, noId, buy("t1"), buy("t1")] }, MINT, 10_000);
     expect(trades.map((item) => item.id).sort()).toEqual([`${MINT}:${sig("A")}:buy:25000.5`, `${MINT}:t1`].sort());
+  });
+});
+
+describe("tokenInfosFrom", () => {
+  it("names tokens from the multi-token answer, once each, leaving out malformed entries", () => {
+    const tokens = tokenInfosFrom({
+      data: [
+        { id: `solana_${MINT}`, type: "token", attributes: { address: MINT, symbol: " BONK ", name: "Bonk", image_url: "https://coin-images.coingecko.com/coins/images/1/small/b.png", coingecko_coin_id: "bonk", price_usd: "0.00002" } },
+        { id: `solana_${MINT}`, type: "token", attributes: { address: MINT, symbol: "COPY" } },
+        { id: `solana_${WALLET}`, type: "token", attributes: { symbol: null, image_url: "http://insecure.example/x.png", coingecko_coin_id: "Not An Id" } },
+        { id: "solana_not-a-mint", type: "token", attributes: { symbol: "BAD" } },
+        { type: "token" },
+        null,
+      ],
+    });
+    expect(tokens).toEqual([
+      { mint: MINT, symbol: "BONK", name: "Bonk", image: "https://coin-images.coingecko.com/coins/images/1/small/b.png", priceUsd: 0.00002, coinId: "bonk" },
+      { mint: WALLET, symbol: "9999", name: "9999", image: null, priceUsd: null, coinId: null },
+    ]);
+    expect(tokenInfosFrom(null)).toEqual([]);
+    expect(tokenInfosFrom({ data: "nope" })).toEqual([]);
   });
 });
 

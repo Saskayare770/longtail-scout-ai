@@ -9,7 +9,8 @@ import type { Client, InStatement } from "@libsql/client";
  * UTC day. Calls a page makes for one coin (cached 5 minutes) are not counted
  * here.
  *
- * - trades: one followed token's trades (at most 8 a run, every 5 minutes);
+ * - trades: one followed token's trades (at most 8 a run, every 5 minutes: about 2,300 a day), and naming
+ *   tokens followed for whale alerts (one /tokens/multi call, only when one is new);
  * - pick: the pool list the followed tokens are picked from (3 pages every 15 minutes);
  * - traders: top traders and top holders of followed tokens;
  * - wallet: a visitor's full wallet lookup (3 calls each).

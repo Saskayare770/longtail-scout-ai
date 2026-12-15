@@ -6,19 +6,35 @@ import { coinGeckoPausedFor, guardClient } from "@/lib/data/coingecko/guard";
 import { runJobs, withinMs, type Job } from "@/lib/data/scheduled-jobs";
 import { createSolanaRpc, rpcUrlFrom, SolanaRpcError, type SolanaRpcClient } from "@/lib/data/solana/rpc";
 import { returnWhaleCredits, takeWhaleCredits } from "@/lib/data/whales/budget";
-import { topHoldersFrom, topPoolsFrom, topTradersFrom, walletAgeFrom, whaleTradesFrom } from "@/lib/data/whales/parse";
+import { tokenInfosFrom, topHoldersFrom, topPoolsFrom, topTradersFrom, walletAgeFrom, whaleTradesFrom } from "@/lib/data/whales/parse";
 import {
   acquireWhaleLease,
   lastPickedAt,
   markWhaleChecked,
+  readWhaleWatch,
   releaseWhaleLease,
+  sameWatch,
   saveWhaleTrades,
   syncWhaleTokens,
+  syncWhaleWatch,
   whaleSchedule,
 } from "@/lib/data/whales/store";
 import { dueListMints, markListChecked, saveTopHolders, saveTopTraders, saveWalletAges, walletsWithoutAge, type WhaleListKind } from "@/lib/data/whales/wallets";
 import { db } from "@/lib/db/client";
-import { DUE_GRACE_MS, dueWhaleMints, MIN_POOL_LIQUIDITY_USD, pickFromPools, WHALE_MIN_USD, WHALE_TOKEN_COUNT, type TopPool, type WhaleCandidate } from "@/lib/whales";
+import {
+  DUE_GRACE_MS,
+  dueWhaleMints,
+  isSkippedListed,
+  MIN_POOL_LIQUIDITY_USD,
+  pickFromPools,
+  watchedWhaleMints,
+  WHALE_MIN_USD,
+  WHALE_TOKEN_COUNT,
+  type TopPool,
+  type WhaleCandidate,
+  type WhaleToken,
+  type WhaleWatcher,
+} from "@/lib/whales";
 
 /**
  * Keeps the whale feed filled, from the scheduled run (the 5-minute cron, or
@@ -33,6 +49,14 @@ import { DUE_GRACE_MS, dueWhaleMints, MIN_POOL_LIQUIDITY_USD, pickFromPools, WHA
  *   was dominated by bot-traded copies with no liquidity. A token stays followed for WHALE_KEEP_MS after the last pick
  *   that chose it. The live list, when this process has a recent one, only
  *   names tokens and leaves out its stablecoin and LST sectors (no build);
+ * - every run, the tokens accounts get whale alerts for (a token page
+ *   switch, or their watchlist; watchedWhaleMints, at most WHALE_WATCH_MAX,
+ *   the most watched first) are followed before the pick: they take places
+ *   among the WHALE_TOKEN_COUNT tokens, so the reads stay the same. A
+ *   watchlist coin id finds its mint among the stored tokens, the live list
+ *   or the daily coin→mint map (`mintsFor`). A watched token not stored yet
+ *   is named by the live list, else by one /tokens/multi call (up to
+ *   WATCH_NAME_MAX mints, "trades" credits);
  * - each run reads the trades of up to CALLS_PER_RUN followed tokens, the
  *   most overdue first (busy tokens every 10 minutes, quieter ones every 20
  *   or 60: whaleInterval): /onchain/networks/solana/tokens/{mint}/trades with
@@ -65,6 +89,10 @@ export const CONCURRENCY = 4;
 export const LIST_CALLS_PER_RUN = 2;
 export const TRADERS_EVERY_MS = 6 * 60 * 60_000;
 export const HOLDERS_EVERY_MS = 12 * 60 * 60_000;
+/** Mints named per /onchain/networks/solana/tokens/multi call (the endpoint takes up to 30). */
+export const WATCH_NAME_MAX = 30;
+/** The longest a run waits for the daily coin→mint map to place watchlist coin ids. */
+const MINT_WAIT_MS = 5_000;
 /** Wallet age reads per run, for wallets behind trades of at least AGE_MIN_USD in the last 24 hours. */
 export const AGE_CHECKS_PER_RUN = 20;
 export const AGE_MIN_USD = 50_000;
@@ -101,6 +129,8 @@ export interface WhaleRunSummary {
   ages: number;
   /** True when a daily credit cap held back calls this run. */
   capped: boolean;
+  /** Tokens followed because accounts get whale alerts for them (0 without a watch sync). */
+  watched: number;
   /** Whale alerts the run's new trades fired (afterSave). */
   alerts: number;
   skipped: WhaleRunSkip | null;
@@ -121,9 +151,13 @@ export interface WhaleRunDeps {
    * returns how many alerts it fired. Its failure is logged, never the run's.
    */
   afterSave?: (client: Client, now: number) => Promise<number>;
+  /** Accounts with whale alerts on and what each watches; unset means no watch sync (the followed tokens are the pick's). */
+  watchers?: (client: Client) => Promise<WhaleWatcher[]>;
+  /** The Solana mints of watchlist coin ids the stored tokens and the live list cannot place (waits at most `waitMs`). */
+  mintsFor?: (coinIds: readonly string[], waitMs: number) => Promise<ReadonlyMap<string, string>>;
 }
 
-const EMPTY: WhaleRunSummary = { picked: 0, checked: 0, saved: 0, failed: 0, lists: 0, ages: 0, capped: false, alerts: 0, skipped: null };
+const EMPTY: WhaleRunSummary = { picked: 0, checked: 0, saved: 0, failed: 0, lists: 0, ages: 0, capped: false, watched: 0, alerts: 0, skipped: null };
 
 /** The guarded CoinGecko client for whale calls (no retries), or null without a key. */
 export function whaleCoinGecko(env: Record<string, string | undefined>): CoinGeckoClient | null {
@@ -139,6 +173,90 @@ function whaleRpc(env: Record<string, string | undefined>): SolanaRpcClient | nu
 
 function messageOf(error: unknown): string {
   return error instanceof CoinGeckoError ? `${error.kind}` : error instanceof Error ? error.name : "unknown";
+}
+
+function isMint(value: string): boolean {
+  return isSolanaAddress(value);
+}
+
+/**
+ * Brings whale_watch up to date with what accounts get whale alerts for, and stores (named) the watched
+ * tokens that are not stored yet. Writes only when something changed. A token that cannot be named this
+ * run (no credits, a failed call) waits for the next run; one the name call does not know is stored under
+ * its mint, so it is not asked for again. "stop" when CoinGecko refused the key or asked us to slow down.
+ */
+async function syncWatch(
+  client: Client,
+  coingecko: CoinGeckoClient,
+  watchers: NonNullable<WhaleRunDeps["watchers"]>,
+  mintsFor: WhaleRunDeps["mintsFor"],
+  listedTokens: () => Promise<WhaleCandidate[] | null>,
+  summary: WhaleRunSummary,
+  now: number,
+  deadline: number,
+  clock: () => number,
+): Promise<"ok" | "stop"> {
+  const accounts = await watchers(client);
+  const stored = await readWhaleWatch(client);
+  const listed = accounts.length > 0 ? ((await listedTokens()) ?? []) : [];
+  const listedBySlug = new Map(listed.map((token) => [token.slug, token]));
+  const listedByMint = new Map(listed.map((token) => [token.mint, token]));
+
+  const unplaced = [
+    ...new Set(accounts.flatMap((account) => [...account.watchIds]).filter((id) => !isMint(id) && !stored.mintBySlug.has(id) && !listedBySlug.has(id))),
+  ];
+  const mapped = unplaced.length > 0 && mintsFor ? await mintsFor(unplaced, Math.max(0, Math.min(MINT_WAIT_MS, deadline - clock()))) : new Map<string, string>();
+  const mintOf = (id: string): string | null => stored.mintBySlug.get(id) ?? listedBySlug.get(id)?.mint ?? mapped.get(id) ?? null;
+  const skip = (mint: string): boolean => {
+    const token = listedByMint.get(mint);
+    return token ? isSkippedListed(token) : false;
+  };
+  const watched = watchedWhaleMints(accounts, mintOf, skip);
+  summary.watched = watched.length;
+
+  const storedMints = new Set(stored.mintBySlug.values());
+  const added: WhaleToken[] = [];
+  const unnamed: string[] = [];
+  for (const { mint } of watched) {
+    if (storedMints.has(mint)) continue;
+    const token = listedByMint.get(mint);
+    if (token) added.push({ mint, slug: token.slug, symbol: token.symbol, name: token.name, image: token.image });
+    else unnamed.push(mint);
+  }
+  let stop = false;
+  if (unnamed.length > 0) {
+    const ask = unnamed.slice(0, WATCH_NAME_MAX);
+    // From the trades cap: about 2,300 of its 2,500 a day go to trade reads, and a name is asked for once per token.
+    const credits = await takeWhaleCredits(client, "trades", 1, now);
+    if (credits.granted < 1) {
+      summary.capped = true;
+    } else {
+      try {
+        const answer = await coingecko.get<unknown>(`/onchain/networks/solana/tokens/multi/${ask.join(",")}`, undefined, {
+          revalidateSeconds: 3_600,
+          timeoutMs: CALL_TIMEOUT_MS,
+          deadline,
+          maxRetries: 0,
+        });
+        const infos = new Map(tokenInfosFrom(answer.data).map((token) => [token.mint, token]));
+        for (const mint of ask) {
+          const info = infos.get(mint);
+          added.push(
+            info
+              ? { mint, slug: info.coinId ?? mint, symbol: info.symbol, name: info.name, image: info.image }
+              : { mint, slug: mint, symbol: mint.slice(0, 4), name: `${mint.slice(0, 4)}…${mint.slice(-4)}`, image: null },
+          );
+        }
+      } catch (error) {
+        if (!(error instanceof CoinGeckoError)) throw error;
+        summary.failed += 1;
+        console.warn(`[whales] naming watched tokens failed (${error.kind}); tried again next run`);
+        stop = STOPPING.has(error.kind);
+      }
+    }
+  }
+  if (added.length > 0 || !sameWatch(stored.watched, watched)) await syncWhaleWatch(client, watched, added, now);
+  return stop ? "stop" : "ok";
 }
 
 export async function runWhaleRefresh(now: number = Date.now(), deps: WhaleRunDeps = {}): Promise<WhaleRunSummary> {
@@ -159,6 +277,9 @@ export async function runWhaleRefresh(now: number = Date.now(), deps: WhaleRunDe
   }
 
   const summary: WhaleRunSummary = { ...EMPTY };
+  // The live list (names, skipped sectors): asked once a run, only when the pick or the watch sync needs it.
+  let listedLoad: Promise<WhaleCandidate[] | null> | null = null;
+  const listedTokens = () => (listedLoad ??= deps.candidates ? withinMs(deps.candidates(), LIST_WAIT_MS) : Promise.resolve(null));
   try {
     const picked = await lastPickedAt(client);
     if (picked === null || now - picked >= PICK_EVERY_MS - DUE_GRACE_MS) {
@@ -197,11 +318,15 @@ export async function runWhaleRefresh(now: number = Date.now(), deps: WhaleRunDe
         }
         // A refused key or rate limit ends the run; the last pick stays.
         if (stop) return summary;
-        const listed = deps.candidates ? await withinMs(deps.candidates(), LIST_WAIT_MS) : null;
+        const listed = await listedTokens();
         const picks = pickFromPools(pools, new Map((listed ?? []).map((token) => [token.mint, token])), WHALE_TOKEN_COUNT);
         // No answer (or nothing worth following) keeps the last pick: try again next run.
         if (picks.length > 0) summary.picked = await syncWhaleTokens(client, picks, now);
       }
+    }
+
+    if (deps.watchers && (await syncWatch(client, coingecko, deps.watchers, deps.mintsFor, listedTokens, summary, now, deadline, clock)) === "stop") {
+      return summary;
     }
 
     const schedule = await whaleSchedule(client, now);

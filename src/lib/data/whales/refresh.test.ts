@@ -13,7 +13,7 @@ import {
   runWhaleRefresh,
   TRADERS_EVERY_MS,
 } from "@/lib/data/whales/refresh";
-import { readWhaleFeed, syncWhaleTokens } from "@/lib/data/whales/store";
+import { readWhaleFeed, readWhaleWatch, syncWhaleTokens, whaleSchedule } from "@/lib/data/whales/store";
 import { readTokenLists, readWalletProfile } from "@/lib/data/whales/wallets";
 import { SolanaRpcError, type SolanaRpcClient } from "@/lib/data/solana/rpc";
 import { migrate } from "@/lib/db/schema";
@@ -170,6 +170,65 @@ describe("runWhaleRefresh", () => {
     other.close();
   });
 
+  it("follows the tokens accounts get whale alerts for, naming new ones with one call, and writes only on a change", async () => {
+    const WATCH_A = mintOf(200); // named by the live list
+    const WATCH_B = mintOf(201); // named by the multi-token call
+    const UNKNOWN = mintOf(202); // the multi-token call does not know it
+    const multi = (path: string) => path.startsWith("/onchain/networks/solana/tokens/multi/");
+    const { client, calls } = fakeCoinGecko((path, query) =>
+      multi(path)
+        ? { data: [{ id: `solana_${WATCH_B}`, type: "token", attributes: { address: WATCH_B, symbol: "BEE", name: "Bee coin", image_url: "https://coin-images.coingecko.com/coins/images/2/small/b.png", coingecko_coin_id: "bee-coin" } }] }
+        : answers(path, query),
+    );
+    const listed: WhaleCandidate[] = [
+      { mint: WATCH_A, slug: "aye", symbol: "AYE", name: "Aye", image: null, sector: "Meme", metrics: {} as WhaleCandidate["metrics"] },
+    ];
+    const asked: string[][] = [];
+    const deps = {
+      client: db,
+      coingecko: client,
+      candidates: async () => listed,
+      watchers: async () => [
+        { tokens: [WATCH_B], watchIds: ["aye", "bee-coin", "nowhere"] },
+        { tokens: [UNKNOWN, WSOL], watchIds: [WATCH_B] },
+      ],
+      mintsFor: async (ids: readonly string[]) => {
+        asked.push([...ids]);
+        return new Map(ids.includes("bee-coin") ? [["bee-coin", WATCH_B]] : []);
+      },
+    };
+    const summary = await runWhaleRefresh(NOW, deps);
+    expect(summary).toMatchObject({ picked: WHALE_TOKEN_COUNT, watched: 3, skipped: null });
+    // Only ids neither stored nor on the live list are looked up.
+    expect(asked).toEqual([["bee-coin", "nowhere"]]);
+    // One naming call for the two tokens the list does not name, cached for an hour.
+    const naming = calls.filter((call) => multi(call.path));
+    expect(naming).toHaveLength(1);
+    expect(naming[0].path.split("/").pop()?.split(",").sort()).toEqual([UNKNOWN, WATCH_B].sort());
+    expect(naming[0].options).toMatchObject({ revalidateSeconds: 3_600, maxRetries: 0 });
+    expect(await whaleCreditsUsed(db, NOW)).toMatchObject({ pick: PICK_PAGES, trades: CALLS_PER_RUN + 1 });
+
+    const stored = await readWhaleWatch(db);
+    expect(stored.watched).toEqual(expect.arrayContaining([{ mint: WATCH_B, users: 2 }, { mint: WATCH_A, users: 1 }, { mint: UNKNOWN, users: 1 }]));
+    expect(stored.mintBySlug.get("aye")).toBe(WATCH_A);
+    expect(stored.mintBySlug.get("bee-coin")).toBe(WATCH_B);
+    expect(stored.mintBySlug.get(UNKNOWN)).toBe(UNKNOWN); // stored under its mint, never asked for again
+    // The watched tokens take places among the followed ones and are read at least every 20 minutes.
+    const schedule = await whaleSchedule(db, NOW);
+    expect(schedule).toHaveLength(WHALE_TOKEN_COUNT);
+    expect(schedule.filter((token) => token.watched).map((token) => token.mint).sort()).toEqual([UNKNOWN, WATCH_A, WATCH_B].sort());
+    // The run read the watched (never-read) tokens among its first calls.
+    expect(tradeCalls(calls).map((call) => call.path.split("/")[5])).toEqual(expect.arrayContaining([UNKNOWN, WATCH_A, WATCH_B]));
+
+    // Next run: nothing new to name, nothing changed, so no naming call and no write.
+    const before = calls.length;
+    const again = await runWhaleRefresh(NOW + 5 * MINUTE, deps);
+    expect(again).toMatchObject({ watched: 3, skipped: null });
+    expect(calls.slice(before).filter((call) => multi(call.path))).toEqual([]);
+    // "bee-coin" is stored now; only the id nobody can place is looked up again.
+    expect(asked).toEqual([["bee-coin", "nowhere"], ["nowhere"]]);
+  });
+
   it("is skipped without live data", async () => {
     expect(await runWhaleRefresh(NOW, { client: db, coingecko: null })).toMatchObject({ skipped: "not_live" });
   });
@@ -178,7 +237,7 @@ describe("runWhaleRefresh", () => {
     const { client, calls } = fakeCoinGecko(answers);
     const summary = await runWhaleRefresh(NOW, { client: db, coingecko: client });
     // Three pages of 20 token pools: the 40 with the most volume are followed.
-    expect(summary).toEqual({ picked: WHALE_TOKEN_COUNT, checked: CALLS_PER_RUN, saved: CALLS_PER_RUN, failed: 0, lists: LIST_CALLS_PER_RUN, ages: 0, capped: false, alerts: 0, skipped: null });
+    expect(summary).toEqual({ picked: WHALE_TOKEN_COUNT, checked: CALLS_PER_RUN, saved: CALLS_PER_RUN, failed: 0, lists: LIST_CALLS_PER_RUN, ages: 0, capped: false, watched: 0, alerts: 0, skipped: null });
     // PICK_PAGES pool list pages, uncached, then the trades.
     const pages = calls.filter((call) => call.path === POOLS);
     expect(pages.map((call) => call.query)).toEqual(

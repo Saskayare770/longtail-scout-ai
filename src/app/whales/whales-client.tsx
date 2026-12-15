@@ -109,8 +109,8 @@ export function WhalesClient({ source }: { source: DataSourceId }) {
         title="Whale trades"
         description={
           <span className="hidden sm:inline">
-            Single buys and sells of $10K and more in up to {WHALE_TOKEN_COUNT} of Solana&apos;s most traded tokens, the wallets behind them and
-            what their trading history says about them. Checked every 10 minutes.
+            Single buys and sells of $10K and more in up to {WHALE_TOKEN_COUNT} Solana tokens (the most traded, and tokens people get whale alerts
+            for), the wallets behind them and what their trading history says about them. Checked every 10 minutes.
           </span>
         }
         actions={
