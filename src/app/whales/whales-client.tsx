@@ -82,7 +82,7 @@ export function WhalesClient({ source }: { source: DataSourceId }) {
         title="Whale trades"
         description={
           <span className="hidden sm:inline">
-            Single buys and sells of $10K and more in Solana&apos;s {WHALE_TOKEN_COUNT} most traded tokens over the last 24 hours, with the
+            Single buys and sells of $10K and more in up to {WHALE_TOKEN_COUNT} of Solana&apos;s most traded tokens over the last 24 hours, with the
             wallet that sent each one. Checked every 10 minutes.
           </span>
         }
@@ -196,9 +196,10 @@ export function WhalesClient({ source }: { source: DataSourceId }) {
           )}
 
           <p className="text-[10.5px] leading-snug text-dim">
-            {WHALE_NOTE} Only the {WHALE_TOKEN_COUNT} tokens with the most 24h trading on Solana&apos;s exchanges are followed (stablecoins,
-            staked and wrapped SOL left out; the choice is updated every 6 hours), so a large trade in another token is not here; each token
-            page lists its own.{" "}
+            {WHALE_NOTE} Only up to {WHALE_TOKEN_COUNT} tokens are followed: those with the most 24h trading in Solana&apos;s busiest pools that
+            have real liquidity and are listed on CoinGecko (stablecoins, staked and wrapped SOL left out; the choice is updated every 15
+            minutes, and busy tokens are read every 10 minutes, quieter ones every 20 to 60), so a large trade in another token is not here;
+            each token page lists its own.{" "}
             <Link href="/explorer" className="text-accent hover:underline">
               Find a token
             </Link>

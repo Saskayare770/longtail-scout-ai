@@ -1,13 +1,22 @@
 import { describe, expect, it } from "vitest";
 import {
+  DUE_GRACE_MS,
+  dueWhaleMints,
+  HOT_TRADES,
+  isRoutingToken,
   minLabel,
   netFlow,
   parseWhaleQuery,
-  pickWhaleTokens,
+  pickFromPools,
   sortFlows,
+  WARM_TRADES,
+  WHALE_INTERVAL_MS,
   whaleFeedUrl,
-  whaleShortlist,
+  whaleInterval,
+  type PoolToken,
+  type TopPool,
   type WhaleCandidate,
+  type WhaleSchedule,
 } from "@/lib/whales";
 
 const MINT_A = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
@@ -38,55 +47,110 @@ function mintOf(index: number): string {
   return `${BASE58[Math.floor(index / BASE58.length) % BASE58.length]}${BASE58[index % BASE58.length]}`.padEnd(44, "z");
 }
 
-describe("whaleShortlist", () => {
-  it("keeps real mints with known volume and liquidity, leaving out pegged ones, wrapped SOL, stablecoins and staked SOL", () => {
-    const shortlist = whaleShortlist(
+function poolToken(mint: string, symbol: string, priceUsd: number | null = 2, name = `${symbol} token`, coinId: string | null = symbol.toLowerCase()): PoolToken {
+  return { mint, symbol, name, image: null, priceUsd, coinId };
+}
+
+const SOL = poolToken(WSOL, "SOL", 200, "Wrapped SOL");
+const USD = poolToken(USDC, "USDC", 1, "USD Coin");
+
+function pool(volume24h: number | null, base: PoolToken, quote: PoolToken = SOL, liquidityUsd: number | null = 1e7): TopPool {
+  return { volume24h, liquidityUsd, base, quote };
+}
+
+describe("pickFromPools", () => {
+  it("ranks tokens by the summed 24h volume of their pools, leaving out quote, stable and staked-SOL tokens", () => {
+    const a = poolToken(MINT_A, "AAA");
+    const b = poolToken(MINT_B, "BBB");
+    const picks = pickFromPools(
       [
-        token(MINT_A, 5e6),
-        token(MINT_B, 9e6),
-        token(USDC, 9e9, { price: 1, change24h: 0.01, change7d: 0.02 }),
-        token(WSOL, 8e9),
-        token("simulated-mint", 7e9),
-        token(MINT_C, null),
-        token(mintOf(1), 6e9, { liquidity: null }),
-        token(mintOf(2), 6e9, {}, "Payments"),
-        token(mintOf(3), 6e9, {}, "LST"),
-        token(MINT_A, 1), // the same mint twice counts once
+        pool(9e9, SOL, USD), // SOL/USDC: nothing to follow
+        pool(5e6, a),
+        pool(4e6, b),
+        pool(3e6, a, USD), // A's second pool: 8e6 in all
+        pool(9e8, poolToken(mintOf(1), "USDX", 1.001, "Some Dollar")), // stablecoin by price and name
+        pool(9e8, poolToken(mintOf(2), "hSOL", 230)), // staked SOL by symbol and price
+        pool(9e8, poolToken(mintOf(3), "jitoSOL", 230), USD),
+        pool(null, poolToken(mintOf(4), "NOV")), // unknown volume
+        pool(0, poolToken(mintOf(5), "ZERO")),
+        pool(9e8, poolToken(mintOf(7), "NOLIQ"), SOL, 0), // bot-traded copy without liquidity
+        pool(9e8, poolToken(mintOf(8), "THIN"), SOL, 200_000), // 4,500× its liquidity
+        pool(9e8, poolToken(mintOf(9), "UNK"), SOL, null),
+        pool(9e8, poolToken(mintOf(10), "COPY", 2, "Unlisted copy", null)), // not on CoinGecko
+        pool(9e8, poolToken(mintOf(11), "SLUSD", 1.09, "Some Chain USD")), // "USD" in the symbol
+        pool(9e8, poolToken("not-a-mint", "BAD")),
       ],
+      new Map(),
       10,
     );
-    expect(shortlist.map((pick) => pick.mint)).toEqual([MINT_B, MINT_A]);
+    expect(picks.map((pick) => pick.mint)).toEqual([MINT_A, MINT_B]);
+    expect(picks[0]).toEqual({ mint: MINT_A, slug: MINT_A, symbol: "AAA", name: "AAA token", image: null, volume24h: 8e6 });
   });
 
-  it("takes half by volume and fills the rest with the deepest pools", () => {
-    // Index 0–9: huge volume, shallow pools; 10–19: little volume, deep pools.
-    const tokens = Array.from({ length: 20 }, (_, index) =>
-      token(mintOf(index), index < 10 ? 1e9 - index : 1e3, { liquidity: index < 10 ? 1e3 : 1e8 + index }),
+  it("names listed tokens as the list does and drops the list's pegged, stablecoin and LST tokens", () => {
+    const listed = new Map<string, WhaleCandidate>([
+      [MINT_A, { ...token(MINT_A, 1), slug: "alpha", symbol: "ALPHA", name: "Alpha", image: "https://coin-images.coingecko.com/a.png" }],
+      [MINT_B, token(MINT_B, 1, {}, "LST")],
+      [MINT_C, token(MINT_C, 1, { price: 1, change24h: 0.01, change7d: 0.02 })],
+      [mintOf(6), token(mintOf(6), 1, {}, "Payments")],
+    ]);
+    const picks = pickFromPools(
+      [pool(5e6, poolToken(MINT_A, "A?")), pool(4e6, poolToken(MINT_B, "BBB")), pool(3e6, poolToken(MINT_C, "CCC")), pool(2e6, poolToken(mintOf(6), "PAY"))],
+      listed,
+      10,
     );
-    const shortlist = whaleShortlist(tokens, 6);
-    expect(shortlist.map((pick) => pick.mint)).toEqual([0, 1, 2, 19, 18, 17].map(mintOf));
+    expect(picks).toEqual([{ mint: MINT_A, slug: "alpha", symbol: "ALPHA", name: "Alpha", image: "https://coin-images.coingecko.com/a.png", volume24h: 5e6 }]);
+  });
+
+  it("keeps the count, highest volume first", () => {
+    const pools = Array.from({ length: 30 }, (_, index) => pool(1_000 + index, poolToken(mintOf(index), `T${index}`)));
+    const picks = pickFromPools(pools, new Map(), 5);
+    expect(picks.map((pick) => pick.mint)).toEqual([29, 28, 27, 26, 25].map(mintOf));
+    expect(pickFromPools(pools, new Map(), 0)).toEqual([]);
   });
 });
 
-describe("pickWhaleTokens", () => {
-  it("ranks the shortlist by on-chain volume, unknown last by pool depth", () => {
-    const shortlist = [
-      token(MINT_A, 9e9, { liquidity: 10 }),
-      token(MINT_B, 1, { liquidity: 20 }),
-      token(MINT_C, 1, { liquidity: 30 }),
-      token(mintOf(4), 1, { liquidity: 40 }),
+describe("isRoutingToken", () => {
+  it("knows the main routing mints and spots stablecoins and staked SOL by price and name", () => {
+    expect(isRoutingToken(USD, 200)).toBe(true);
+    expect(isRoutingToken(poolToken(mintOf(1), "EURx", 1.01, "Euro coin"), 200)).toBe(true);
+    expect(isRoutingToken(poolToken(mintOf(1), "ONE", 1.0, "One token"), 200)).toBe(false);
+    expect(isRoutingToken(poolToken(mintOf(1), "xUSD", 1.4, "Odd dollar"), 200)).toBe(true);
+    expect(isRoutingToken(poolToken(mintOf(1), "bbSOL", 210), 200)).toBe(true);
+    // A "…SOL" meme far from the SOL price, or without a SOL price to compare, is not staked SOL.
+    expect(isRoutingToken(poolToken(mintOf(1), "MOONSOL", 0.0001), 200)).toBe(false);
+    expect(isRoutingToken(poolToken(mintOf(1), "bbSOL", 210), null)).toBe(false);
+    expect(isRoutingToken(poolToken(mintOf(1), "AAA", null), 200)).toBe(false);
+  });
+});
+
+describe("whale schedule", () => {
+  const MIN = 60_000;
+  const NOW = Date.UTC(2026, 11, 15, 12);
+
+  it("reads busy tokens every 10 minutes, warm ones every 20 and quiet ones every hour", () => {
+    expect(whaleInterval(HOT_TRADES)).toBe(WHALE_INTERVAL_MS.hot);
+    expect(whaleInterval(HOT_TRADES - 1)).toBe(WHALE_INTERVAL_MS.warm);
+    expect(whaleInterval(WARM_TRADES)).toBe(WHALE_INTERVAL_MS.warm);
+    expect(whaleInterval(0)).toBe(WHALE_INTERVAL_MS.quiet);
+    expect(whaleInterval(0, true)).toBe(WHALE_INTERVAL_MS.hot);
+  });
+
+  it("takes never-read tokens first, then the most overdue, within the limit", () => {
+    const schedule: WhaleSchedule[] = [
+      { mint: "quiet-fresh", checkedAt: NOW - 30 * MIN, trades24h: 0, watched: false }, // 0.5 of its hour
+      { mint: "quiet-due", checkedAt: NOW - 61 * MIN, trades24h: 0, watched: false },
+      { mint: "hot-due", checkedAt: NOW - 25 * MIN, trades24h: 50, watched: false }, // 2.5 × its 10 minutes
+      { mint: "hot-almost", checkedAt: NOW - 9 * MIN, trades24h: 50, watched: false }, // within the grace
+      { mint: "warm-fresh", checkedAt: NOW - 5 * MIN, trades24h: 4, watched: false },
+      { mint: "new", checkedAt: null, trades24h: 0, watched: false },
+      { mint: "new-2", checkedAt: null, trades24h: 0, watched: false },
     ];
-    const onchain = new Map([
-      [MINT_A, 100],
-      [MINT_B, 5_000],
-    ]);
-    const picks = pickWhaleTokens(shortlist, onchain, 3);
-    expect(picks.map((pick) => pick.mint)).toEqual([MINT_B, MINT_A, mintOf(4)]);
-    // The stored volume is the on-chain one (null when unknown), never the list's.
-    expect(picks.map((pick) => pick.volume24h)).toEqual([5_000, 100, null]);
-    expect(picks[0]).toEqual({ mint: MINT_B, slug: MINT_B.slice(0, 6).toLowerCase(), symbol: "JUP", name: MINT_B, image: null, volume24h: 5_000 });
-    // With no on-chain volume at all the pick is by pool depth.
-    expect(pickWhaleTokens(shortlist, new Map(), 2).map((pick) => pick.mint)).toEqual([mintOf(4), MINT_C]);
+    // hot-almost: (9 + 1.5) / 10 = 1.05 of its interval; quiet-due: (61 + 1.5) / 60 ≈ 1.04.
+    expect(dueWhaleMints(schedule, NOW, 10)).toEqual(["new", "new-2", "hot-due", "hot-almost", "quiet-due"]);
+    expect(dueWhaleMints(schedule, NOW, 3)).toEqual(["new", "new-2", "hot-due"]);
+    expect(dueWhaleMints(schedule, NOW, 0)).toEqual([]);
+    expect(DUE_GRACE_MS).toBeLessThan(5 * MIN);
   });
 });
 

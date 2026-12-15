@@ -1,10 +1,11 @@
 import { isSolanaAddress } from "@/lib/data/coingecko/derive";
-import type { WhaleSide, WhaleTrade } from "@/lib/whales";
+import type { PoolToken, TopPool, WhaleSide, WhaleTrade } from "@/lib/whales";
 
 /**
- * Pure parser for CoinGecko's on-chain trades of one token
+ * Pure parsers for CoinGecko's on-chain answers used by the whale feed: the
+ * pool list it picks tokens from and the trades of one token
  * (/onchain/networks/solana/tokens/{mint}/trades). Invented fixtures only in
- * its tests.
+ * their tests.
  */
 
 /** A Solana transaction signature: 64 bytes in base58. Only these become Solscan links. */
@@ -29,23 +30,69 @@ function address(value: unknown): string | null {
   return typeof value === "string" && isSolanaAddress(value) ? value : null;
 }
 
+const MAX_SYMBOL = 24;
+/** CoinGecko coin ids: lowercase letters, digits and dashes. */
+const COIN_ID = /^[a-z0-9][a-z0-9-]{0,99}$/;
+const MAX_NAME = 80;
+
+function label(value: unknown, max: number): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.replace(/\s+/g, " ").trim();
+  return trimmed === "" ? null : trimmed.slice(0, max);
+}
+
+/** The mint behind a relationship id ("solana_<mint>"), or null. */
+function mintFromId(id: unknown): string | null {
+  if (typeof id !== "string") return null;
+  return address(id.startsWith("solana_") ? id.slice("solana_".length) : id);
+}
+
+function relationship(pool: Record<string, unknown>, name: string): unknown {
+  const relationships = pool.relationships as Record<string, { data?: { id?: unknown } | null } | undefined> | undefined;
+  return relationships?.[name]?.data?.id;
+}
+
 /**
- * 24h trading volume on Solana DEXes by mint, from CoinGecko's on-chain
- * multi-token answer (/onchain/networks/solana/tokens/multi/{mints}:
- * `attributes.address`, `attributes.volume_usd.h24`). Missing or malformed
- * volumes are left out, never read as 0.
+ * Solana pools from CoinGecko's on-chain pool lists (/onchain/pools/megafilter or
+ * /onchain/networks/solana/pools, with include=base_token,quote_token): each pool's 24h volume, liquidity
+ * and its two tokens (mint, symbol, name, logo, USD price). Pools whose tokens cannot be told apart
+ * are left out; a missing or malformed volume or price stays null, never 0.
  */
-export function onchainVolumes(body: unknown): Map<string, number> {
-  const data = (body as { data?: unknown } | null)?.data;
-  const volumes = new Map<string, number>();
-  if (!Array.isArray(data)) return volumes;
-  for (const item of data) {
-    const attributes = (item as { attributes?: Record<string, unknown> } | null)?.attributes;
-    const mint = address(attributes?.address);
-    const volume = toNumber((attributes?.volume_usd as { h24?: unknown } | null | undefined)?.h24);
-    if (mint && volume !== null && volume >= 0) volumes.set(mint, volume);
+export function topPoolsFrom(body: unknown): TopPool[] {
+  const root = body as { data?: unknown; included?: unknown } | null;
+  if (!Array.isArray(root?.data)) return [];
+  const tokens = new Map<string, Record<string, unknown>>();
+  for (const item of Array.isArray(root.included) ? root.included : []) {
+    const resource = item as { id?: unknown; type?: unknown; attributes?: Record<string, unknown> } | null;
+    if (resource?.type === "token" && typeof resource.id === "string" && resource.attributes) tokens.set(resource.id, resource.attributes);
   }
-  return volumes;
+  const side = (id: unknown, price: unknown): PoolToken | null => {
+    const attributes = typeof id === "string" ? tokens.get(id) : undefined;
+    const mint = address(attributes?.address) ?? mintFromId(id);
+    if (!mint) return null;
+    const symbol = label(attributes?.symbol, MAX_SYMBOL) ?? mint.slice(0, 4);
+    return {
+      mint,
+      symbol,
+      name: label(attributes?.name, MAX_NAME) ?? symbol,
+      image: typeof attributes?.image_url === "string" && attributes.image_url.startsWith("https://") ? attributes.image_url : null,
+      priceUsd: positive(price),
+      coinId: typeof attributes?.coingecko_coin_id === "string" && COIN_ID.test(attributes.coingecko_coin_id) ? attributes.coingecko_coin_id : null,
+    };
+  };
+  const pools: TopPool[] = [];
+  for (const item of root.data) {
+    const pool = item as Record<string, unknown> | null;
+    const attributes = pool?.attributes as Record<string, unknown> | undefined;
+    if (!pool || !attributes) continue;
+    const base = side(relationship(pool, "base_token"), attributes.base_token_price_usd);
+    const quote = side(relationship(pool, "quote_token"), attributes.quote_token_price_usd);
+    if (!base || !quote) continue;
+    const volume = toNumber((attributes.volume_usd as { h24?: unknown } | null | undefined)?.h24);
+    const liquidity = toNumber(attributes.reserve_in_usd);
+    pools.push({ volume24h: volume !== null && volume >= 0 ? volume : null, liquidityUsd: liquidity !== null && liquidity >= 0 ? liquidity : null, base, quote });
+  }
+  return pools;
 }
 
 /**

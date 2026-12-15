@@ -1,6 +1,7 @@
 import type { Client } from "@libsql/client";
 import { AUTH_EVENT_KINDS, AUTH_EVENT_RETENTION_MS } from "@/lib/auth/counters";
 import { staleFactsCleanup } from "@/lib/data/facts/store";
+import { staleBudgetCleanup } from "@/lib/data/whales/budget";
 import { staleWhaleCleanup } from "@/lib/data/whales/store";
 import { db } from "@/lib/db/client";
 import { dayKey, ERROR_RETENTION_MS, VIEW_RETENTION_DAYS } from "@/lib/telemetry/store";
@@ -16,8 +17,8 @@ import { dayKey, ERROR_RETENTION_MS, VIEW_RETENTION_DAYS } from "@/lib/telemetry
  * - sign-in limit events older than a day (src/lib/auth/counters.ts);
  * - telemetry: errors not seen for 30 days, view counts older than 180 days;
  * - token facts of coins that left the tracked list 30 days ago;
- * - whale trades older than 3 days, and whale tokens not picked for 3 days
- *   once none of their trades is left.
+ * - whale trades older than 7 days, whale tokens not picked for 7 days once
+ *   none of their trades is left, and whale credit counts older than 7 days.
  *
  * Every delete is bounded (CLEANUP_LIMIT rows per table per run, picked
  * through an index) and all of them go in one write batch: one round trip,
@@ -39,11 +40,12 @@ export interface CleanupCounts {
   tokenFacts: number;
   whaleTrades: number;
   whaleTokens: number;
+  whaleBudget: number;
 }
 
 export async function runCleanup(client: Client, now = Date.now(), limit = CLEANUP_LIMIT): Promise<CleanupCounts> {
   const kinds = AUTH_EVENT_KINDS.map(() => "?").join(", ");
-  const [codes, sessionDevices, sessions, unboundDevices, nonces, authEvents, errors, views, tokenFacts, whaleTrades, whaleTokens] = await client.batch(
+  const [codes, sessionDevices, sessions, unboundDevices, nonces, authEvents, errors, views, tokenFacts, whaleTrades, whaleTokens, whaleBudget] = await client.batch(
     [
       {
         sql: "DELETE FROM email_codes WHERE email IN (SELECT email FROM email_codes WHERE expires_at <= ? ORDER BY expires_at LIMIT ?)",
@@ -88,6 +90,7 @@ export async function runCleanup(client: Client, now = Date.now(), limit = CLEAN
       staleFactsCleanup(now, limit),
       // Trades first, so a token whose last trades go now can go in a later run.
       ...staleWhaleCleanup(now, limit),
+      staleBudgetCleanup(now, limit),
     ],
     "write",
   );
@@ -102,6 +105,7 @@ export async function runCleanup(client: Client, now = Date.now(), limit = CLEAN
     tokenFacts: tokenFacts.rowsAffected,
     whaleTrades: whaleTrades.rowsAffected,
     whaleTokens: whaleTokens.rowsAffected,
+    whaleBudget: whaleBudget.rowsAffected,
   };
 }
 

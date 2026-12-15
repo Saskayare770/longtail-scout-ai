@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { onchainVolumes, whaleTradesFrom } from "@/lib/data/whales/parse";
+import { topPoolsFrom, whaleTradesFrom } from "@/lib/data/whales/parse";
 
 /** Invented fixtures only; never a real API answer. */
 
@@ -107,20 +107,44 @@ describe("whaleTradesFrom", () => {
   });
 });
 
-describe("onchainVolumes", () => {
-  it("reads each mint's 24h DEX volume and leaves out what is missing or malformed", () => {
-    const volumes = onchainVolumes({
+describe("topPoolsFrom", () => {
+  const JUP = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN";
+  const poolOf = (base: string, quote: string, attributes: Record<string, unknown>) => ({
+    id: `solana_${POOL}`,
+    type: "pool",
+    attributes: { base_token_price_usd: "0.5", quote_token_price_usd: "200.1", volume_usd: { h24: "1234.5" }, reserve_in_usd: "250000.5", ...attributes },
+    relationships: { base_token: { data: { id: `solana_${base}`, type: "token" } }, quote_token: { data: { id: `solana_${quote}`, type: "token" } } },
+  });
+
+  it("reads each pool's 24h volume and both tokens, named from the included tokens", () => {
+    const pools = topPoolsFrom({
       data: [
-        { attributes: { address: MINT, volume_usd: { h24: "1234.5" } } },
-        { attributes: { address: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", volume_usd: { h24: null } } },
-        { attributes: { address: "not-a-mint", volume_usd: { h24: "99" } } },
-        { attributes: { address: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", volume_usd: { h24: "-5" } } },
-        { attributes: { address: "So11111111111111111111111111111111111111112" } },
+        poolOf(MINT, WSOL, {}),
+        poolOf(JUP, WSOL, { volume_usd: { h24: null }, base_token_price_usd: "abc", reserve_in_usd: null }),
+        poolOf("not-a-mint", WSOL, {}),
         null,
       ],
+      included: [
+        { id: `solana_${MINT}`, type: "token", attributes: { address: MINT, symbol: "  BONK ", name: "Bonk\n Inu", image_url: "https://assets.coingecko.com/b.png", coingecko_coin_id: "bonk" } },
+        { id: `solana_${WSOL}`, type: "token", attributes: { address: WSOL, symbol: "SOL", name: "Wrapped SOL", image_url: "http://insecure.example/x.png", coingecko_coin_id: "Not An Id" } },
+      ],
     });
-    expect([...volumes]).toEqual([[MINT, 1234.5]]);
-    expect(onchainVolumes(null).size).toBe(0);
-    expect(onchainVolumes({ data: "nope" }).size).toBe(0);
+    expect(pools).toEqual([
+      {
+        volume24h: 1234.5,
+        liquidityUsd: 250000.5,
+        base: { mint: MINT, symbol: "BONK", name: "Bonk Inu", image: "https://assets.coingecko.com/b.png", priceUsd: 0.5, coinId: "bonk" },
+        quote: { mint: WSOL, symbol: "SOL", name: "Wrapped SOL", image: null, priceUsd: 200.1, coinId: null },
+      },
+      // A token missing from `included` is named by its mint; unknown numbers stay null.
+      {
+        volume24h: null,
+        liquidityUsd: null,
+        base: { mint: JUP, symbol: "JUPy", name: "JUPy", image: null, priceUsd: null, coinId: null },
+        quote: { mint: WSOL, symbol: "SOL", name: "Wrapped SOL", image: null, priceUsd: 200.1, coinId: null },
+      },
+    ]);
+    expect(topPoolsFrom(null)).toEqual([]);
+    expect(topPoolsFrom({ data: "nope" })).toEqual([]);
   });
 });

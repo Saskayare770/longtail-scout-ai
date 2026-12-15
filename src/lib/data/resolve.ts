@@ -73,16 +73,17 @@ export async function liveTrackedCoins(): Promise<TrackedCoin[] | null> {
 }
 
 /**
- * The live list's tokens for the whale refresh's pick (it keeps the most
- * traded): the list this process built last when it is recent, else a build.
- * Null without a live key or when the list cannot be built.
+ * The live list's tokens for the whale refresh's pick, which only uses them
+ * to name tokens and leave out stablecoins and staked SOL: the list this
+ * process built last when it is recent, never a build (about 0.7 s of
+ * billed CPU every 15 minutes for names the pool list also gives). Null
+ * without a live key or a recent list.
  */
 export async function liveWhaleCandidates(): Promise<WhaleCandidate[] | null> {
   const client = getLiveClient();
   if (!client) return null;
   try {
-    const provider = getLiveProvider(client);
-    return provider.peekTokens() ?? (await provider.getTokens());
+    return getLiveProvider(client).peekTokens();
   } catch {
     return null;
   }

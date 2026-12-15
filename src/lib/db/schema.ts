@@ -17,13 +17,13 @@ import { TELEMETRY_STATEMENTS } from "@/lib/telemetry/schema";
  * statement runs in one write batch. Bump SCHEMA_VERSION whenever a statement
  * here or in a feature module's schema (alerts, telemetry, token facts, whales)
  * changes. Version 2 (2026-12-12): token_facts. Version 3 (2026-12-15):
- * whale_tokens and whale_trades.
+ * whale_tokens and whale_trades. Version 4 (2026-12-15): whale_budget.
  *
  * Cleanups (expired codes, sessions, nonces, old counters, telemetry
  * retention) never run here: see src/lib/db/cleanup.ts, called by the
  * scheduled alert run.
  */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 const CORE_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS users (

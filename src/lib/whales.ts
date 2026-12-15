@@ -14,8 +14,8 @@ import type { DataSourceId, Token } from "@/lib/types";
 
 /** Smallest trade kept and asked for (USD). */
 export const WHALE_MIN_USD = 10_000;
-/** How many tokens the feed follows (the most traded by 24h volume). */
-export const WHALE_TOKEN_COUNT = 16;
+/** How many tokens the feed follows (the most traded on Solana's exchanges by 24h volume). */
+export const WHALE_TOKEN_COUNT = 40;
 /** The feed's minimum trade sizes (USD); the default is the second. */
 export const WHALE_MIN_OPTIONS = [10_000, 50_000, 100_000, 500_000] as const;
 export const DEFAULT_WHALE_MIN = 50_000;
@@ -134,8 +134,26 @@ export interface WhalePick extends WhaleToken {
   volume24h: number | null;
 }
 
-/** How many tokens the pick asks on-chain volume for (one call). */
-export const WHALE_SHORTLIST_SIZE = 50;
+/** One side of a Solana pool, as the on-chain pool list names it. */
+export interface PoolToken {
+  mint: string;
+  symbol: string;
+  name: string;
+  /** Logo URL as the source gives it (filtered to allowed hosts when stored), or null. */
+  image: string | null;
+  priceUsd: number | null;
+  /** The CoinGecko coin id when CoinGecko lists the token, else null. */
+  coinId: string | null;
+}
+
+/** A Solana pool from the on-chain pool list sorted by 24h volume. */
+export interface TopPool {
+  volume24h: number | null;
+  /** The pool's liquidity (reserve, USD), or null when unknown. */
+  liquidityUsd: number | null;
+  base: PoolToken;
+  quote: PoolToken;
+}
 
 /**
  * Sectors left out: stablecoins ("Payments": a large trade is a currency swap) and liquid staking tokens
@@ -143,55 +161,130 @@ export const WHALE_SHORTLIST_SIZE = 50;
  */
 const SKIPPED_SECTORS: ReadonlySet<Token["sector"]> = new Set<Token["sector"]>(["Payments", "LST"]);
 
-function byNumber(pick: (token: WhaleCandidate) => number | null) {
-  return (a: WhaleCandidate, b: WhaleCandidate) => (pick(b) ?? 0) - (pick(a) ?? 0) || a.mint.localeCompare(b.mint);
+/** Quote and routing assets never followed: wrapped SOL, the main stablecoins and the largest staked-SOL tokens. */
+export const WHALE_SKIPPED_MINTS: ReadonlySet<string> = new Set([
+  WRAPPED_SOL_MINT,
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
+  "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", // PYUSD
+  "USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA", // USDS
+  "HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr", // EURC
+  "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So", // mSOL
+  "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", // JitoSOL
+  "bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1", // bSOL
+  "jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v", // JupSOL
+  "5oVNBeEEQvYi1cX3ir8Dx5n1P7pdxydbGF2X4TxVusJm", // INF
+]);
+
+const STABLE_NAME = /usd|eur|gbp|\bdai\b|stable/i;
+
+/**
+ * Pools that count for the pick: at least this much liquidity, and 24h volume at most MAX_POOL_TURNOVER times
+ * it. On 2026-12-15 most of Solana's 40 busiest pools by volume were copies of a few new tokens with about $0
+ * of liquidity and ~2,000 bot wallets each ($7–32M of volume); real pools had $150K–$14M.
+ */
+export const MIN_POOL_LIQUIDITY_USD = 100_000;
+export const MAX_POOL_TURNOVER = 100;
+
+/** Whether a pool's volume can be believed: enough liquidity for its trading. */
+export function isTradablePool(pool: Pick<TopPool, "volume24h" | "liquidityUsd">): boolean {
+  const { volume24h, liquidityUsd } = pool;
+  if (volume24h === null || !(volume24h > 0) || liquidityUsd === null || liquidityUsd < MIN_POOL_LIQUIDITY_USD) return false;
+  return volume24h <= MAX_POOL_TURNOVER * liquidityUsd;
 }
 
 /**
- * The tokens worth asking on-chain volume for: half the most traded (24h volume, which for coins listed on
- * exchanges counts every market and chain) and the rest with the deepest Solana pools, so a bridged coin with
- * a large global volume but little Solana trading does not crowd out Solana's own tokens before the on-chain
- * volume decides. Only real Solana mints with known volume and liquidity; wrapped SOL, pegged tokens and the
- * SKIPPED_SECTORS are left out.
+ * Whether a pool token is a stablecoin or staked SOL the list does not know: a known routing mint, "USD" in
+ * the symbol, a token priced within 3% of $1 whose name says it is a currency, or a "…SOL" token priced like
+ * SOL (0.95–2× the SOL price seen in the same pools).
  */
-export function whaleShortlist(tokens: readonly WhaleCandidate[], size: number = WHALE_SHORTLIST_SIZE): WhaleCandidate[] {
-  const seen = new Set<string>();
-  const eligible = tokens.filter((token) => {
-    if (!isAddress(token.mint) || token.mint === WRAPPED_SOL_MINT || seen.has(token.mint) || SKIPPED_SECTORS.has(token.sector)) return false;
-    const { volume24h, liquidity } = token.metrics;
-    if (volume24h === null || !(volume24h > 0) || liquidity === null || !(liquidity > 0) || isPegged(token)) return false;
-    seen.add(token.mint);
-    return true;
-  });
-  const chosen = new Map<string, WhaleCandidate>();
-  for (const token of [...eligible].sort(byNumber((token) => token.metrics.volume24h)).slice(0, Math.ceil(size / 2))) chosen.set(token.mint, token);
-  for (const token of [...eligible].sort(byNumber((token) => token.metrics.liquidity))) {
-    if (chosen.size >= size) break;
-    chosen.set(token.mint, token);
-  }
-  return [...chosen.values()];
+export function isRoutingToken(token: PoolToken, solPrice: number | null): boolean {
+  if (WHALE_SKIPPED_MINTS.has(token.mint) || /usd/i.test(token.symbol)) return true;
+  const price = token.priceUsd;
+  if (price === null) return false;
+  if (price > 0.97 && price < 1.03 && (STABLE_NAME.test(token.symbol) || STABLE_NAME.test(token.name))) return true;
+  const symbol = token.symbol.trim().toUpperCase();
+  return solPrice !== null && symbol !== "SOL" && symbol.endsWith("SOL") && price >= 0.95 * solPrice && price <= 2 * solPrice;
 }
 
 /**
- * The tokens the feed follows: the `count` of the shortlist with the most 24h trading on Solana DEXes
- * (`onchainVolume`, by mint). Tokens without a known on-chain volume come after, deepest pool first; with no
- * on-chain volume at all the pick is by pool depth alone.
+ * The tokens the feed follows: the `count` with the most 24h volume across the given Solana pools (a pool's
+ * volume counts for each side that is not a quote or routing asset; pools failing isTradablePool count for nothing).
+ * Only tokens CoinGecko lists (a coin id, or on the live list) are followed: on 2026-12-15 the busiest pools held
+ * unlisted copies ("UGR" four times) and "USD" tokens with no real liquidity and trillion-dollar FDVs. A token on
+ * the live list (`known`, by mint) is left out when its sector is skipped or it is pegged, and is named as the
+ * list names it (token page slug, logo); any other token is named as the pool list names it, with its mint as the slug.
  */
-export function pickWhaleTokens(
-  shortlist: readonly WhaleCandidate[],
-  onchainVolume: ReadonlyMap<string, number>,
+export function pickFromPools(
+  pools: readonly TopPool[],
+  known: ReadonlyMap<string, WhaleCandidate> = new Map(),
   count: number = WHALE_TOKEN_COUNT,
 ): WhalePick[] {
-  const volumeOf = (token: WhaleCandidate) => onchainVolume.get(token.mint) ?? null;
-  return [...shortlist]
-    .sort((a, b) => {
-      const va = volumeOf(a);
-      const vb = volumeOf(b);
-      if ((va === null) !== (vb === null)) return va === null ? 1 : -1;
-      return (vb ?? 0) - (va ?? 0) || (b.metrics.liquidity ?? 0) - (a.metrics.liquidity ?? 0) || a.mint.localeCompare(b.mint);
-    })
+  const sol = pools.flatMap((pool) => [pool.base, pool.quote]).find((token) => token.mint === WRAPPED_SOL_MINT && token.priceUsd !== null);
+  const solPrice = sol?.priceUsd ?? null;
+  const skipped = (token: PoolToken): boolean => {
+    if (!isAddress(token.mint) || WHALE_SKIPPED_MINTS.has(token.mint)) return true;
+    const listed = known.get(token.mint);
+    return listed ? SKIPPED_SECTORS.has(listed.sector) || isPegged(listed) : token.coinId === null || isRoutingToken(token, solPrice);
+  };
+  const totals = new Map<string, { token: PoolToken; volume: number }>();
+  for (const pool of pools) {
+    if (!isTradablePool(pool) || pool.volume24h === null) continue;
+    const sides = pool.base.mint === pool.quote.mint ? [pool.base] : [pool.base, pool.quote];
+    for (const token of sides) {
+      if (skipped(token)) continue;
+      const entry = totals.get(token.mint);
+      if (entry) entry.volume += pool.volume24h;
+      else totals.set(token.mint, { token, volume: pool.volume24h });
+    }
+  }
+  return [...totals.values()]
+    .sort((a, b) => b.volume - a.volume || a.token.mint.localeCompare(b.token.mint))
     .slice(0, Math.max(0, count))
-    .map((token) => ({ mint: token.mint, slug: token.slug, symbol: token.symbol, name: token.name, image: token.image, volume24h: volumeOf(token) }));
+    .map(({ token, volume }) => {
+      const listed = known.get(token.mint);
+      return listed
+        ? { mint: token.mint, slug: listed.slug, symbol: listed.symbol, name: listed.name, image: listed.image, volume24h: volume }
+        : { mint: token.mint, slug: token.mint, symbol: token.symbol, name: token.name, image: token.image, volume24h: volume };
+    });
+}
+
+const MINUTE_MS = 60_000;
+
+/** How often a followed token's trades are read: busy tokens (and, later, tokens someone gets alerts for) most often. */
+export const WHALE_INTERVAL_MS = { hot: 10 * MINUTE_MS, warm: 20 * MINUTE_MS, quiet: 60 * MINUTE_MS } as const;
+/** Whale trades in the last 24 hours that make a token hot or warm. */
+export const HOT_TRADES = 12;
+export const WARM_TRADES = 3;
+/** Runs come every ~5 minutes: a token due within this much of a run is read in it, not left for the next. */
+export const DUE_GRACE_MS = 90_000;
+
+export function whaleInterval(trades24h: number, watched = false): number {
+  if (watched || trades24h >= HOT_TRADES) return WHALE_INTERVAL_MS.hot;
+  return trades24h >= WARM_TRADES ? WHALE_INTERVAL_MS.warm : WHALE_INTERVAL_MS.quiet;
+}
+
+/** A followed token's reading state. */
+export interface WhaleSchedule {
+  mint: string;
+  /** When its trades were last read (epoch ms), or null when never. */
+  checkedAt: number | null;
+  /** Its stored whale trades of the last 24 hours. */
+  trades24h: number;
+  watched: boolean;
+}
+
+/** The tokens to read now: never read first, then the most overdue for their interval (at most `limit`). */
+export function dueWhaleMints(tokens: readonly WhaleSchedule[], now: number, limit: number): string[] {
+  return tokens
+    .map((token) => ({
+      mint: token.mint,
+      overdue: token.checkedAt === null ? Infinity : (now - token.checkedAt + DUE_GRACE_MS) / whaleInterval(token.trades24h, token.watched),
+    }))
+    .filter((token) => token.overdue >= 1)
+    .sort((a, b) => (a.overdue === b.overdue ? 0 : b.overdue - a.overdue) || a.mint.localeCompare(b.mint))
+    .slice(0, Math.max(0, limit))
+    .map((token) => token.mint);
 }
 
 /** Net whale flow (buys minus sells, USD). */

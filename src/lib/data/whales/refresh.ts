@@ -4,47 +4,59 @@ import { CoinGeckoError, createCoinGeckoClient, type CoinGeckoClient } from "@/l
 import { isSolanaAddress } from "@/lib/data/coingecko/derive";
 import { coinGeckoPausedFor, guardClient } from "@/lib/data/coingecko/guard";
 import { runJobs, withinMs, type Job } from "@/lib/data/scheduled-jobs";
-import { onchainVolumes, whaleTradesFrom } from "@/lib/data/whales/parse";
+import { returnWhaleCredits, takeWhaleCredits } from "@/lib/data/whales/budget";
+import { topPoolsFrom, whaleTradesFrom } from "@/lib/data/whales/parse";
 import {
   acquireWhaleLease,
-  dueWhaleTokens,
   lastPickedAt,
   markWhaleChecked,
   releaseWhaleLease,
   saveWhaleTrades,
   syncWhaleTokens,
+  whaleSchedule,
 } from "@/lib/data/whales/store";
 import { db } from "@/lib/db/client";
-import { pickWhaleTokens, WHALE_MIN_USD, WHALE_TOKEN_COUNT, whaleShortlist, type WhaleCandidate } from "@/lib/whales";
+import { DUE_GRACE_MS, dueWhaleMints, MIN_POOL_LIQUIDITY_USD, pickFromPools, WHALE_MIN_USD, WHALE_TOKEN_COUNT, type TopPool, type WhaleCandidate } from "@/lib/whales";
 
 /**
  * Keeps the whale feed filled, from the scheduled run (the 5-minute cron, or
  * the in-process timer of a long-running server):
  *
  * - every PICK_EVERY_MS, picks the WHALE_TOKEN_COUNT tokens with the most
- *   trading on Solana DEXes: a shortlist of the live list (src/lib/whales.ts:
- *   whaleShortlist) and one call for its on-chain 24h volume
- *   (/onchain/networks/solana/tokens/multi/{mints}, uncached; pickWhaleTokens);
- * - each run reads the trades of CALLS_PER_RUN followed tokens, the longest unread
- *   first: /onchain/networks/solana/tokens/{mint}/trades with trades of at
- *   least WHALE_MIN_USD, uncached (each call must see the newest trades).
- *   8 a run every 5 minutes covers 16 tokens every 10 minutes: about 69k
- *   calls a month, plus 4 pick calls a day.
+ *   24h volume in the Solana pools with the most trading (PICK_PAGES pages of
+ *   /onchain/pools/megafilter: Solana, at least MIN_POOL_LIQUIDITY_USD of
+ *   liquidity, tokens listed on CoinGecko, sorted by 24h volume, uncached; pickFromPools in
+ *   src/lib/whales.ts leaves out quote, stable and staked-SOL tokens and
+ *   pools whose volume their liquidity cannot carry). The plain pool list
+ *   was dominated by bot-traded copies with no liquidity. A token stays followed for WHALE_KEEP_MS after the last pick
+ *   that chose it. The live list, when this process has a recent one, only
+ *   names tokens and leaves out its stablecoin and LST sectors (no build);
+ * - each run reads the trades of up to CALLS_PER_RUN followed tokens, the
+ *   most overdue first (busy tokens every 10 minutes, quieter ones every 20
+ *   or 60: whaleInterval): /onchain/networks/solana/tokens/{mint}/trades with
+ *   trades of at least WHALE_MIN_USD, uncached (each call must see the
+ *   newest trades).
  *
- * Every call has no retry and stays inside the run's time budget; a refused
- * key or rate limit ends the run (and pauses every CoinGecko caller through
- * the shared guard). One run at a time across instances (database lease).
- * Never throws.
+ * Every call is counted against the daily credit caps in ./budget.ts first
+ * (owner decision 2026-12-15: about 110k a month for whales, no paid
+ * upgrade); a capped kind waits for the next UTC day. Every call has no
+ * retry and stays inside the run's time budget; a refused key or rate limit
+ * ends the run (and pauses every CoinGecko caller through the shared guard).
+ * One run at a time across instances (database lease). Never throws.
  */
 
 export const WHALE_BUDGET_MS = 20_000;
 export const CALLS_PER_RUN = 8;
-export const PICK_EVERY_MS = 6 * 3_600_000;
+export const PICK_EVERY_MS = 15 * 60_000;
+/** Pool list pages per pick (20 pools a page). */
+export const PICK_PAGES = 3;
+/** The pool list the pick reads. */
+export const PICK_PATH = "/onchain/pools/megafilter";
 export const CONCURRENCY = 4;
 const CALL_TIMEOUT_MS = 8_000;
-/** The pick's one on-chain volume call covers up to 50 tokens. */
-const PICK_TIMEOUT_MS = 15_000;
 const LEASE_MARGIN_MS = 45_000;
+/** The live list only names tokens: never wait long for it. */
+const LIST_WAIT_MS = 2_000;
 /** Runs start at most this often, whoever calls (the cron, a second caller, the daily backup). */
 export const RUN_SPACING_MS = 4.5 * 60_000;
 /** Errors that end the run: the key or the plan is refused, or CoinGecko asked us to slow down. */
@@ -59,20 +71,22 @@ export interface WhaleRunSummary {
   checked: number;
   saved: number;
   failed: number;
+  /** True when a daily credit cap held back calls this run. */
+  capped: boolean;
   skipped: WhaleRunSkip | null;
 }
 
 export interface WhaleRunDeps {
   client?: Client;
   coingecko?: CoinGeckoClient | null;
-  /** The live list's tokens, or null when it is not available. */
+  /** The live list's tokens when this process has a recent one (never a build), or null. */
   candidates?: () => Promise<WhaleCandidate[] | null>;
   budgetMs?: number;
   clock?: () => number;
   env?: Record<string, string | undefined>;
 }
 
-const EMPTY: WhaleRunSummary = { picked: 0, checked: 0, saved: 0, failed: 0, skipped: null };
+const EMPTY: WhaleRunSummary = { picked: 0, checked: 0, saved: 0, failed: 0, capped: false, skipped: null };
 
 function whaleCoinGecko(env: Record<string, string | undefined>): CoinGeckoClient | null {
   const apiKey = env.COINGECKO_API_KEY?.trim();
@@ -103,32 +117,56 @@ export async function runWhaleRefresh(now: number = Date.now(), deps: WhaleRunDe
   const summary: WhaleRunSummary = { ...EMPTY };
   try {
     const picked = await lastPickedAt(client);
-    if (deps.candidates && (picked === null || now - picked >= PICK_EVERY_MS)) {
-      const candidates = await withinMs(deps.candidates(), budgetMs / 2);
-      // An empty or missing list (outage, cold start) keeps the last pick: try again next run.
-      const shortlist = candidates ? whaleShortlist(candidates) : [];
-      if (shortlist.length > 0) {
-        try {
-          // The list's 24h volume counts every exchange and chain; the pick follows trading on Solana DEXes.
-          const answer = await coingecko.get<unknown>(`/onchain/networks/solana/tokens/multi/${shortlist.map((token) => token.mint).join(",")}`, undefined, {
-            revalidateSeconds: 0,
-            timeoutMs: PICK_TIMEOUT_MS,
-            deadline,
-            maxRetries: 0,
-          });
-          const picks = pickWhaleTokens(shortlist, onchainVolumes(answer.data), WHALE_TOKEN_COUNT);
-          if (picks.length > 0) summary.picked = await syncWhaleTokens(client, picks, now);
-        } catch (error) {
-          if (!(error instanceof CoinGeckoError)) throw error;
-          // No pick this run (the old one stays and is read below); a refused key or rate limit ends the run.
+    if (picked === null || now - picked >= PICK_EVERY_MS - DUE_GRACE_MS) {
+      const credits = await takeWhaleCredits(client, "pick", PICK_PAGES, now);
+      if (credits.granted < PICK_PAGES) {
+        // Today's pick credits are spent: keep the last pick until the next UTC day.
+        await returnWhaleCredits(client, "pick", credits.granted, credits.day);
+        summary.capped = true;
+      } else {
+        const pages = await Promise.allSettled(
+          Array.from({ length: PICK_PAGES }, (_, index) =>
+            coingecko.get<unknown>(
+              PICK_PATH,
+              {
+                networks: "solana",
+                sort: "h24_volume_usd_desc",
+                reserve_in_usd_min: MIN_POOL_LIQUIDITY_USD,
+                checks: "on_coingecko",
+                include: "base_token,quote_token",
+                page: index + 1,
+              },
+              { revalidateSeconds: 0, timeoutMs: CALL_TIMEOUT_MS, deadline, maxRetries: 0 },
+            ),
+          ),
+        );
+        const pools: TopPool[] = [];
+        let stop = false;
+        for (const page of pages) {
+          if (page.status === "fulfilled") {
+            pools.push(...topPoolsFrom(page.value.data));
+            continue;
+          }
+          if (!(page.reason instanceof CoinGeckoError)) throw page.reason;
           summary.failed += 1;
-          if (STOPPING.has(error.kind)) return summary;
+          if (STOPPING.has(page.reason.kind)) stop = true;
         }
+        // A refused key or rate limit ends the run; the last pick stays.
+        if (stop) return summary;
+        const listed = deps.candidates ? await withinMs(deps.candidates(), LIST_WAIT_MS) : null;
+        const picks = pickFromPools(pools, new Map((listed ?? []).map((token) => [token.mint, token])), WHALE_TOKEN_COUNT);
+        // No answer (or nothing worth following) keeps the last pick: try again next run.
+        if (picks.length > 0) summary.picked = await syncWhaleTokens(client, picks, now);
       }
     }
 
-    const due = (await dueWhaleTokens(client, CALLS_PER_RUN)).filter(isSolanaAddress);
-    const jobs: Job[] = due.map((mint) => async () => {
+    const due = dueWhaleMints(await whaleSchedule(client, now), now, CALLS_PER_RUN).filter(isSolanaAddress);
+    const credits = due.length > 0 ? await takeWhaleCredits(client, "trades", due.length, now) : null;
+    const granted = credits?.granted ?? 0;
+    if (granted < due.length) summary.capped = true;
+    let attempted = 0;
+    const jobs: Job[] = due.slice(0, granted).map((mint) => async () => {
+      attempted += 1;
       try {
         const answer = await coingecko.get<unknown>(
           `/onchain/networks/solana/tokens/${mint}/trades`,
@@ -152,6 +190,9 @@ export async function runWhaleRefresh(now: number = Date.now(), deps: WhaleRunDe
     const ran = await runJobs(jobs, deadline, clock, CONCURRENCY);
     summary.failed += ran.failed;
     if (ran.failed > 0) console.warn(`[whales] ${ran.failed} trade call(s) failed; those tokens are read again next run`);
+    // Credits for calls that never started (deadline, a stop) go back to the day they were taken from.
+    if (credits && granted > attempted) await returnWhaleCredits(client, "trades", granted - attempted, credits.day);
+    if (summary.capped) console.warn("[whales] daily credit cap reached; some whale calls wait for the next UTC day");
     return summary;
   } catch (error) {
     console.warn("[whales] whale refresh failed:", messageOf(error));

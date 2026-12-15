@@ -1,12 +1,14 @@
 import type { Client, InStatement } from "@libsql/client";
 import { safeImageUrl } from "@/lib/data/coingecko/images";
 import {
+  WHALE_TOKEN_COUNT,
   WHALE_WINDOW_HOURS,
   type WhaleFeed,
   type WhaleFeedTrade,
   type WhaleFlow,
   type WhalePick,
   type WhaleQuery,
+  type WhaleSchedule,
   type WhaleSide,
   type WhaleToken,
   type WhaleTrade,
@@ -20,7 +22,12 @@ import {
 const HOUR_MS = 3_600_000;
 
 /** Trades, and tokens no longer picked, are deleted after this (src/lib/db/cleanup.ts). */
-export const WHALE_RETENTION_MS = 72 * HOUR_MS;
+export const WHALE_RETENTION_MS = 7 * 24 * HOUR_MS;
+/**
+ * A token stays followed this long after the last pick that chose it, so a coin that drops out of the
+ * top pools for a while is not dropped at once (and the followed set fills up to WHALE_TOKEN_COUNT).
+ */
+export const WHALE_KEEP_MS = 3 * HOUR_MS;
 /** The feed's window. */
 export const WHALE_WINDOW_MS = WHALE_WINDOW_HOURS * HOUR_MS;
 
@@ -66,16 +73,54 @@ export async function lastPickedAt(client: Client): Promise<number | null> {
   return num((result.rows[0] as unknown as { value?: unknown } | undefined)?.value);
 }
 
-/** The current picks whose trades are due: never read first, then the longest ago. */
-export async function dueWhaleTokens(client: Client, limit: number): Promise<string[]> {
-  const result = await client.execute({
-    sql: `SELECT mint FROM whale_tokens
-          WHERE picked_at = (SELECT CAST(value AS INTEGER) FROM app_secrets WHERE name = ?)
-          ORDER BY checked_at IS NOT NULL, checked_at, mint
-          LIMIT ?`,
-    args: [PICKED_NAME, limit],
-  });
-  return (result.rows as unknown as Array<{ mint: unknown }>).map((row) => String(row.mint));
+interface PickRow {
+  mint: string;
+  pickedAt: number;
+  volume: number | null;
+}
+
+/**
+ * The followed tokens: those picked within WHALE_KEEP_MS of the newest pick (`latest`), the newest pick's
+ * first, then by the volume they were picked with, at most `count`.
+ */
+export function followedMints(rows: readonly PickRow[], latest: number | null, count: number = WHALE_TOKEN_COUNT): Set<string> {
+  if (latest === null) return new Set();
+  return new Set(
+    rows
+      .filter((row) => row.pickedAt >= latest - WHALE_KEEP_MS)
+      .sort((a, b) => Number(b.pickedAt === latest) - Number(a.pickedAt === latest) || (b.volume ?? -1) - (a.volume ?? -1) || a.mint.localeCompare(b.mint))
+      .slice(0, Math.max(0, count))
+      .map((row) => row.mint),
+  );
+}
+
+/** Each followed token's reading state: when it was last read and its whale trades of the last 24 hours. One read round trip. */
+export async function whaleSchedule(client: Client, now: number): Promise<WhaleSchedule[]> {
+  const [picked, rows] = await client.batch(
+    [
+      { sql: "SELECT value FROM app_secrets WHERE name = ?", args: [PICKED_NAME] },
+      {
+        sql: `SELECT t.mint, t.picked_at, t.volume_24h, t.checked_at,
+                (SELECT COUNT(*) FROM whale_trades w WHERE w.mint = t.mint AND w.at >= ?) AS trades
+              FROM whale_tokens t
+              WHERE t.picked_at >= (SELECT CAST(value AS INTEGER) FROM app_secrets WHERE name = ?) - ?`,
+        args: [now - WHALE_WINDOW_MS, PICKED_NAME, WHALE_KEEP_MS],
+      },
+    ],
+    "read",
+  );
+  const latest = num((picked.rows[0] as unknown as { value?: unknown } | undefined)?.value);
+  const records = (rows.rows as unknown as Array<Record<string, unknown>>).map((row) => ({
+    mint: String(row.mint),
+    pickedAt: num(row.picked_at) ?? 0,
+    volume: num(row.volume_24h),
+    checkedAt: num(row.checked_at),
+    trades: num(row.trades) ?? 0,
+  }));
+  const followed = followedMints(records, latest);
+  return records
+    .filter((row) => followed.has(row.mint))
+    .map((row) => ({ mint: row.mint, checkedAt: row.checkedAt, trades24h: row.trades, watched: false }));
 }
 
 /**
@@ -173,7 +218,12 @@ export async function readWhaleFeed(client: Client, query: WhaleQuery, now: numb
 
   const pickedAt = num((picked.rows[0] as unknown as { value?: unknown } | undefined)?.value);
   const used = new Set([...trades.map((trade) => trade.mint), ...flows.keys()]);
-  const rows = (tokenRows.rows as unknown as Array<Record<string, unknown>>)
+  const records = tokenRows.rows as unknown as Array<Record<string, unknown>>;
+  const followed = followedMints(
+    records.map((row) => ({ mint: String(row.mint), pickedAt: num(row.picked_at) ?? 0, volume: num(row.volume_24h) })),
+    pickedAt,
+  );
+  const rows = records
     .map((row) => ({
       token: {
         mint: String(row.mint),
@@ -182,7 +232,7 @@ export async function readWhaleFeed(client: Client, query: WhaleQuery, now: numb
         name: String(row.name),
         image: text(row.image),
       } satisfies WhaleToken,
-      current: pickedAt !== null && num(row.picked_at) === pickedAt,
+      current: followed.has(String(row.mint)),
       volume: num(row.volume_24h) ?? 0,
       checkedAt: num(row.checked_at),
     }))
