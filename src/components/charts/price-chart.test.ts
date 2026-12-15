@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeSeries, hourlyAxisLabels, isoDayLabel, priceAxis } from "@/components/charts/price-chart";
+import { chartValueRange, describeSeries, drawableLevels, hourlyAxisLabels, isoDayLabel, priceAxis, type PriceLevel } from "@/components/charts/price-chart";
 
 /** Hourly "YYYY-MM-DDTHH:MM" points from a UTC start, one per hour. */
 function hourly(startIso: string, count: number): string[] {
@@ -136,5 +136,34 @@ describe("describeSeries", () => {
     expect(describeSeries("SOL price, 7 days", [], usd)).toBe("SOL price, 7 days: no data available");
     expect(describeSeries("SOL price, 7 days", [Number.NaN], usd)).toBe("SOL price, 7 days: no data available");
     expect(describeSeries("SOL price, 24 hours", [72.5], usd)).toBe("SOL price, 24 hours: $72.50, a single data point");
+  });
+});
+
+describe("price levels", () => {
+  const level = (valueUsd: number, tone: PriceLevel["tone"] = "danger"): PriceLevel => ({
+    valueUsd,
+    tone,
+    label: `Liq. ${valueUsd}`,
+    description: `estimated liquidation price ${valueUsd}`,
+  });
+
+  it("widens the value range to a level outside the price history", () => {
+    expect(chartValueRange([58, 60, 62], [level(31), level(60, "muted")])).toEqual([31, 62]);
+    expect(chartValueRange([58, 60, 62], [level(120)])).toEqual([58, 120]);
+    // The axis then ticks round numbers across the whole range, so the line is on the chart.
+    const [low, high] = chartValueRange([58, 60, 62], [level(31)])!;
+    const axis = priceAxis(low, high, "USD")!;
+    expect(axis.domain[0]).toBeLessThanOrEqual(31);
+    expect(axis.domain[1]).toBeGreaterThanOrEqual(62);
+  });
+
+  it("keeps the series range without levels", () => {
+    expect(chartValueRange([58, Number.NaN, 62])).toEqual([58, 62]);
+    expect(chartValueRange([], [])).toBeNull();
+  });
+
+  it("draws only positive, finite levels", () => {
+    expect(drawableLevels([level(0), level(-1), level(Number.NaN), level(5)]).map((item) => item.valueUsd)).toEqual([5]);
+    expect(chartValueRange([58, 62], [level(Number.NaN), level(0)])).toEqual([58, 62]);
   });
 });

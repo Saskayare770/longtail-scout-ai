@@ -28,3 +28,32 @@ describe("PriceChart", () => {
     expect(html).toContain("a single data point");
   });
 });
+
+describe("PriceChart levels", () => {
+  const series: MarketPoint[] = [
+    { date: "2026-12-08", marketCap: 58, volume: null },
+    { date: "2026-12-09", marketCap: 60, volume: null },
+  ];
+
+  it("names each level in the text alternative", () => {
+    const html = renderToStaticMarkup(
+      <PreferencesProvider>
+        <PriceChart
+          data={series}
+          label="SOL price, 30 days"
+          levels={[
+            { valueUsd: 54.3, tone: "danger", label: "Liq. $54.30", description: "estimated liquidation price $54.30 (long, 10×)" },
+            { valueUsd: 60, tone: "muted", label: "Entry $60.00", description: "entry $60.00" },
+          ]}
+        />
+      </PreferencesProvider>,
+    );
+    expect(html).toContain(
+      'aria-label="SOL price, 30 days: from $58.00 to $60.00, low $58.00, high $60.00; estimated liquidation price $54.30 (long, 10×); entry $60.00"',
+    );
+  });
+
+  it("says nothing about levels when there are none", () => {
+    expect(renderChart(series)).toContain('aria-label="NEW price, 30 days: from $58.00 to $60.00, low $58.00, high $60.00"');
+  });
+});

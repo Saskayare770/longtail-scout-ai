@@ -15,6 +15,7 @@ import { MintLine } from "@/components/market/token-identity";
 import { tokenizedAsset, tokenMarketCapNote, TOKENIZED_KIND_LABEL } from "@/lib/identity";
 import { useTokenList } from "@/components/providers/token-list";
 import { OnchainCard } from "@/components/market/onchain-card";
+import { LiquidationCalculator, liquidationLevels, useLiquidationCalc } from "@/components/market/liquidation-calculator";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { useWatchlist } from "@/components/providers/watchlist-provider";
@@ -129,6 +130,8 @@ export function TokenDetailClient({
   });
   const [nowMs] = useState(() => Date.now());
   const tabsId = useId();
+  const liquidation = useLiquidationCalc();
+  const liquidationPanelId = `${tabsId}liquidation`;
   const tabId = (value: Tab) => `${tabsId}tab-${value}`;
   const panelId = `${tabsId}panel`;
 
@@ -314,8 +317,16 @@ export function TokenDetailClient({
                 currency={preferences.currency}
                 height={252}
                 label={`${token.symbol} price${token.source === "mock" ? " (simulated)" : ""}, ${WINDOW_TEXT[granularity]}`}
+                levels={liquidationLevels(liquidation, token.metrics.price, preferences.currency)}
               />
             </div>
+            <LiquidationCalculator
+              calc={liquidation}
+              priceUsd={token.metrics.price}
+              currency={preferences.currency}
+              symbol={token.symbol}
+              panelId={liquidationPanelId}
+            />
             <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 border-t border-line px-3.5 py-2.5 sm:grid-cols-4">
               {metrics.slice(0, 4).map((metric) => (
                 <div key={metric.label}>

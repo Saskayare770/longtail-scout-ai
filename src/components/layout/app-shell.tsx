@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { backFallback, NAV_ALL } from "@/components/layout/nav-config";
-import { Sidebar } from "@/components/layout/sidebar";
+import { Logo, Sidebar } from "@/components/layout/sidebar";
 import { BottomNav, BOTTOM_NAV_SPACE } from "@/components/layout/bottom-nav";
 import { CommandPalette } from "@/components/layout/command-palette";
 import { DemoBanner } from "@/components/layout/demo-banner";
@@ -15,6 +15,7 @@ import { useAlertsFeed } from "@/components/alerts/alerts-feed";
 import { useSessionUser } from "@/components/providers/session-provider";
 import { XLinks } from "@/components/layout/x-links";
 import { SolanaMark } from "@/components/ui/solana-mark";
+import { SITE_DESCRIPTION } from "@/lib/seo";
 import { formatPct, formatPrice } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useEffect, useRef, useState } from "react";
@@ -284,19 +285,30 @@ export function AppShell({
           {children}
         </main>
 
-        <footer className="mt-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-line px-4 py-3 text-[10.5px] text-dim sm:px-5 lg:px-6">
-          {/* Attribution required by the data providers' terms: keep it on every page, readable in both themes. */}
-          <span>Data: CoinGecko · DexScreener</span>
-          <XLinks />
-          <span className="flex items-center gap-3">
-            <Link href="/privacy" className="hover:text-muted pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center">
-              Privacy
-            </Link>
-            <Link href="/terms" className="hover:text-muted pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center">
-              Terms
-            </Link>
-            <span>Not financial advice</span>
-          </span>
+        <footer className="mt-auto border-t border-line bg-panel/40 px-4 text-[10.5px] text-dim sm:px-5 lg:px-6">
+          {/* The logo and what the site is (the same sentence search engines show), then the X accounts. */}
+          <div className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+            <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+              <div className="shrink-0">
+                <Logo lazy />
+              </div>
+              <p className="max-w-md text-[11px] leading-snug text-muted">{SITE_DESCRIPTION}</p>
+            </div>
+            <XLinks />
+          </div>
+          <div className="flex flex-col gap-1 border-t border-line/60 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+            {/* Attribution required by the data providers' terms: keep it on every page, readable in both themes. */}
+            <span>Data: CoinGecko · DexScreener</span>
+            <span className="flex flex-wrap items-center gap-x-3">
+              <Link href="/privacy" className="hover:text-muted pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center">
+                Privacy
+              </Link>
+              <Link href="/terms" className="hover:text-muted pointer-coarse:inline-flex pointer-coarse:min-h-9 pointer-coarse:items-center">
+                Terms
+              </Link>
+              <span>Not financial advice</span>
+            </span>
+          </div>
         </footer>
       </div>
 

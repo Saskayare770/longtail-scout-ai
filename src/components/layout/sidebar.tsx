@@ -13,7 +13,8 @@ import { NavIcon } from "@/components/layout/nav-icon";
 import { usePreferences } from "@/components/providers/preferences-provider";
 import { cn } from "@/lib/utils";
 
-export function Logo({ compact }: { compact?: boolean }) {
+/** The logo and name, linking home. `lazy` (the footer) loads the picture when it scrolls near instead of first. */
+export function Logo({ compact, lazy }: { compact?: boolean; lazy?: boolean }) {
   return (
     <Link href="/" className="group flex items-center gap-2.5" aria-label="Longtail Scout AI home">
       {/* The owner's logo on a transparent background (public/brand/logo-wide.png, 234×168): no tile behind it. */}
@@ -22,7 +23,7 @@ export function Logo({ compact }: { compact?: boolean }) {
         alt=""
         width={39}
         height={28}
-        priority
+        priority={!lazy}
         className="h-7 w-auto transition-transform group-hover:scale-105"
       />
       {!compact ? (

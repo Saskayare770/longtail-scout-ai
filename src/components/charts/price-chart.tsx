@@ -3,7 +3,7 @@
 import { useChartAnimation } from "@/components/charts/use-chart-animation";
 
 import { useMemo } from "react";
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { convertFromUsd, convertToUsd } from "@/lib/currency";
 import { formatMoney, formatPrice } from "@/lib/format";
 import type { MarketPoint, Currency } from "@/lib/types";
@@ -136,6 +136,33 @@ export function describeSeries(label: string, values: readonly number[], format:
   return `${label}: from ${format(known[0])} to ${format(known[known.length - 1])}, low ${format(low)}, high ${format(high)}`;
 }
 
+/** A horizontal price line drawn over the chart, e.g. an estimated liquidation price and the entry it comes from. */
+export interface PriceLevel {
+  /** Price in USD, like the series. */
+  valueUsd: number;
+  /** Short text drawn on the line, e.g. "Liq. $48.20". */
+  label: string;
+  /** "danger" (rose) for a liquidation price, "muted" for an entry. */
+  tone: "danger" | "muted";
+  /** Spoken in the chart's text alternative, e.g. "estimated liquidation price $48.20 (long, 10×)". */
+  description: string;
+}
+
+/** The levels that can be drawn: a positive, finite price. */
+export function drawableLevels(levels: readonly PriceLevel[]): PriceLevel[] {
+  return levels.filter((level) => Number.isFinite(level.valueUsd) && level.valueUsd > 0);
+}
+
+/**
+ * The lowest and highest value the value axis must show: the series and every drawable level, so a level
+ * outside the price history (a 2× long's liquidation far below) still gets its line. Null without values.
+ */
+export function chartValueRange(values: readonly number[], levels: readonly PriceLevel[] = []): [number, number] | null {
+  const all = [...values.filter((value) => Number.isFinite(value)), ...drawableLevels(levels).map((level) => level.valueUsd)];
+  if (all.length === 0) return null;
+  return [Math.min(...all), Math.max(...all)];
+}
+
 function priceAxisLabels(data: MarketPoint[]): TimeAxisLabels {
   const hourly = hourlyAxisLabels(data.map((point) => point.date));
   if (hourly) return hourly;
@@ -146,12 +173,15 @@ function priceAxisLabels(data: MarketPoint[]): TimeAxisLabels {
   return { ticks: labels, tooltips: labels };
 }
 
+const NO_LEVELS: readonly PriceLevel[] = [];
+
 export function PriceChart({
   data,
   color = "var(--color-brand)",
   height = 260,
   currency = "USD",
   label = "Price",
+  levels = NO_LEVELS,
 }: {
   data: MarketPoint[];
   color?: string;
@@ -159,13 +189,19 @@ export function PriceChart({
   currency?: Currency;
   /** What the series is, for the text alternative (e.g. "SOL price, 30 days"). */
   label?: string;
+  /** Horizontal price lines (liquidation, entry); the value axis widens to show them. */
+  levels?: readonly PriceLevel[];
 }) {
   const axis = useMemo(() => priceAxisLabels(data), [data]);
   // The x value is the point index; tick and tooltip text come from `axis`.
   const series = useMemo(() => data.map((point, index) => ({ index, value: point.marketCap })), [data]);
+  const lines = useMemo(() => drawableLevels(levels), [levels]);
   const summary = useMemo(
-    () => describeSeries(label, data.map((point) => point.marketCap), (value) => formatPrice(value, currency)),
-    [label, data, currency],
+    () =>
+      [describeSeries(label, data.map((point) => point.marketCap), (value) => formatPrice(value, currency)), ...lines.map((line) => line.description)].join(
+        "; ",
+      ),
+    [label, data, currency, lines],
   );
 
   // The axis range comes from real values only (an empty series would give Infinity/−Infinity).
@@ -180,8 +216,7 @@ export function PriceChart({
       </div>
     );
   }
-  const min = Math.min(...finite);
-  const max = Math.max(...finite);
+  const [min, max] = chartValueRange(finite, lines) ?? [Math.min(...finite), Math.max(...finite)];
   // Round ticks with step-sized decimals; without a range (all zero) Recharts picks them.
   const valueAxis = priceAxis(min, max, currency);
   const gradientId = `price-grad-${color.replace(/[^a-z0-9]/gi, "")}`;
@@ -244,6 +279,30 @@ export function PriceChart({
             activeDot={{ r: 3, fill: color, stroke: "var(--color-panel)", strokeWidth: 2 }}
             animationDuration={750}
           />
+          {/* Drawn after the area so the lines sit on top of its fill. */}
+          {lines.map((line) => {
+            const lineColor = line.tone === "danger" ? "var(--color-rose)" : "var(--color-muted)";
+            // Labels point away from each other: the lowest line's under it, the others' above.
+            const lowest = lines.every((other) => other.valueUsd >= line.valueUsd);
+            const side = line.tone === "danger" ? "Right" : "Left";
+            return (
+              <ReferenceLine
+                key={`${line.tone}-${line.valueUsd}`}
+                y={line.valueUsd}
+                stroke={lineColor}
+                strokeDasharray="4 3"
+                strokeWidth={1.2}
+                ifOverflow="extendDomain"
+                label={{
+                  value: line.label,
+                  position: lowest && lines.length > 1 ? `insideBottom${side}` : `insideTop${side}`,
+                  fill: lineColor,
+                  fontSize: 9.5,
+                  fontFamily: "var(--font-jetbrains)",
+                }}
+              />
+            );
+          })}
         </AreaChart>
       </ResponsiveContainer>
     </div>

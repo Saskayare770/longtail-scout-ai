@@ -16,6 +16,7 @@ The app shows live Solana data from the CoinGecko Pro API when a key is configur
 - Monitoring is self-hosted (`src/lib/telemetry/`): no third-party analytics or error services, and nothing personal is stored (no IPs, user ids, emails, cookies or full URLs). Keep it that way.
 - Accounts (`src/lib/auth/`, `src/lib/db/`, `src/app/api/auth/`, `src/app/api/me/`) are passwordless: a 6-digit email code or a Solana wallet signature. Session tokens and codes are stored only as hashes. Every JSON route goes through `readJsonRequest` (same-origin, JSON only, size cap). Never log a code, token or full email address, and never add a `NEXT_PUBLIC_` secret. Wallet sign-in only ever calls `signMessage`, never a transaction.
 - AI research (`src/lib/ai/`) sends only the allow-listed facts from `buildFactSheet` to the AI provider. Don't add creator-written text, user data or anything secret to the prompt; keep citations mandatory and validation strict; unit tests must stub `fetch`.
+- The liquidation calculator on token pages (`src/lib/liquidation.ts`, `src/components/market/liquidation-calculator.tsx`) is arithmetic on what the visitor types. Keep it labelled as an estimate and "Not financial advice", never present it as market data, and don't store or send its inputs.
 - Unit tests never call the real API; use the invented fixtures in the `*.test.ts` files.
 
 ## Getting set up
